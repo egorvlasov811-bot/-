@@ -287,6 +287,25 @@ def cmd_bot(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_nhl_journal(args: argparse.Namespace) -> int:
+    _load_dotenv()
+    from . import hockey_journal as hj
+    from .hockey_service import HockeyService
+    db = hj.connect(args.db)
+    if args.action == "run":
+        svc = HockeyService()
+        n = 0
+        if args.snapshot:
+            from .service import FootyService
+            svc.odds_provider = FootyService().odds_provider
+            n = hj.snapshot_all(svc, db, hours=args.window)
+        r = hj.update_results(db, svc.data)
+        print(f"Снимков NHL записано: {n}, результатов обновлено: {r}")
+    else:
+        print(hj.render_report(hj.report(db)))
+    return 0
+
+
 def cmd_journal(args: argparse.Namespace) -> int:
     _load_dotenv()
     from . import journal
@@ -842,6 +861,16 @@ def build_parser() -> argparse.ArgumentParser:
                     help="снимать матчи, начинающиеся в ближайшие N часов")
     sp.add_argument("--db", default=None, help="путь к SQLite (деф. footy.db)")
     sp.set_defaults(func=cmd_journal)
+
+    sp = sub.add_parser("nhl-journal", parents=[common],
+                        help="журнал NHL: run — итоги (+снимок), report — метрики и CLV")
+    sp.add_argument("action", choices=["run", "report"])
+    sp.add_argument("--snapshot", action="store_true",
+                    help="снять линию по матчам окна (3 кредита The Odds API)")
+    sp.add_argument("--window", type=float, default=30.0,
+                    help="матчи, начинающиеся в ближайшие N часов")
+    sp.add_argument("--db", default=None, help="путь к SQLite (деф. footy.db)")
+    sp.set_defaults(func=cmd_nhl_journal)
 
     sp = sub.add_parser("express", parents=[common],
                         help="экспрессы с макс. шансом захода (итог от линии)")

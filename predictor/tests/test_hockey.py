@@ -92,6 +92,6 @@ def test_bot_nhl_flow():
     assert sent[-1]["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == f"hg:{g.id}"
     bot.handle({"callback_query": {"id": "2", "from": {"id": 1},
                                    "message": {"chat": {"id": 1}}, "data": f"hg:{g.id}"}})
-    assert "Toronto Maple Leafs" in sent[-1]["text"] and "вратарей" in sent[-1]["text"]
+    assert "Toronto Maple Leafs" in sent[-1]["text"] and "вратари" in sent[-1]["text"]
     bot.handle({"message": {"chat": {"id": 1}, "from": {"id": 1}, "text": "Toronto - Boston NHL"}})
     assert "Toronto Maple Leafs" in sent[-1]["text"]

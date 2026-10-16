@@ -18,6 +18,7 @@ from typing import Dict, List, Optional
 
 from . import hockey as hk
 from . import teams as tm
+from .data.goalies import LEAGUE_SV, Goalie, GoalieSource, played_on
 from .data.nhl import NhlData, NhlGame
 from .value import remove_margin
 
@@ -49,12 +50,16 @@ class HView:
     picks: List[tuple] = field(default_factory=list)
     warnings: List[str] = field(default_factory=list)
     likely: Optional[HBet] = None
+    goalies: Optional[tuple] = None   # (вратарь хозяев, вратарь гостей)
+    b2b: tuple = (False, False)       # играли ли хозяева/гости накануне
 
 
 class HockeyService:
     def __init__(self, odds_provider=None, data: Optional[NhlData] = None,
-                 params: Optional[hk.HockeyParams] = None):
+                 params: Optional[hk.HockeyParams] = None,
+                 goalies: Optional[GoalieSource] = None):
         self.data = data or NhlData()
+        self.goalies = goalies if goalies is not None else GoalieSource()
         self.odds_provider = odds_provider
         self.params = params or hk.HockeyParams()
         self._model = None
@@ -108,10 +113,45 @@ class HockeyService:
                 best, score = e, sh + sa
         return best
 
+    # ------------------------------------------------------------ вратари
+    def context(self, v: HView) -> None:
+        """Стартовые вратари и back-to-back (ошибки источников не мешают разбору)."""
+        g = v.game
+        try:
+            d = (datetime.fromisoformat(g.start.replace("Z", "+00:00"))
+                 - timedelta(hours=6)).date()   # дата NHL — по восточному времени
+        except ValueError:
+            return
+        try:
+            v.goalies = self.goalies.for_game(g.home, g.away, d)
+        except Exception:
+            v.goalies = None
+        try:
+            prev = self.data.day(d - timedelta(days=1))
+            v.b2b = (played_on(prev, g.home), played_on(prev, g.away))
+        except Exception:
+            pass
+
+    def _goalie_doubt(self, v: HBet, side: Optional[str], view: HView) -> Optional[str]:
+        """Почему ставку нельзя считать «средней» из-за вратарей (или None)."""
+        gl = view.goalies
+        sides = ("home", "away") if side is None else (side,)
+        if not gl:
+            return "стартовые вратари неизвестны"
+        for s in sides:
+            gk: Optional[Goalie] = gl[0 if s == "home" else 1]
+            if gk is None or not gk.confirmed:
+                return "вратарь не подтверждён"
+            if side is not None and gk.sv is not None and gk.games >= 5 \
+                    and gk.sv < LEAGUE_SV - 0.010:
+                return f"у {gk.name} {gk.sv:.3f} отражённых — ниже среднего"
+        return None
+
     # ------------------------------------------------------------ разбор
     def analyze(self, g: NhlGame, with_odds: bool = True) -> HView:
         m = self.model().probs(g.home, g.away)
         v = HView(g, m)
+        self.context(v)
         e = self._line_for(g) if with_odds else None
         if e is None:
             v.warnings.append("линия ещё не выставлена (обычно появляется за сутки) — "
@@ -164,8 +204,12 @@ class HockeyService:
             if b.model is not None and b.model < b.prob - MODEL_SLACK:
                 continue
             conf = "средняя" if (b.ev >= 0.02 and b.model is not None) else "низкая"
+            side = b.key[1] if b.key[0] in ("ml", "spreads") else None
+            doubt = self._goalie_doubt(b, side, v)
+            if doubt:
+                conf = f"низкая ({doubt})"
             v.picks.append((b, conf))
-        v.picks.sort(key=lambda x: (x[1] != "средняя", -(x[0].ev or 0)))
+        v.picks.sort(key=lambda x: (not x[1].startswith("средняя"), -(x[0].ev or 0)))
         v.picks = v.picks[:2]
         priced = [b for b in v.bets if b.best]
         if priced:
@@ -214,8 +258,35 @@ def render(v: HView) -> str:
         b = v.likely
         note = "" if (b.ev or -1) >= 0 else " — цена ниже честной"
         lines.append(f"Самый вероятный исход: {_esc(b.label)} ≈{_pct(b.prob)} @ {b.best:.2f}{note}")
+    lines.extend(goalie_lines(v))
     for w in v.warnings:
         lines.append(f"⚠️ {_esc(w)}")
-    lines.append("<i>Проверь стартовых вратарей — в NHL это главный фактор, о котором "
-                 "модель не знает.</i>")
     return "\n".join(lines)
+
+
+_STATUS = {"confirmed": "подтверждён", "likely": "вероятно", "projected": "прогноз"}
+
+
+def _gk(gk: Optional[Goalie], b2b: bool) -> str:
+    if gk is None:
+        return "неизвестен" + (" (вчера играли)" if b2b else "")
+    stat = f" {gk.sv:.3f}".replace(" 0.", " .") if gk.sv is not None else ""
+    note = f", игр: {gk.games}" if gk.games else ""
+    tail = ", вчера играли — возможен сменщик" if b2b and not gk.confirmed else (
+        ", вчера играли" if b2b else "")
+    return f"{_esc(gk.name)}{stat}{note} ({_STATUS.get(gk.status, gk.status)}{tail})"
+
+
+def goalie_lines(v: HView) -> List[str]:
+    g = v.game
+    gl = v.goalies
+    if not gl and not any(v.b2b):
+        return ["<i>Стартовые вратари ещё не известны — в NHL это главный фактор, "
+                "о котором модель не знает. Загляни ближе к матчу.</i>"]
+    h, a = gl if gl else (None, None)
+    out = [f"🥅 {_esc(g.home_abbr or g.home)}: {_gk(h, v.b2b[0])} · "
+           f"{_esc(g.away_abbr or g.away)}: {_gk(a, v.b2b[1])}"]
+    if not (h and a and h.confirmed and a.confirmed):
+        out.append("<i>Не все вратари подтверждены — уверенность в ставке снижена; "
+                   "подтверждение обычно за 1–2 часа до игры.</i>")
+    return out

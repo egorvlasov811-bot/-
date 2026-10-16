@@ -32,7 +32,7 @@ HELP = ("⚽ <b>footy</b> — статистический разбор матч
         "/express — экспрессы с максимальным шансом захода.\n"
         "/tips — прогнозы проверенных каперов (футбол, хоккей), "
         "сверенные с линией.\n"
-        "/stats — журнал: точность прогнозов и CLV на реальных матчах.\n"
+        "/stats — журнал: точность прогнозов и CLV на реальных матчах (футбол и NHL).\n"
         "/books — где ставить: какие конторы дают цену ближе к честной.\n"
         "/credits — сколько осталось кредитов The Odds API.\n\n"
         "Модель даёт вероятности, а не гарантии. На истории букмекерская "
@@ -167,12 +167,30 @@ class Bot:
         except Exception as e:
             self.send(chat, f"Не получилось: {type(e).__name__}: {e}")
 
+    def _hockey_analyze(self, g):
+        """Разбор NHL + запись в журнал (из тех же кэфов, без лишних кредитов)."""
+        v = self.hockey.analyze(g)
+        try:
+            from . import hockey_journal as hj
+            if v.bets:
+                hj.record(hj.connect(), v)
+        except Exception as e:
+            print(f"nhl journal: {e}")
+        return v
+
     def on_text(self, chat: int, text: str) -> None:
         if text.startswith("/stats"):
             from . import journal
+            from . import hockey_journal as hj
             db = journal.connect()
+            hdb = hj.connect()
+            try:
+                hj.update_results(hdb, self.hockey.data)
+            except Exception as e:
+                print(f"nhl results: {e}")
             text = journal.render_report(journal.report(db)) + "\n\n" + \
-                journal.render_calibration(journal.calibration(db))
+                journal.render_calibration(journal.calibration(db)) + "\n\n" + \
+                hj.render_report(hj.report(hdb))
             self.send(chat, "<pre>" + text.replace("&", "&amp;").replace("<", "&lt;")
                       + "</pre>")
             return
@@ -231,7 +249,7 @@ class Bot:
                 self.send(chat, "Не нашёл такой матч NHL в ближайшие 3 дня.")
                 return
             self.send(chat, f"Считаю {g.home} — {g.away}…")
-            self.send(chat, render(self.hockey.analyze(g)))
+            self.send(chat, render(self._hockey_analyze(g)))
             return
         self.send(chat, f"Считаю {home} — {away}…")
         self.send(chat, format_text(self.service.analyze(code, home, away, with_btts=True)))
@@ -257,7 +275,7 @@ class Bot:
                 self.send(chat, "Матч уже начался или не найден.")
                 return
             self.send(chat, "Считаю модель NHL… (первый раз до минуты)")
-            self.send(chat, render(self.hockey.analyze(g)))
+            self.send(chat, render(self._hockey_analyze(g)))
             return
         if parts[0] == "c" and len(parts) == 2:
             fx = self.service.upcoming(parts[1], days=10)[:20]
