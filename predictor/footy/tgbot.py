@@ -94,6 +94,14 @@ class Bot:
         return f"\n\n<i>Кредитов The Odds API осталось: {left} из 500 в месяц.</i>" \
             if left is not None else ""
 
+    @staticmethod
+    def back(to: str, text: str = "⬅️ Назад") -> list:
+        """Строка клавиатуры «назад» (+ в главное меню, если назад — не меню)."""
+        row = [{"text": text, "callback_data": to}]
+        if to != "menu":
+            row.append({"text": "🏠 Меню", "callback_data": "menu"})
+        return [row]
+
     def leagues_keyboard(self):
         rows, row = [], []
         for c in self.service.competitions():
@@ -249,33 +257,42 @@ class Bot:
                 self.send(chat, "Не нашёл такой матч NHL в ближайшие 3 дня.")
                 return
             self.send(chat, f"Считаю {g.home} — {g.away}…")
-            self.send(chat, render(self._hockey_analyze(g)))
+            self.send(chat, render(self._hockey_analyze(g)), self.back("hl", "⬅️ Матчи NHL"))
             return
         self.send(chat, f"Считаю {home} — {away}…")
-        self.send(chat, format_text(self.service.analyze(code, home, away, with_btts=True)))
+        self.send(chat, format_text(self.service.analyze(code, home, away, with_btts=True)),
+                  self.back("menu", "🏠 Меню"))
 
     def on_callback(self, chat: int, data: str) -> None:
         parts = data.split(":")
+        if parts[0] == "menu":
+            self.send(chat, "Выбери турнир или напиши матч: <code>Arsenal - Chelsea</code>",
+                      self.leagues_keyboard())
+            return
+        if parts[0] == "xm":
+            self.send(chat, "Экспресс с максимальным шансом захода — откуда брать матчи?",
+                      self.express_keyboard())
+            return
         if parts[0] == "hl":
             from .hockey_service import MSK
             from datetime import datetime
             games = self.hockey.upcoming(days=2)[:20]
             if not games:
-                self.send(chat, "Ближайших матчей NHL нет.")
+                self.send(chat, "Ближайших матчей NHL нет.", self.back("menu"))
                 return
             buttons = [[{"text": datetime.fromisoformat(g.start.replace("Z", "+00:00"))
                          .astimezone(MSK).strftime("%d.%m %H:%M") + f"  {g.home_abbr} — {g.away_abbr}",
                          "callback_data": f"hg:{g.id}"}] for g in games]
-            self.send(chat, "Ближайшие матчи NHL (время МСК):", buttons)
+            self.send(chat, "Ближайшие матчи NHL (время МСК):", buttons + self.back("menu"))
             return
         if parts[0] == "hg" and len(parts) == 2:
             from .hockey_service import render
             g = self.hockey.game(int(parts[1]))
             if g is None:
-                self.send(chat, "Матч уже начался или не найден.")
+                self.send(chat, "Матч уже начался или не найден.", self.back("hl"))
                 return
             self.send(chat, "Считаю модель NHL… (первый раз до минуты)")
-            self.send(chat, render(self._hockey_analyze(g)))
+            self.send(chat, render(self._hockey_analyze(g)), self.back("hl", "⬅️ Матчи NHL"))
             return
         if parts[0] == "c" and len(parts) == 2:
             fx = self.service.upcoming(parts[1], days=10)[:20]
@@ -284,7 +301,7 @@ class Bot:
                 return
             buttons = [[{"text": f"{_fmt_kickoff(f.utc)[:11]}  {f.home} — {f.away}"[:60],
                          "callback_data": f"m:{f.competition}:{f.id}"}] for f in fx]
-            self.send(chat, "Ближайшие матчи:", buttons)
+            self.send(chat, "Ближайшие матчи:", buttons + self.back("menu"))
         elif parts[0] == "x" and len(parts) in (3, 4):
             from . import express as ex
             from .service import EXPRESS_COMPS
@@ -293,14 +310,15 @@ class Bot:
             self.send(chat, "Собираю экспрессы… (до минуты)")
             variants, considered, n = self.service.express(
                 comps, hours=float(parts[2]), target=target)
-            self.send(chat, ex.render_text(variants, considered, n, target=target))
+            self.send(chat, ex.render_text(variants, considered, n, target=target),
+                      self.back("xm", "⬅️ Другой экспресс"))
         elif parts[0] == "m" and len(parts) == 3:
             f = self.service.fixture(parts[1], int(parts[2]), days=10)
             if f is None:
-                self.send(chat, "Матч уже не в списке ближайших.")
+                self.send(chat, "Матч уже не в списке ближайших.", self.back(f"c:{parts[1]}"))
                 return
             d = self.service.analyze_fixture(f, with_btts=True)
-            self.send(chat, format_text(d))
+            self.send(chat, format_text(d), self.back(f"c:{parts[1]}", "⬅️ К матчам"))
             try:  # ранний снимок для журнала и «движения линии» — бесплатно
                 from datetime import datetime, timezone
                 from . import journal

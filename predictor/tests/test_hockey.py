@@ -95,3 +95,29 @@ def test_bot_nhl_flow():
     assert "Toronto Maple Leafs" in sent[-1]["text"] and "вратари" in sent[-1]["text"]
     bot.handle({"message": {"chat": {"id": 1}, "from": {"id": 1}, "text": "Toronto - Boston NHL"}})
     assert "Toronto Maple Leafs" in sent[-1]["text"]
+
+
+def test_bot_back_buttons():
+    from footy.tgbot import Bot
+
+    class Svc:
+        def competitions(self):
+            return [{"code": "PL", "name": "Англия — Премьер-лига", "history": True}]
+
+        def upcoming(self, comp, days=10):
+            return []
+
+    sent = []
+    bot = Bot(Svc(), lambda m, p: sent.append(p) or {"ok": True})
+
+    def press(data):
+        bot.handle({"callback_query": {"id": "1", "from": {"id": 1},
+                                       "message": {"chat": {"id": 1}}, "data": data}})
+        return sent[-1]
+
+    kb = lambda p: [b["callback_data"] for row in p["reply_markup"]["inline_keyboard"] for b in row]
+    assert "c:PL" in kb(press("menu"))
+    assert "x:ALL:48" in kb(press("xm"))
+    assert Bot.back("c:PL")[0][0]["callback_data"] == "c:PL"
+    assert [b["callback_data"] for b in Bot.back("c:PL")[0]] == ["c:PL", "menu"]
+    assert len(Bot.back("menu")[0]) == 1
