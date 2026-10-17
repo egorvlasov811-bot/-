@@ -26,7 +26,7 @@ ApiCall = Callable[[str, dict], dict]
 HELP = ("⚽ <b>footy</b> — статистический разбор матчей.\n\n"
         "Выбери турнир кнопкой или напиши матч: <code>Arsenal - Chelsea</code>\n"
         "С турниром: <code>Real Madrid - Barcelona PD</code>, хоккей: "
-        "<code>Toronto - Boston NHL</code>\n\n"
+        "<code>Toronto - Boston NHL</code>, баскетбол: <code>Boston - Detroit NBA</code>\n\n"
         "/today — лучшие ставки и экспрессы на сегодня. Утром в 9:00 МСК "
         "присылаю итоги вчерашних ставок.\n"
         "/express — экспрессы с максимальным шансом захода.\n"
@@ -61,8 +61,8 @@ def parse_match_text(text: str):
     if not m:
         return None
     home, away, code = m.group(1), m.group(2), m.group(3)
-    if code and code.upper() == "NHL":
-        return home.strip(), away.strip(), "NHL"
+    if code and code.upper() in ("NHL", "NBA"):
+        return home.strip(), away.strip(), code.upper()
     if code:
         try:
             code = history.league(code).code
@@ -112,7 +112,8 @@ class Bot:
                 row = []
         if row:
             rows.append(row)
-        rows.append([{"text": "🏒 NHL", "callback_data": "hl"}])
+        rows.append([{"text": "🏒 NHL", "callback_data": "hl"},
+                     {"text": "🏀 NBA", "callback_data": "bl"}])
         return rows
 
     @property
@@ -174,6 +175,13 @@ class Bot:
             fn(*args)
         except Exception as e:
             self.send(chat, f"Не получилось: {type(e).__name__}: {e}")
+
+    @property
+    def basketball(self):
+        if not hasattr(self, "_basketball"):
+            from .basketball_service import BasketballService
+            self._basketball = BasketballService(getattr(self.service, "odds_provider", None))
+        return self._basketball
 
     def _hockey_analyze(self, g):
         """Разбор NHL + запись в журнал (из тех же кэфов, без лишних кредитов)."""
@@ -250,6 +258,15 @@ class Bot:
                             "или выбери турнир:", self.leagues_keyboard())
             return
         home, away, code = parsed
+        if code == "NBA":
+            from .basketball_service import render as brender
+            g = self.basketball.find(home, away)
+            if g is None:
+                self.send(chat, "Не нашёл такой матч NBA в ближайшие 3 дня.", self.back("bl"))
+                return
+            self.send(chat, f"Считаю {g.home} — {g.away}… (первый раз до минуты)")
+            self.send(chat, brender(self.basketball.analyze(g)), self.back("bl", "⬅️ Матчи NBA"))
+            return
         if code == "NHL":
             from .hockey_service import render
             g = self.hockey.find(home, away)
@@ -272,6 +289,28 @@ class Bot:
         if parts[0] == "xm":
             self.send(chat, "Экспресс с максимальным шансом захода — откуда брать матчи?",
                       self.express_keyboard())
+            return
+        if parts[0] == "bl":
+            from .basketball_service import MSK as BMSK
+            from datetime import datetime
+            games = self.basketball.upcoming(days=2)[:20]
+            if not games:
+                self.send(chat, "Ближайших матчей NBA нет (регулярный сезон стартует 20 октября).",
+                          self.back("menu"))
+                return
+            buttons = [[{"text": datetime.fromisoformat(g.start.replace("Z", "+00:00"))
+                         .astimezone(BMSK).strftime("%d.%m %H:%M") + f"  {g.home_abbr} — {g.away_abbr}",
+                         "callback_data": f"bg:{g.id}"}] for g in games]
+            self.send(chat, "Ближайшие матчи NBA (время МСК):", buttons + self.back("menu"))
+            return
+        if parts[0] == "bg" and len(parts) == 2:
+            from .basketball_service import render as brender
+            g = self.basketball.game(int(parts[1]))
+            if g is None:
+                self.send(chat, "Матч уже начался или не найден.", self.back("bl"))
+                return
+            self.send(chat, "Считаю модель NBA и составы… (первый раз до минуты)")
+            self.send(chat, brender(self.basketball.analyze(g)), self.back("bl", "⬅️ Матчи NBA"))
             return
         if parts[0] == "hl":
             from .hockey_service import MSK

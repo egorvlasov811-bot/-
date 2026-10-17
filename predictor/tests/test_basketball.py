@@ -83,3 +83,49 @@ def test_availability_star_absence_and_boxscore_parse():
                      {"athlete": {"id": 2, "displayName": "Out"}, "didNotPlay": True, "stats": []}]}]}]}}
     rows = parse_boxscore(js)["A"]
     assert rows[0].played and rows[0].gmsc > 10 and not rows[1].played
+
+
+def test_service_lineup_shift_and_picks():
+    from footy.basketball_service import BasketballService, render
+    from footy.data.nba import PlayerLine
+    from footy.data.oddsapi import EventOdds
+
+    av = bb.Availability(team_alpha=0.5, shrink=0.0)
+    for _ in range(5):
+        av.update("Home Team", [PlayerLine("1", "Star", 36, 30.0, True),
+                                PlayerLine("2", "Role", 25, 8.0, True)])
+    svc = BasketballService(get=lambda url: {"athletes": [{"id": "1"}, {"id": "2"}]})
+    x, absent = svc.lineup_shift(av, "Home Team", "HOM", {"1": ("Star", "Out")})
+    assert x < -25 and absent[0].name == "Star" and absent[0].play == 0
+    x2, _ = svc.lineup_shift(av, "Home Team", "HOM", {})
+    assert abs(x2) < 2
+
+    g = NbaGame(9, "2026-10-21", "2026-10-21T23:00:00Z", "Home Team", "Away Team",
+                "HOM", "AWY", "pre")
+
+    class Odds:
+        def events(self, sport, markets=""):
+            return [EventOdds("Home Team", "Away Team", g.start,
+                              odds={"ml": {"home": 1.95, "away": 2.0},
+                                    "spreads": {"home": {"-1.5": 1.95}, "away": {"1.5": 1.9}},
+                                    "totals": {"220.5": {"over": 1.9, "under": 1.9}}},
+                              fair={"ml": {"home": 1.87, "away": 2.07},
+                                    "spreads": {"home": {"-1.5": 1.95}, "away": {"1.5": 1.95}},
+                                    "totals": {"220.5": {"over": 1.95, "under": 1.95}}})]
+
+    class M:
+        sigma, sigma_t = 12.0, 18.0
+        def predict(self, h, a, bh=False, ba=False):
+            return {"pts_home": 112, "pts_away": 110, "margin": 2.0, "total": 222,
+                    "p_home": bb._phi(2 / 12), "sigma": 12.0, "sigma_t": 18.0}
+        p_cover = bb.NbaModel.p_cover
+        p_over = bb.NbaModel.p_over
+
+    svc = BasketballService(Odds(), get=lambda url: {})
+    svc._model, svc._av = M(), bb.Availability()
+    svc._day = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).date().isoformat()
+    v = svc.analyze(g)
+    assert v.line["ml"]["home"] > 0.5 and v.line["spread"][0] == -1.5 and v.line["total"][0] == 220.5
+    (b, conf), = [p for p in v.picks if p[0].key == ("ml", "home")]
+    assert b.ev > 0.01 and conf.startswith("средняя")
+    assert "Home Team" in render(v)

@@ -41,7 +41,7 @@ SPORT_KEYS = {
 def sport_key(competition: str) -> str:
     """Код турнира -> ключ The Odds API (ключ soccer_* пропускается как есть)."""
     c = (competition or "").strip()
-    if c.startswith(("soccer_", "icehockey_")):
+    if c.startswith(("soccer_", "icehockey_", "basketball_")):
         return c
     if c.upper() in SPORT_KEYS:
         return SPORT_KEYS[c.upper()]

@@ -1,0 +1,319 @@
+"""NBA для бота: ближайшие матчи, модель с поправкой на состав, линия, разбор.
+
+Честно о точности (README, walk-forward): модель с составами (log-loss
+0.593) намного лучше Elo, но уступает закрывающей линии (0.576), а ставки
+против линии на истории в минусе. Поэтому итог — честная линия (Pinnacle или
+среднее без маржи), модель — только второе мнение, как в NHL. Ставка — если
+лучший кэф выше честного (EV ≥ +1%), шанс ≥ 35% и модель не против
+(≥ линия − 3 п.п.).
+
+Состав: травмы ESPN (Out / Doubtful / Day-To-Day) и текущий ростер команды
+(учитывает обмены) -> сдвиг Availability. Линия: The Odds API basketball_nba,
+рынки h2h + spreads + totals — 3 кредита за запрос, кэш 30 минут, по запросу.
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone
+from typing import Dict, List, Optional, Tuple
+
+from . import basketball as bb
+from . import teams as tm
+from .data.nba import NbaData, NbaGame, _get
+from .hockey_service import HBet, _esc, _pct
+from .value import remove_margin
+
+MSK = timezone(timedelta(hours=3))
+SPORT_KEY = "basketball_nba"
+MIN_EV, MIN_PROB, MODEL_SLACK, DISAGREE = 0.01, 0.35, 0.03, 0.08
+# сила поправки на состав (подобрано на 2024/25, проверено на 2025/26)
+BETA, GAMMA = 0.153, 0.124
+# вероятность выхода по статусу травмы ESPN
+PLAY_PROB = {"out": 0.0, "doubtful": 0.25, "questionable": 0.5, "day-to-day": 0.6,
+             "probable": 0.9}
+KEY_PLAYER = 12.0   # Game Score, с которого игрок «ключевой» для предупреждений
+
+
+@dataclass
+class Absence:
+    name: str
+    status: str
+    value: float
+    play: float
+
+
+@dataclass
+class BView:
+    game: NbaGame
+    model: dict
+    line: dict = field(default_factory=dict)
+    bets: List[HBet] = field(default_factory=list)
+    picks: List[tuple] = field(default_factory=list)
+    warnings: List[str] = field(default_factory=list)
+    likely: Optional[HBet] = None
+    absent: Tuple[list, list] = ((), ())
+    b2b: Tuple[bool, bool] = (False, False)
+
+
+def _play(status: str) -> float:
+    s = (status or "").lower()
+    for k, v in PLAY_PROB.items():
+        if k in s:
+            return v
+    return 0.6
+
+
+class BasketballService:
+    def __init__(self, odds_provider=None, data: Optional[NbaData] = None,
+                 params: Optional[bb.NbaParams] = None, get=_get):
+        self.data = data or NbaData()
+        self.odds_provider = odds_provider
+        self.params = params or bb.NbaParams()
+        self.get = get
+        self._model = None
+        self._av = None
+        self._day = None
+        self._odds = None
+        self._odds_ts = 0.0
+        self._games: List[NbaGame] = []
+
+    # ------------------------------------------------------------ модель
+    def model(self) -> Tuple[bb.NbaModel, bb.Availability]:
+        today = datetime.now(timezone.utc).date().isoformat()
+        if self._model is None or self._day != today:
+            games = self.data.history(seasons_back=2)
+            self._games = games
+            self._model = bb.NbaModel(games, today + "T23:59", self.params)
+            av = bb.Availability()
+            t = self.data.today()
+            since = date(t.year - 1 if t.month >= 9 else t.year - 2, 10, 1).isoformat()
+            for g in games:
+                if g.date < since:
+                    continue
+                try:
+                    bx = self.data.boxscore(g)
+                except Exception:
+                    continue
+                for team in (g.home, g.away):
+                    if team in bx:
+                        av.update(team, bx[team])
+            self._av = av
+            self._day = today
+        return self._model, self._av
+
+    def upcoming(self, days: int = 2) -> List[NbaGame]:
+        return self.data.upcoming(days)
+
+    def game(self, game_id: int, days: int = 3) -> Optional[NbaGame]:
+        return next((g for g in self.upcoming(days) if g.id == game_id), None)
+
+    def find(self, home: str, away: str, days: int = 3) -> Optional[NbaGame]:
+        best, score = None, 0.0
+        for g in self.upcoming(days):
+            sh = max(tm.similarity(home, g.home), tm.similarity(home, g.home_abbr))
+            sa = max(tm.similarity(away, g.away), tm.similarity(away, g.away_abbr))
+            if sh >= 0.6 and sa >= 0.6 and sh + sa > score:
+                best, score = g, sh + sa
+        return best
+
+    # ------------------------------------------------------------ состав
+    def _roster(self, abbr: str) -> Optional[set]:
+        try:
+            js = self.get(f"https://site.api.espn.com/apis/site/v2/sports/basketball/nba/"
+                          f"teams/{abbr.lower()}/roster")
+        except Exception:
+            return None
+        ids = {str(a.get("id")) for a in js.get("athletes") or [] if a.get("id")}
+        return ids or None
+
+    def _injuries(self, g: NbaGame) -> Dict[str, Dict[str, tuple]]:
+        """{команда: {id игрока: (имя, статус)}} из сводки матча ESPN."""
+        try:
+            js = self.get(f"https://site.api.espn.com/apis/site/v2/sports/basketball/nba/"
+                          f"summary?event={g.id}")
+        except Exception:
+            return {}
+        out = {}
+        for t in js.get("injuries") or []:
+            team = (t.get("team") or {}).get("displayName", "")
+            out[team] = {str((i.get("athlete") or {}).get("id")):
+                         ((i.get("athlete") or {}).get("displayName", ""), i.get("status") or "")
+                         for i in t.get("injuries") or []}
+        return out
+
+    def lineup_shift(self, av: bb.Availability, team: str, abbr: str,
+                     injuries: Dict[str, tuple]) -> Tuple[float, List[Absence]]:
+        """Сдвиг силы команды: Σ вклад · (ожидаемый выход − обычная доступность)."""
+        usual = av.avail.get(team, {})
+        roster = self._roster(abbr)
+        players = set(usual) | (roster or set())
+        x, absent = 0.0, []
+        for p in players:
+            v = av.value(p)
+            if roster is not None and p not in roster:
+                e = 0.0                      # ушёл из команды
+            elif p in injuries:
+                e = _play(injuries[p][1])
+            else:
+                e = 1.0
+            x += v * (e - usual.get(p, 0.0))
+            if p in injuries and v >= 3:
+                absent.append(Absence(injuries[p][0], injuries[p][1], v, e))
+        absent.sort(key=lambda a: -a.value)
+        return x, absent
+
+    # ------------------------------------------------------------ линия
+    def odds(self) -> list:
+        if self.odds_provider is None:
+            return []
+        if self._odds is not None and time.time() - self._odds_ts < 1800:
+            return self._odds
+        try:
+            self._odds = self.odds_provider.events(SPORT_KEY, markets="h2h,spreads,totals")
+        except Exception:
+            self._odds = []
+        self._odds_ts = time.time()
+        return self._odds
+
+    def _line_for(self, g: NbaGame):
+        best, score = None, 0.0
+        for e in self.odds():
+            sh, sa = tm.similarity(g.home, e.home), tm.similarity(g.away, e.away)
+            if sh >= 0.75 and sa >= 0.75 and sh + sa > score:
+                best, score = e, sh + sa
+        return best
+
+    # ------------------------------------------------------------ разбор
+    def analyze(self, g: NbaGame, with_odds: bool = True) -> BView:
+        model, av = self.model()
+        rest = bb.rest_flags(self._games + [g])
+        bh, ba = rest.get(g.id, (False, False))
+        m = model.predict(g.home, g.away, bh, ba)
+        inj = self._injuries(g)
+        xh, ah = self.lineup_shift(av, g.home, g.home_abbr, inj.get(g.home, {}))
+        xa, aa = self.lineup_shift(av, g.away, g.away_abbr, inj.get(g.away, {}))
+        m["margin"] += BETA * (xh - xa)
+        m["total"] += GAMMA * (xh + xa)
+        m["p_home"] = bb._phi(m["margin"] / m["sigma"])
+        v = BView(g, m, absent=(ah, aa), b2b=(bh, ba))
+        e = self._line_for(g) if with_odds else None
+        if e is None:
+            v.warnings.append("линия ещё не выставлена — пока только модель, ставку не "
+                              "рекомендую; загляни ближе к матчу")
+            return v
+        fair, best, avg = e.fair or {}, e.odds or {}, e.avg or {}
+        ml = fair.get("ml") or {}
+        if ml.get("home") and ml.get("away"):
+            p = remove_margin(ml)
+            v.line["ml"] = p
+            for side, lbl, mp in (("home", f"Победа {g.home}", m["p_home"]),
+                                  ("away", f"Победа {g.away}", 1 - m["p_home"])):
+                v.bets.append(HBet(lbl, p[side], (best.get("ml") or {}).get(side),
+                                   (avg.get("ml") or {}).get(side), mp, ("ml", side)))
+            gap = m["p_home"] - p["home"]
+            if abs(gap) >= DISAGREE:
+                who = g.home if gap > 0 else g.away
+                v.warnings.append(f"модель выше линии на {abs(gap) * 100:.0f} п.п. за «{who}» — "
+                                  "на истории линия точнее (составы, отдых, мотивация); "
+                                  "против линии не ставлю")
+        sp = fair.get("spreads") or {}
+        for pt, price in (sp.get("home") or {}).items():
+            opp = (sp.get("away") or {}).get(f"{-float(pt):g}")
+            if not opp:
+                continue
+            p = remove_margin({"h": price, "a": opp})
+            if not 0.35 <= p["h"] <= 0.65:
+                continue                       # только основные линии форы
+            v.line.setdefault("spread", (float(pt), p["h"]))
+            ph = model.p_cover(m, float(pt))
+            for side, team, point, pp, mp in (("home", g.home, pt, p["h"], ph),
+                                              ("away", g.away, f"{-float(pt):g}", p["a"], 1 - ph)):
+                v.bets.append(HBet(f"Фора {team} {float(point):+g}", pp,
+                                   ((best.get("spreads") or {}).get(side) or {}).get(point),
+                                   ((avg.get("spreads") or {}).get(side) or {}).get(point),
+                                   mp, ("spreads", side, point)))
+        for ln, sides in (fair.get("totals") or {}).items():
+            if not (sides.get("over") and sides.get("under")):
+                continue
+            p = remove_margin({"over": sides["over"], "under": sides["under"]})
+            if not 0.35 <= p["over"] <= 0.65:
+                continue
+            v.line.setdefault("total", (float(ln), p["over"]))
+            mo = model.p_over(m, float(ln))
+            bt, at = (best.get("totals") or {}).get(ln) or {}, (avg.get("totals") or {}).get(ln) or {}
+            v.bets.append(HBet(f"ТБ {ln}", p["over"], bt.get("over"), at.get("over"), mo,
+                               ("totals", "over", ln)))
+            v.bets.append(HBet(f"ТМ {ln}", p["under"], bt.get("under"), at.get("under"),
+                               1 - mo, ("totals", "under", ln)))
+        doubt = [a for a in ah + aa if a.value >= KEY_PLAYER and 0 < a.play < 1]
+        for b in v.bets:
+            if b.ev is None or b.ev < MIN_EV or b.prob < MIN_PROB:
+                continue
+            if b.model is not None and b.model < b.prob - MODEL_SLACK:
+                continue
+            conf = "средняя" if b.ev >= 0.02 else "низкая"
+            if doubt:
+                conf = f"низкая (под вопросом: {', '.join(a.name for a in doubt[:2])})"
+            v.picks.append((b, conf))
+        v.picks.sort(key=lambda x: (not x[1].startswith("средняя"), -(x[0].ev or 0)))
+        v.picks = v.picks[:2]
+        priced = [b for b in v.bets if b.best]
+        if priced:
+            v.likely = max(priced, key=lambda b: b.prob)
+        return v
+
+
+def _absent_line(team: str, absent: list) -> Optional[str]:
+    if not absent:
+        return None
+    items = []
+    for a in absent[:4]:
+        st = "не сыграет" if a.play == 0 else f"{a.status.lower()} ~{a.play * 100:.0f}%"
+        items.append(f"{_esc(a.name)} ({st})")
+    return f"🚑 {_esc(team)}: " + ", ".join(items)
+
+
+def render(v: BView) -> str:
+    g, m = v.game, v.model
+    try:
+        t = datetime.fromisoformat(g.start.replace("Z", "+00:00")).astimezone(MSK).strftime("%d.%m %H:%M")
+    except ValueError:
+        t = ""
+    lines = [f"🏀 <b>{t} {_esc(g.home)} — {_esc(g.away)}</b> (NBA, время МСК)"]
+    ml, spr, tot = v.line.get("ml"), v.line.get("spread"), v.line.get("total")
+    if ml or spr or tot:
+        parts = []
+        if ml:
+            parts.append(f"П1 {_pct(ml['home'])} · П2 {_pct(ml['away'])}")
+        if spr:
+            parts.append(f"фора хозяев {spr[0]:+g}")
+        if tot:
+            parts.append(f"тотал {tot[0]:g}")
+        lines.append("Линия: " + " | ".join(parts))
+    ph, pa = (m["total"] + m["margin"]) / 2, (m["total"] - m["margin"]) / 2
+    lines.append(f"Модель (с учётом состава): П1 {_pct(m['p_home'])} · П2 {_pct(1 - m['p_home'])}; "
+                 f"счёт ≈ {ph:.0f}–{pa:.0f}, разница {m['margin']:+.1f}, тотал {m['total']:.0f}")
+    for team, ab in ((g.home, v.absent[0]), (g.away, v.absent[1])):
+        s = _absent_line(team, ab)
+        if s:
+            lines.append(s)
+    b2b = [team for team, f in ((g.home, v.b2b[0]), (g.away, v.b2b[1])) if f]
+    if b2b:
+        lines.append(f"😴 Вчера играли: {', '.join(_esc(x) for x in b2b)}")
+    for b, conf in v.picks:
+        avg = f" (средний {b.avg:.2f})" if b.avg else ""
+        lines.append(f"✅ <b>{_esc(b.label)} @ {b.best:.2f}</b>{avg} — шанс ≈{_pct(b.prob)}, "
+                     f"честный кэф {1 / b.prob:.2f}, EV {b.ev * 100:+.1f}%, уверенность: {conf}")
+    if v.bets and not v.picks:
+        lines.append("⛔ Ставки с перевесом нет — пропускаю.")
+    if v.likely:
+        b = v.likely
+        note = "" if (b.ev or -1) >= 0 else " — цена ниже честной"
+        lines.append(f"Самый вероятный исход: {_esc(b.label)} ≈{_pct(b.prob)} @ {b.best:.2f}{note}")
+    for w in v.warnings:
+        lines.append(f"⚠️ {_esc(w)}")
+    lines.append("<i>На истории линия точнее модели даже с учётом составов — ставка только "
+                 "там, где цена выше честной линии. Статусы травм проверь за час до игры.</i>")
+    return "\n".join(lines)
