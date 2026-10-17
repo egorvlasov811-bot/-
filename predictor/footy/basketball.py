@@ -1,0 +1,233 @@
+"""Модель NBA: рейтинги атаки/обороны по очкам -> фора, победа, тотал.
+
+  * очки хозяев = μ + дом + атака_х + оборона_г (+ поправка за back-to-back),
+    очки гостей = μ + атака_г + оборона_х; взвешенный МНК с затуханием по
+    времени и «псевдо-матчами» (тянут к среднему при малой выборке);
+  * разница очков ~ Normal(μ_разн, σ), тотал ~ Normal(μ_тот, σ_т): σ — по
+    остаткам. Ничьих нет (овертайм), поэтому P(победа) = Φ(разница / σ);
+  * back-to-back: команда, игравшая накануне, — отдельный коэффициент.
+
+Ориентиры для проверки: Elo в стиле FiveThirtyEight и закрывающая линия
+ESPN BET / DraftKings. Итог (README): модель намного лучше Elo, но хуже линии,
+ставки против линии в минусе — в бот не добавлена.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from datetime import date, timedelta
+from typing import Dict, List, Optional, Sequence, Tuple
+
+
+@dataclass
+class NbaParams:
+    half_life_days: float = 60.0    # walk-forward 2024/25: 60 дн. лучше 30–240
+    prior_games: float = 2.0
+    iters: int = 25
+    min_sigma: float = 10.0
+
+
+def _d(s: str) -> date:
+    return date.fromisoformat(s[:10])
+
+
+def _phi(x: float) -> float:
+    return 0.5 * (1 + math.erf(x / math.sqrt(2)))
+
+
+def rest_flags(games: Sequence) -> Dict[int, Tuple[bool, bool]]:
+    """{id матча: (хозяева играли накануне, гости играли накануне)}."""
+    last: Dict[str, date] = {}
+    out = {}
+    for g in sorted(games, key=lambda g: g.start):
+        d = _d(g.start) if len(g.start) >= 10 else _d(g.date)
+        # дата старта по UTC: вечерние матчи США переходят на следующий день —
+        # «накануне» = разница ровно 1 календарный день по UTC
+        out[g.id] = (last.get(g.home) == d - timedelta(days=1),
+                     last.get(g.away) == d - timedelta(days=1))
+        last[g.home] = d
+        last[g.away] = d
+    return out
+
+
+class NbaModel:
+    def __init__(self, games: Sequence, ref_date: str, params: Optional[NbaParams] = None,
+                 rest: Optional[Dict[int, Tuple[bool, bool]]] = None):
+        p = self.p = params or NbaParams()
+        ref = _d(ref_date)
+        past = [g for g in games if g.date < ref_date and g.hs is not None]
+        self.rest = rest if rest is not None else rest_flags(games)
+        rows = []
+        for g in past:
+            age = (ref - _d(g.date)).days
+            w = 0.5 ** (age / p.half_life_days)
+            if w < 0.01:
+                continue
+            bh, ba = self.rest.get(g.id, (False, False))
+            rows.append((g.home, g.away, g.hs, g.as_, w, bh, ba))
+        teams = sorted({r[0] for r in rows} | {r[1] for r in rows})
+        att = {t: 0.0 for t in teams}
+        dfn = {t: 0.0 for t in teams}
+        sw = sum(r[4] for r in rows) or 1.0
+        mu = sum(r[4] * (r[2] + r[3]) / 2 for r in rows) / sw if rows else 112.0
+        hca, b2b = 2.5, 1.5
+        for _ in range(p.iters if rows else 0):
+            # хозяева: hs = mu + hca + att_h + dfn_a - b2b*bh ; гости: as = mu + att_a + dfn_h - b2b*ba
+            num = sum(r[4] * ((r[2] - hca - att[r[0]] - dfn[r[1]] + b2b * r[5]) +
+                              (r[3] - att[r[1]] - dfn[r[0]] + b2b * r[6])) for r in rows)
+            mu = num / (2 * sw)
+            hca = sum(r[4] * (r[2] - mu - att[r[0]] - dfn[r[1]] + b2b * r[5]) for r in rows) / sw
+            nb = sum(r[4] * (r[5] + r[6]) for r in rows)
+            if nb > 0:
+                b2b = sum(r[4] * (r[5] * (mu + hca + att[r[0]] + dfn[r[1]] - r[2]) +
+                                  r[6] * (mu + att[r[1]] + dfn[r[0]] - r[3])) for r in rows) / nb
+            na = {t: 0.0 for t in teams}
+            wa = {t: p.prior_games for t in teams}
+            nd = {t: 0.0 for t in teams}
+            for h, a, hs, as_, w, bh, ba in rows:
+                na[h] += w * (hs - mu - hca - dfn[a] + b2b * bh)
+                na[a] += w * (as_ - mu - dfn[h] + b2b * ba)
+                wa[h] += w
+                wa[a] += w
+            att = {t: na[t] / wa[t] for t in teams}
+            for h, a, hs, as_, w, bh, ba in rows:
+                nd[a] += w * (hs - mu - hca - att[h] + b2b * bh)
+                nd[h] += w * (as_ - mu - att[a] + b2b * ba)
+            dfn = {t: nd[t] / wa[t] for t in teams}
+        self.mu, self.hca, self.b2b, self.att, self.dfn = mu, hca, b2b, att, dfn
+        # σ разницы и тотала — по взвешенным остаткам
+        rm = rt = 0.0
+        for h, a, hs, as_, w, bh, ba in rows:
+            eh, ea = self._pts(h, a, bh, ba)
+            rm += w * ((hs - as_) - (eh - ea)) ** 2
+            rt += w * ((hs + as_) - (eh + ea)) ** 2
+        self.sigma = max(p.min_sigma, math.sqrt(rm / sw)) if rows else 12.5
+        self.sigma_t = max(p.min_sigma, math.sqrt(rt / sw)) if rows else 19.0
+
+    def _pts(self, home: str, away: str, bh: bool = False, ba: bool = False) -> Tuple[float, float]:
+        eh = self.mu + self.hca + self.att.get(home, 0.0) + self.dfn.get(away, 0.0) - self.b2b * bh
+        ea = self.mu + self.att.get(away, 0.0) + self.dfn.get(home, 0.0) - self.b2b * ba
+        return eh, ea
+
+    def predict(self, home: str, away: str, b2b_home: bool = False,
+                b2b_away: bool = False) -> Dict[str, float]:
+        eh, ea = self._pts(home, away, b2b_home, b2b_away)
+        m, t = eh - ea, eh + ea
+        return {"pts_home": eh, "pts_away": ea, "margin": m, "total": t,
+                "p_home": _phi(m / self.sigma), "sigma": self.sigma, "sigma_t": self.sigma_t}
+
+    def p_cover(self, pred: dict, spread: float) -> float:
+        """P(хозяева покрывают фору spread), spread < 0 — хозяева дают очки."""
+        return _phi((pred["margin"] + spread) / pred["sigma"])
+
+    def p_over(self, pred: dict, line: float) -> float:
+        return 1 - _phi((line - pred["total"]) / pred["sigma_t"])
+
+
+# ------------------------------------------------------------------ Elo (538)
+class Elo:
+    """Elo в стиле FiveThirtyEight: K=20, дом +100, множитель за разницу очков,
+    между сезонами — 25% возврата к 1505."""
+
+    def __init__(self, k: float = 20.0, home: float = 100.0, carry: float = 0.75):
+        self.k, self.home, self.carry = k, home, carry
+        self.r: Dict[str, float] = {}
+        self.season: Optional[int] = None
+
+    @staticmethod
+    def season_of(g) -> int:
+        d = _d(g.date)
+        return d.year if d.month >= 8 else d.year - 1
+
+    def p_home(self, home: str, away: str) -> float:
+        dr = self.r.get(home, 1505) + self.home - self.r.get(away, 1505)
+        return 1 / (1 + 10 ** (-dr / 400))
+
+    def update(self, g) -> None:
+        s = self.season_of(g)
+        if self.season is not None and s != self.season:
+            self.r = {t: 1505 + self.carry * (v - 1505) for t, v in self.r.items()}
+        self.season = s
+        rh, ra = self.r.get(g.home, 1505), self.r.get(g.away, 1505)
+        p = self.p_home(g.home, g.away)
+        y = 1.0 if g.hs > g.as_ else 0.0
+        mov = abs(g.hs - g.as_)
+        diff = (rh + self.home - ra) if y else (ra - rh - self.home)
+        mult = ((mov + 3) ** 0.8) / (7.5 + 0.006 * diff)
+        delta = self.k * mult * (y - p)
+        self.r[g.home] = rh + delta
+        self.r[g.away] = ra - delta
+
+
+# ------------------------------------------------------------------ проверка
+def no_vig(a: Optional[float], b: Optional[float]) -> Optional[float]:
+    if not a or not b:
+        return None
+    ia, ib = 1 / a, 1 / b
+    return ia / (ia + ib)
+
+
+def walk_forward(games: Sequence, start: str, params: NbaParams, lines: Dict[int, object],
+                 end: str = "9999", refit_days: int = 7, edge_pts: float = 3.0) -> dict:
+    """Log-loss победы: доля хозяев, Elo, модель, линия; ставки против форы/тотала.
+
+    ATS: если модель расходится с форой DK на ≥ edge_pts очков — ставка на
+    сторону модели по −110 (1.91); безубыточность 52.4%.
+    """
+    rest = rest_flags(games)
+    elo = Elo()
+    model, fitted = None, None
+    ll = {"home": [], "elo": [], "model": [], "line": [], "blend": []}
+    ats, ou = [], []
+    mae_m = mae_l = 0.0
+    n_l = 0
+    home_rate = None
+    for g in sorted(games, key=lambda g: g.start):
+        if g.date >= start and g.date < end:
+            if fitted is None or (_d(g.date) - _d(fitted)).days >= refit_days:
+                model = NbaModel(games, g.date, params, rest)
+                fitted = g.date
+                past = [x for x in games if x.date < g.date]
+                home_rate = sum(x.hs > x.as_ for x in past) / len(past) if past else 0.58
+            bh, ba = rest.get(g.id, (False, False))
+            pr = model.predict(g.home, g.away, bh, ba)
+            y = g.hs > g.as_
+            pe = elo.p_home(g.home, g.away)
+            ln = lines.get(g.id)
+            pl = no_vig(ln.ml_home, ln.ml_away) if ln else None
+            cands = {"home": home_rate, "elo": pe, "model": pr["p_home"]}
+            if pl is not None:
+                cands["line"] = pl
+                cands["blend"] = 0.5 * pl + 0.5 * pr["p_home"]
+            for k, p in cands.items():
+                p = min(max(p, 1e-6), 1 - 1e-6)
+                ll[k].append(-math.log(p if y else 1 - p))
+            if ln and ln.spread is not None:
+                margin = g.hs - g.as_
+                mae_m += abs(margin - pr["margin"])
+                mae_l += abs(margin + ln.spread)
+                n_l += 1
+                gap = pr["margin"] + ln.spread      # > 0: модель за хозяев против форы
+                if abs(gap) >= edge_pts and margin + ln.spread != 0:
+                    won = (margin + ln.spread > 0) == (gap > 0)
+                    ats.append(0.91 if won else -1.0)
+            if ln and ln.total is not None:
+                gap = pr["total"] - ln.total
+                tot = g.hs + g.as_
+                if abs(gap) >= edge_pts and tot != ln.total:
+                    won = (tot > ln.total) == (gap > 0)
+                    ou.append(0.91 if won else -1.0)
+        elo.update(g)
+
+    def avg(xs):
+        return sum(xs) / len(xs) if xs else None
+    return {"n": len(ll["model"]),
+            "logloss": {k: avg(v) for k, v in ll.items()},
+            "n_line": len(ll["line"]),
+            "mae_model": mae_m / n_l if n_l else None,
+            "mae_line": mae_l / n_l if n_l else None,
+            "ats_n": len(ats), "ats_roi": avg(ats),
+            "ats_hit": (sum(1 for x in ats if x > 0) / len(ats)) if ats else None,
+            "ou_n": len(ou), "ou_roi": avg(ou),
+            "ou_hit": (sum(1 for x in ou if x > 0) / len(ou)) if ou else None}
