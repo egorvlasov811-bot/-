@@ -36,6 +36,12 @@ EXPRESS_COMPS = ("CL", "PL", "PD", "BL1", "SA", "FL1")
 # ~5500 матчей — log-loss 1X2 0.9873 (голы) -> 0.9839 (70% xG), лучше во всех 5
 XG_WEIGHT = 0.7
 
+# составы: показываем «ещё не объявлены» за 2 ч, запрашиваем за 75 мин,
+# пока их нет — разбор пересчитывается раз в 5 минут
+LINEUP_WINDOW_MIN = 120
+LINEUP_FETCH_MIN = 75
+LINEUP_RECHECK = 300
+
 
 @dataclass
 class Fixture:
@@ -81,6 +87,7 @@ class FootyService:
         self.seasons = seasons
         self.today = today
         self.cache = _TTLCache(clock)
+        self._lineup_source = None
 
     # ------------------------------------------------------------ источники
     @property
@@ -226,6 +233,40 @@ class FootyService:
             self.cache.put(("fpl",), hit)
         return hit
 
+    @property
+    def lineup_source(self):
+        """None без ключа API-Football — тогда составы не смотрим."""
+        if self._lineup_source is None and os.environ.get("API_FOOTBALL_KEY"):
+            from .data.lineups import LineupSource
+            self._lineup_source = LineupSource()
+        return self._lineup_source
+
+    def _lineups(self, home: str, away: str, kickoff: str) -> Optional[dict]:
+        """{'confirmed': True, 'home': {...}, 'away': {...}, '_sides': ...},
+        {'pending': True} за 2 часа до матча, пока составов нет, иначе None."""
+        if not kickoff:
+            return None
+        try:
+            ko = datetime.fromisoformat(kickoff.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        left = (ko - datetime.fromtimestamp(self.cache.clock(), timezone.utc)).total_seconds() / 60
+        if not 0 < left <= LINEUP_WINDOW_MIN:
+            return None
+        src = self.lineup_source
+        if src is None:
+            return None
+        sides = None
+        if left <= LINEUP_FETCH_MIN:
+            try:
+                sides = src.for_match(home, away, kickoff)
+            except Exception:
+                sides = None
+        if sides is None:
+            return {"pending": True}
+        return {"confirmed": True, "_sides": sides,
+                **{k: v.to_dict() for k, v in sides.items()}}
+
     def xg_book(self, competition: str) -> Optional[rt.RatingBook]:
         """Рейтинг по xG (Understat) для топ-5 лиг; None, если данных нет."""
         from .data import understat
@@ -307,6 +348,8 @@ class FootyService:
         lg = history.league(competition)
         key = ("analysis", lg.code, home, away, with_odds, with_btts)
         hit = self.cache.get(key, 1800)
+        if hit is not None and (hit.get("lineups") or {}).get("pending"):
+            hit = self.cache.get(key, LINEUP_RECHECK)  # ждём составы — чаще
         if hit is not None:
             return hit  # type: ignore[return-value]
 
@@ -361,13 +404,22 @@ class FootyService:
 
         # травмы/дисквалификации (АПЛ, FPL): список + скромная поправка к атаке
         # в модельной части; линия их уже учла, итог на 90% от неё
+        # подтверждённые составы (за ~час до матча): кто из основы не в старте
+        lineups, lu = self._lineups(home, away, kickoff), None
+        if lineups and lineups.get("confirmed"):
+            lu = lineups.pop("_sides")
+            if prior is not None:
+                prior = (prior[0] * lu["home"].attack_multiplier(),
+                         prior[1] * lu["away"].attack_multiplier())
+
         absences = {}
         if lg.code == "PL":
             try:
                 inj = self.injuries()
                 for side, name in (("home", home), ("away", away)):
                     absences[side] = inj.absences(name)
-                if prior is not None:
+                # состав известен — он точнее статусов травм, второй раз не режем
+                if prior is not None and lu is None:
                     prior = (prior[0] * inj.attack_multiplier(home),
                              prior[1] * inj.attack_multiplier(away))
             except Exception as e:
@@ -451,6 +503,7 @@ class FootyService:
                                  "xgi_share": round(a.xgi_share, 3)}
                                 for a in lst] for side, lst in absences.items()},
             "notes": notes,
+            "lineups": lineups or {},
         })
         if p1x2:
             d["market_1x2"] = {k: round(v, 4) for k, v in p1x2.items()}
@@ -621,6 +674,8 @@ def format_text(d: dict) -> str:
                 tag = "не сыграет" if a["p_out"] >= 0.99 else f"{(1 - a['p_out']) * 100:.0f}%"
                 parts.append(f"{a['name']} ({tag})")
             lines.append(f"🚑 {_esc(d[side])}: {_esc(', '.join(parts))}")
+    lines.extend(lineup_lines(d))
+    lines.extend(min_price_lines(d))
     vb = [b for b in d["value_bets"] if b["ev"] > 0][:3]
     if vb:
         lines.append("")
@@ -633,6 +688,47 @@ def format_text(d: dict) -> str:
     for n in d.get("notes", []):
         lines.append(f"<i>⚠ {_esc(n)}</i>")
     return "\n".join(lines)
+
+
+def min_price_lines(d: dict) -> List[str]:
+    """«Брать не ниже»: кэф, ниже которого ставка в минус (сверка с любой конторой)."""
+    from .value import min_price
+    p, dc, t = d["1x2"], d.get("double_chance") or {}, d["totals"].get("2.5") or {}
+    out = ["", "<b>💰 Брать не ниже</b> <i>(в любой конторе; ниже — ставка в минус)</i>:"]
+    out.append(f"П1 {min_price(p['home']):.2f} · X {min_price(p['draw']):.2f} · "
+               f"П2 {min_price(p['away']):.2f}")
+    if dc:
+        out.append(f"1X {min_price(dc['1X']):.2f} · 12 {min_price(dc['12']):.2f} · "
+                   f"X2 {min_price(dc['X2']):.2f}")
+    if t:
+        out.append(f"ТБ2.5 {min_price(t['over']):.2f} · ТМ2.5 {min_price(t['under']):.2f}")
+    bt = d.get("btts") or {}
+    if bt.get("yes"):
+        out.append(f"Обе забьют: да {min_price(bt['yes']):.2f} · "
+                   f"нет {min_price(1 - bt['yes']):.2f}")
+    return out
+
+
+def lineup_lines(d: dict) -> List[str]:
+    """Подтверждённые составы и кто из основы не в старте."""
+    lu = d.get("lineups") or {}
+    if lu.get("pending"):
+        return ["📋 Составы ещё не объявлены (обычно за ~час до матча)."]
+    if not lu.get("confirmed"):
+        return []
+    out = ["📋 <b>Составы подтверждены</b>"]
+    for side in ("home", "away"):
+        s = lu.get(side) or {}
+        miss = s.get("missing") or []
+        if miss:
+            names = ", ".join(f"{m['name']}" + (f" ({m['share'] * 100:.0f}% атаки)"
+                                                 if m.get("share", 0) >= 0.1 else "")
+                              for m in miss[:5])
+            tag = " — <b>ротация</b>" if s.get("rotation") else ""
+            out.append(f"🔄 {_esc(d[side])}: нет в старте {_esc(names)}{tag}")
+        elif s.get("known"):
+            out.append(f"✅ {_esc(d[side])}: основа на месте")
+    return out
 
 
 def _bet_label(b: dict) -> str:

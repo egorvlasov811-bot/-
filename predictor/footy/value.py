@@ -48,6 +48,22 @@ def ev_with_push(win: float, push: float, decimal_odds: float) -> float:
     return win * (decimal_odds - 1.0) + push * 0.0 - lose
 
 
+# запас к честной цене в «брать не ниже» — тот же порог EV, что у ставок
+MIN_PRICE_EDGE = 0.01
+
+
+def min_price(prob: float, edge: float = MIN_PRICE_EDGE) -> float:
+    """Минимальный кэф, при котором ставка в плюсе с запасом `edge`.
+
+    Нужен, чтобы сверить цену в любой конторе (например, которой нет в
+    The Odds API): ниже этого кэфа ставка в минус.
+    """
+    if prob <= 0:
+        return float("inf")
+    import math
+    return math.ceil((1.0 + edge) / prob * 100 - 1e-9) / 100
+
+
 def edge(prob: float, decimal_odds: float) -> float:
     """Перевес модели над сырой вероятностью коэффициента (в долях)."""
     return prob - implied_prob(decimal_odds)

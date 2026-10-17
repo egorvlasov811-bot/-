@@ -276,6 +276,7 @@ def _absent_line(team: str, absent: list) -> Optional[str]:
 
 
 def render(v: BView) -> str:
+    from .value import min_price
     g, m = v.game, v.model
     try:
         t = datetime.fromisoformat(g.start.replace("Z", "+00:00")).astimezone(MSK).strftime("%d.%m %H:%M")
@@ -305,13 +306,14 @@ def render(v: BView) -> str:
     for b, conf in v.picks:
         avg = f" (средний {b.avg:.2f})" if b.avg else ""
         lines.append(f"✅ <b>{_esc(b.label)} @ {b.best:.2f}</b>{avg} — шанс ≈{_pct(b.prob)}, "
-                     f"честный кэф {1 / b.prob:.2f}, EV {b.ev * 100:+.1f}%, уверенность: {conf}")
+                     f"брать не ниже {min_price(b.prob):.2f}, EV {b.ev * 100:+.1f}%, уверенность: {conf}")
     if v.bets and not v.picks:
         lines.append("⛔ Ставки с перевесом нет — пропускаю.")
     if v.likely:
         b = v.likely
         note = "" if (b.ev or -1) >= 0 else " — цена ниже честной"
-        lines.append(f"Самый вероятный исход: {_esc(b.label)} ≈{_pct(b.prob)} @ {b.best:.2f}{note}")
+        lines.append(f"Самый вероятный исход: {_esc(b.label)} ≈{_pct(b.prob)} @ {b.best:.2f}{note} "
+                     f"(брать не ниже {min_price(b.prob):.2f})")
     for w in v.warnings:
         lines.append(f"⚠️ {_esc(w)}")
     lines.append("<i>На истории линия точнее модели даже с учётом составов — ставка только "

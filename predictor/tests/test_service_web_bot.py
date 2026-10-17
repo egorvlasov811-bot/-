@@ -135,3 +135,37 @@ def test_bot_private(tmp_path):
               allowed={1})
     bot.handle({"message": {"chat": {"id": 2}, "from": {"id": 2}, "text": "/start"}})
     assert sent[-1][1]["text"].startswith("Бот приватный.") and "2" in sent[-1][1]["text"]
+
+
+def test_analyze_with_confirmed_lineups(tmp_path):
+    from datetime import datetime, timezone
+    from footy.data.lineups import Regular, SideLineup
+
+    class Src:
+        def __init__(self):
+            self.ready = False
+
+        def for_match(self, home, away, kickoff):
+            if not self.ready:
+                return None
+            return {"home": SideLineup("Arsenal", ["x"], known=True,
+                                       missing=[Regular("Saka", 1, 0.3)]),
+                    "away": SideLineup("Chelsea", ["y"], known=True)}
+
+    now = [datetime(2026, 10, 18, 12, 30, tzinfo=timezone.utc).timestamp()]
+    _write_hist(tmp_path)
+    s = FootyService(FakeProvider(), odds_provider=None, hist_dir=str(tmp_path),
+                     auto_download=False, today=lambda: TODAY, clock=lambda: now[0])
+    s.injuries = lambda: (_ for _ in ()).throw(RuntimeError("offline"))
+    src = s._lineup_source = Src()
+    fx = s.fixture("PL", 1)
+    d = s.analyze_fixture(fx)               # за 90 мин — ждём составы
+    assert d["lineups"] == {"pending": True} and "ещё не объявлены" in format_text(d)
+    base = d["model_lambda"]["home"]
+    now[0] += 30 * 60
+    src.ready = True
+    d = s.analyze_fixture(fx)               # кэш «ждём составы» живёт 5 мин
+    assert d["lineups"]["confirmed"] and "_sides" not in d["lineups"]
+    assert abs(d["model_lambda"]["home"] - base * 0.85) < 0.01
+    assert "нет в старте Saka (30% атаки)" in format_text(d)
+    json.dumps(d)                            # веб отдаёт как JSON

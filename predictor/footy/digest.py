@@ -274,6 +274,7 @@ def _ko(utc: str) -> str:
 
 
 def today_text(picks: List[Pick], expresses: List[ex.Express], matches: int) -> str:
+    from .value import min_price
     lines = [f"<b>Ставки на сегодня</b> (матчей с линией: {matches}, время МСК)"]
     if picks:
         lines.append("")
@@ -281,7 +282,8 @@ def today_text(picks: List[Pick], expresses: List[ex.Express], matches: int) -> 
         for p in picks:
             elo = f", Elo {p.elo * 100:.0f}%" if p.elo is not None else ""
             lines.append(f"• {_ko(p.kickoff)} {_esc(p.match)}: <b>{_esc(p.selection)}</b> "
-                         f"@ {p.price:.2f} — шанс {p.prob * 100:.0f}% "
+                         f"@ {p.price:.2f} (брать не ниже {min_price(p.prob):.2f}) — "
+                         f"шанс {p.prob * 100:.0f}% "
                          f"(модель {p.model * 100:.0f}%{elo}), EV {p.ev * 100:+.1f}%")
     else:
         lines += ["", "Событий, где всё сходится, сегодня нет — это тоже ответ."]
@@ -291,7 +293,7 @@ def today_text(picks: List[Pick], expresses: List[ex.Express], matches: int) -> 
         for l in e.legs:
             k = f"{l.price:.2f}" if l.price else f"≈{l.est_price:.2f}*"
             lines.append(f"  • {_ko(l.kickoff)} {_esc(l.match)}: {_esc(l.selection)} "
-                         f"({l.prob * 100:.0f}%) @ {k}")
+                         f"({l.prob * 100:.0f}%) @ {k}, не ниже {min_price(l.prob):.2f}")
     lines += ["", "<i>Кэфы событий — лучшие среди контор, экспрессов — средние "
                   "(ставятся в одной конторе). Вероятности, а не гарантии: на истории "
                   "стабильного плюса нет, EV экспрессов отрицательный. Составы — "
