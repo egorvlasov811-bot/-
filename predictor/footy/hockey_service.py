@@ -270,7 +270,7 @@ _STATUS = {"confirmed": "подтверждён", "likely": "вероятно", 
 def _gk(gk: Optional[Goalie], b2b: bool) -> str:
     if gk is None:
         return "неизвестен" + (" (вчера играли)" if b2b else "")
-    stat = f" {gk.sv:.3f}".replace(" 0.", " .") if gk.sv is not None else ""
+    stat = f" {gk.sv:.3f}".replace(" 0.", " .") if gk.sv is not None and gk.games else ""
     note = f", игр: {gk.games}" if gk.games else ""
     tail = ", вчера играли — возможен сменщик" if b2b and not gk.confirmed else (
         ", вчера играли" if b2b else "")
