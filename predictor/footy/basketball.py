@@ -125,6 +125,46 @@ class NbaModel:
         return 1 - _phi((line - pred["total"]) / pred["sigma_t"])
 
 
+# ------------------------------------------------------------------ составы
+class Availability:
+    """Поправка на состав: кто из сильных игроков пропускает или вернулся.
+
+    Вклад игрока v — средний Game Score за сыгранный матч (затухание по его
+    матчам, сжатие к 0 при малой выборке). Доступность a — доля последних матчей
+    команды, где он играл (EMA по матчам команды). Для матча:
+        x(команда) = Σ v · (сыграл сейчас − a)
+    Рейтинги команд уже отражают «обычный» состав, поэтому важен только
+    сдвиг относительно него: пропуск звезды — минус, возвращение — плюс.
+    Матчи обрабатываются строго по порядку: update() — после прогноза.
+    """
+
+    def __init__(self, decay: float = 0.9, team_alpha: float = 1 / 15, shrink: float = 3.0):
+        self.decay, self.alpha, self.shrink = decay, team_alpha, shrink
+        self.sum: Dict[str, float] = {}
+        self.wt: Dict[str, float] = {}
+        self.avail: Dict[str, Dict[str, float]] = {}   # команда -> игрок -> доступность
+
+    def value(self, pid: str) -> float:
+        return self.sum.get(pid, 0.0) / (self.wt.get(pid, 0.0) + self.shrink)
+
+    def x(self, team: str, played: Sequence[str]) -> float:
+        av = self.avail.get(team, {})
+        ps = set(played)
+        return sum(self.value(p) * ((p in ps) - av.get(p, 0.0)) for p in ps | set(av))
+
+    def update(self, team: str, rows: Sequence) -> None:
+        av = self.avail.setdefault(team, {})
+        played = {r.pid for r in rows if r.played}
+        for p in set(av) | played:
+            av[p] = (1 - self.alpha) * av.get(p, 0.0) + self.alpha * (p in played)
+        for p in [p for p, a in av.items() if a < 0.02 and p not in played]:
+            del av[p]
+        for r in rows:
+            if r.played:
+                self.sum[r.pid] = self.decay * self.sum.get(r.pid, 0.0) + r.gmsc
+                self.wt[r.pid] = self.decay * self.wt.get(r.pid, 0.0) + 1
+
+
 # ------------------------------------------------------------------ Elo (538)
 class Elo:
     """Elo в стиле FiveThirtyEight: K=20, дом +100, множитель за разницу очков,
@@ -169,7 +209,9 @@ def no_vig(a: Optional[float], b: Optional[float]) -> Optional[float]:
 
 
 def walk_forward(games: Sequence, start: str, params: NbaParams, lines: Dict[int, object],
-                 end: str = "9999", refit_days: int = 7, edge_pts: float = 3.0) -> dict:
+                 end: str = "9999", refit_days: int = 7, edge_pts: float = 3.0,
+                 box: Optional[Dict[int, dict]] = None, beta: float = 0.0,
+                 gamma: float = 0.0, pairs: Optional[list] = None) -> dict:
     """Log-loss победы: доля хозяев, Elo, модель, линия; ставки против форы/тотала.
 
     ATS: если модель расходится с форой DK на ≥ edge_pts очков — ставка на
@@ -177,6 +219,7 @@ def walk_forward(games: Sequence, start: str, params: NbaParams, lines: Dict[int
     """
     rest = rest_flags(games)
     elo = Elo()
+    av = Availability() if box is not None else None
     model, fitted = None, None
     ll = {"home": [], "elo": [], "model": [], "line": [], "blend": []}
     ats, ou = [], []
@@ -192,6 +235,16 @@ def walk_forward(games: Sequence, start: str, params: NbaParams, lines: Dict[int
                 home_rate = sum(x.hs > x.as_ for x in past) / len(past) if past else 0.58
             bh, ba = rest.get(g.id, (False, False))
             pr = model.predict(g.home, g.away, bh, ba)
+            bx = (box or {}).get(g.id)
+            if av is not None and bx and g.home in bx and g.away in bx:
+                xh = av.x(g.home, [r.pid for r in bx[g.home] if r.played])
+                xa = av.x(g.away, [r.pid for r in bx[g.away] if r.played])
+                if pairs is not None:
+                    pairs.append((g.date, (g.hs - g.as_) - pr["margin"],
+                                  (g.hs + g.as_) - pr["total"], xh - xa, xh + xa))
+                pr["margin"] += beta * (xh - xa)
+                pr["total"] += gamma * (xh + xa)
+                pr["p_home"] = _phi(pr["margin"] / pr["sigma"])
             y = g.hs > g.as_
             pe = elo.p_home(g.home, g.away)
             ln = lines.get(g.id)
@@ -219,6 +272,11 @@ def walk_forward(games: Sequence, start: str, params: NbaParams, lines: Dict[int
                     won = (tot > ln.total) == (gap > 0)
                     ou.append(0.91 if won else -1.0)
         elo.update(g)
+        if av is not None:
+            bx = (box or {}).get(g.id) or {}
+            for t in (g.home, g.away):
+                if t in bx:
+                    av.update(t, bx[t])
 
     def avg(xs):
         return sum(xs) / len(xs) if xs else None

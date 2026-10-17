@@ -66,3 +66,20 @@ def test_parsers():
                                              "team": {"displayName": "Memphis Grizzlies", "abbreviation": "MEM"}}]}]}]}
     g, = parse_scoreboard(js)
     assert g.finished and g.periods == 5 and g.start == "2026-01-15T19:00:00Z" and g.hs == 118
+
+
+def test_availability_star_absence_and_boxscore_parse():
+    from footy.data.nba import PlayerLine, parse_boxscore
+    av = bb.Availability(team_alpha=0.5, shrink=0.0)
+    star, bench = PlayerLine("1", "Star", 36, 30.0, True), PlayerLine("2", "Bench", 15, 5.0, True)
+    for _ in range(5):
+        av.update("A", [star, bench])
+    assert av.x("A", ["1", "2"]) > -1.0               # обычный состав — сдвига почти нет
+    assert av.x("A", ["2"]) < -25                      # звезда пропускает — большой минус
+    js = {"boxscore": {"players": [{"team": {"displayName": "A"}, "statistics": [{
+        "keys": ["minutes", "points", "fieldGoalsMade-fieldGoalsAttempted",
+                 "freeThrowsMade-freeThrowsAttempted", "assists"],
+        "athletes": [{"athlete": {"id": 1, "displayName": "Star"}, "stats": ["30", "20", "8-15", "4-5", "5"]},
+                     {"athlete": {"id": 2, "displayName": "Out"}, "didNotPlay": True, "stats": []}]}]}]}}
+    rows = parse_boxscore(js)["A"]
+    assert rows[0].played and rows[0].gmsc > 10 and not rows[1].played

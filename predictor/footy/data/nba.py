@@ -45,6 +45,53 @@ class NbaGame:
 
 
 @dataclass
+class PlayerLine:
+    pid: str
+    name: str
+    minutes: float
+    gmsc: float          # Game Score Холлинджера — вклад игрока за матч
+    played: bool
+
+
+def _split(x: str) -> tuple:
+    try:
+        a, b = str(x).split("-")
+        return float(a), float(b)
+    except (ValueError, TypeError):
+        return 0.0, 0.0
+
+
+def game_score(st: dict) -> float:
+    """PTS + 0.4·FG − 0.7·FGA − 0.4·(FTA − FT) + 0.7·ORB + 0.3·DRB + STL
+    + 0.7·AST + 0.7·BLK − 0.4·PF − TOV."""
+    f = lambda k: _num(st.get(k)) or 0.0
+    fg, fga = _split(st.get("fieldGoalsMade-fieldGoalsAttempted"))
+    ft, fta = _split(st.get("freeThrowsMade-freeThrowsAttempted"))
+    return (f("points") + 0.4 * fg - 0.7 * fga - 0.4 * (fta - ft) + 0.7 * f("offensiveRebounds")
+            + 0.3 * f("defensiveRebounds") + f("steals") + 0.7 * f("assists")
+            + 0.7 * f("blocks") - 0.4 * f("fouls") - f("turnovers"))
+
+
+def parse_boxscore(js: dict) -> dict:
+    """{название команды: [PlayerLine]} из блока boxscore.players сводки."""
+    out = {}
+    for t in ((js.get("boxscore") or {}).get("players") or []):
+        team = (t.get("team") or {}).get("displayName", "")
+        rows = []
+        for block in t.get("statistics") or []:
+            keys = block.get("keys") or []
+            for a in block.get("athletes") or []:
+                st = dict(zip(keys, a.get("stats") or []))
+                mins = _num(st.get("minutes")) or 0.0
+                played = not a.get("didNotPlay") and mins > 0
+                ath = a.get("athlete") or {}
+                rows.append(PlayerLine(str(ath.get("id", "")), ath.get("displayName", ""),
+                                       mins, game_score(st) if played else 0.0, played))
+        out[team] = rows
+    return out
+
+
+@dataclass
 class NbaLine:
     ml_home: Optional[float] = None   # десятичные кэфы
     ml_away: Optional[float] = None
@@ -215,6 +262,20 @@ class NbaData:
                                                      "homeTeamOdds", "awayTeamOdds")}
                               for p in (js.get("pickcenter") or [])]})
         return parse_pickcenter(js) or ln
+
+    def boxscore(self, g: NbaGame) -> dict:
+        """Протокол сыгранного матча: кто играл, минуты, Game Score."""
+        def compact(js):
+            return {"boxscore": {"players": [{
+                "team": {"displayName": (t.get("team") or {}).get("displayName")},
+                "statistics": [{"keys": b.get("keys"), "athletes": [{
+                    "athlete": {k: (a.get("athlete") or {}).get(k) for k in ("id", "displayName")},
+                    "didNotPlay": a.get("didNotPlay"), "stats": a.get("stats")}
+                    for a in b.get("athletes") or []]} for b in t.get("statistics") or []]}
+                for t in ((js.get("boxscore") or {}).get("players") or [])]}}
+        js = self._cached(os.path.join(self.dir, "box", f"{g.id}.json"), not g.finished,
+                          f"{BASE}/summary?event={g.id}", compact)
+        return parse_boxscore(js)
 
     def range(self, d0: date, d1: date) -> List[NbaGame]:
         out, d = [], d0
