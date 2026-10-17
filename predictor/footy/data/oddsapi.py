@@ -75,6 +75,10 @@ def net_price(book: str, price: float) -> float:
     return round(1 + (price - 1) * (1 - c), 3) if c else price
 
 
+# доп. рынки (запрос по одному матчу): угловые и карточки — линии Pinnacle
+PROP_MARKETS = {"alternate_totals_corners": "corners", "alternate_totals_cards": "cards"}
+
+
 def _collect(event: dict, mode: str) -> dict:
     """Сводит кэфы всех контор события в один словарь по способу mode."""
     home, away = event.get("home_team"), event.get("away_team")
@@ -101,7 +105,12 @@ def _collect(event: dict, mode: str) -> dict:
                     side = (oc.get("name") or "").lower()
                     if side in ("yes", "no"):
                         prices.setdefault(("btts", side), []).append(price)
-                elif mk.get("key") == "totals" and oc.get("point") is not None:
+                elif mk.get("key") in PROP_MARKETS and oc.get("point") is not None:
+                    side = (oc.get("name") or "").lower()
+                    if side in ("over", "under"):
+                        prices.setdefault((PROP_MARKETS[mk["key"]], f"{float(oc['point']):g}", side),
+                                          []).append(float(price))
+                elif mk.get("key") in ("totals", "alternate_totals") and oc.get("point") is not None:
                     side = (oc.get("name") or "").lower()
                     if side in ("over", "under"):
                         ln = f"{float(oc['point']):g}"
@@ -118,6 +127,8 @@ def _collect(event: dict, mode: str) -> dict:
             out.setdefault("btts", {})[key[1]] = val
         elif key[0] == "spreads":
             out.setdefault("spreads", {}).setdefault(key[2], {})[key[1]] = val
+        elif key[0] in ("corners", "cards"):
+            out.setdefault(key[0], {}).setdefault(key[1], {})[key[2]] = val
         else:
             out.setdefault("totals", {}).setdefault(key[1], {})[key[2]] = val
     # двухисходный рынок (NHL с овертаймом) — отдельно как «ml»
@@ -128,10 +139,11 @@ def _collect(event: dict, mode: str) -> dict:
         del out["1x2"]
     if "btts" in out and len(out["btts"]) < 2:
         del out["btts"]
-    if "totals" in out:
-        out["totals"] = {k: v for k, v in out["totals"].items() if len(v) == 2}
-        if not out["totals"]:
-            del out["totals"]
+    for m in ("totals", "corners", "cards"):
+        if m in out:
+            out[m] = {k: v for k, v in out[m].items() if len(v) == 2}
+            if not out[m]:
+                del out[m]
     return out
 
 
@@ -156,6 +168,11 @@ def _merge_fair(sharp: dict, avg: dict) -> dict:
     for m in ("1x2", "ml", "btts"):
         if sharp.get(m) or avg.get(m):
             out[m] = sharp.get(m) or avg.get(m)
+    for m in ("corners", "cards"):
+        x = dict(avg.get(m) or {})
+        x.update(sharp.get(m) or {})
+        if x:
+            out[m] = x
     for m in ("totals", "spreads"):
         x = dict(avg.get(m) or {})
         for side, lines in (sharp.get(m) or {}).items() if m == "spreads" else ():

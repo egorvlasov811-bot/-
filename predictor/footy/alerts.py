@@ -45,6 +45,9 @@ DEFAULT_COMPS = ("CL", "PL", "PD", "BL1", "SA", "FL1")
 MOVE_PP = 0.04            # сдвиг честной вероятности, о котором предупреждаем
 MOVE_MIN_AGE_MIN = 90     # ранний снимок должен быть старше 1.5 ч
 
+# рынки, которые советуем: тоталы и «обе забьют» (исход матча — только контекст)
+FOCUS = (("totals",), ("btts",))
+
 SCHEMA = "CREATE TABLE IF NOT EXISTS alerts (fixture_id INTEGER PRIMARY KEY, sent_at TEXT)"
 
 
@@ -176,6 +179,8 @@ def analyze_view(d: dict) -> MatchView:
     for b in v.bets:
         if b.ev is None or b.ev < MIN_EV or b.prob < MIN_PROB or not b.agrees():
             continue
+        if b.key[:1] not in FOCUS:     # исход матча и двойной шанс не советуем
+            continue
         # «высокая» — только если исход подтверждают И модель, И Elo (у тоталов
         # Elo нет, поэтому им максимум «средняя»)
         both = b.model is not None and b.elo is not None
@@ -279,7 +284,8 @@ def render_view(v: MatchView, tips: Sequence = ()) -> str:
     lu = lineup_lines(d)
     if lu:
         lines += [""] + lu
-    lines += ["", st.DIV] + verdict_lines(v) + [st.DIV]
+    from .service import market_verdict
+    lines += ["", st.DIV] + market_verdict(d) + [st.DIV]
     for mv in v.moves:
         lines.append(f"📉 {st.esc(mv)}")
     for w in v.warnings:

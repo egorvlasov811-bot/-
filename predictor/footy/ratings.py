@@ -70,7 +70,8 @@ def fit_ratings(matches: Sequence, *, iterations: int = 100,
                 prior_games: float = 0.0,
                 init: Optional["RatingBook"] = None,
                 prior_means: Optional[Dict[str, Tuple[float, float]]] = None,
-                normalize: Optional[bool] = None) -> RatingBook:
+                normalize: Optional[bool] = None,
+                home_adv_bounds: Tuple[float, float] = (1.0, 2.0)) -> RatingBook:
     """Оценивает силы команд по истории (объекты с .home/.away/.hg/.ag).
 
     weights        — вес каждого матча (иначе задаётся через ref_date +
@@ -106,7 +107,7 @@ def fit_ratings(matches: Sequence, *, iterations: int = 100,
     atk = {t: (init.rating(t).attack if init else 1.0) for t in teams}
     dfn = {t: (init.rating(t).defense if init else 1.0) for t in teams}
     home_adv = init.home_adv if init and init.teams else (
-        max(1.0, sum_h / sum_a) if sum_a > 0 else 1.3)
+        max(home_adv_bounds[0], sum_h / sum_a) if sum_a > 0 else 1.3)
 
     gf: Dict[str, float] = defaultdict(float)   # забито командой (взвешенно)
     ga: Dict[str, float] = defaultdict(float)   # пропущено командой
@@ -151,7 +152,7 @@ def fit_ratings(matches: Sequence, *, iterations: int = 100,
         exp_home = sum(w * mu * new_atk[h] * new_def[a]
                        for h, a, _hg, _ag, w in games)
         new_home_adv = (sum_h / exp_home) if exp_home > 0 else home_adv
-        new_home_adv = min(max(new_home_adv, 1.0), 2.0)
+        new_home_adv = min(max(new_home_adv, home_adv_bounds[0]), home_adv_bounds[1])
 
         delta = max(
             max(abs(new_atk[t] - atk[t]) for t in teams),

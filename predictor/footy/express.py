@@ -88,6 +88,10 @@ class Express:
         return self.prob * self.price - 1.0
 
 
+# экспрессы — из тоталов и «обе забьют»: исход матча не советуем
+FOCUS_ONLY = True
+
+
 def _dutch(*odds) -> Optional[float]:
     if not all(odds):
         return None
@@ -141,6 +145,8 @@ def candidate_legs(d: dict) -> List[Leg]:
                        over, t.get("over")))
         out.append(Leg(label, comp, ko, f"Тотал {line}", f"ТМ {line}",
                        1.0 - over, t.get("under")))
+    if FOCUS_ONLY:
+        out = [l for l in out if l.market not in ("1X2", "Двойной шанс")]
     for l in out:
         l.fixture_id = fid
     return out

@@ -13,14 +13,17 @@ def test_settle_all_labels():
     assert s("что-то", 1, 0) is None
 
 
-def _analysis(fid, home, fair_h, best_h, model_h, elo_h):
+def _analysis(fid, home, fair_h, best_h, model_h, elo_h, best_over=2.10, model_over=0.55):
     pd = (1 - fair_h) / 2
     return {
+        "model_over25": model_over,
         "fixture_id": fid, "home": home, "away": home + " B", "kickoff": "2026-10-17T18:00:00Z",
         "competition": "PL", "basis": "market",
-        "fair_odds": {"1x2": {"home": 1 / fair_h, "draw": 1 / pd, "away": 1 / pd}},
+        "fair_odds": {"1x2": {"home": 1 / fair_h, "draw": 1 / pd, "away": 1 / pd},
+                      "totals": {"2.5": {"over": 2.0, "under": 2.0}}},
         "avg_odds": {"1x2": {"home": 1 / fair_h * 0.95, "draw": 1 / pd * 0.95, "away": 1 / pd * 0.95}},
-        "odds": {"1x2": {"home": best_h, "draw": 1 / pd * 0.97, "away": 1 / pd * 0.97}},
+        "odds": {"1x2": {"home": best_h, "draw": 1 / pd * 0.97, "away": 1 / pd * 0.97},
+                 "totals": {"2.5": {"over": best_over, "under": 1.75}}},
         "model_1x2": {"home": model_h, "draw": pd, "away": 1 - model_h - pd},
         "elo_1x2": {"home": elo_h, "draw": pd, "away": 1 - elo_h - pd},
         "1x2": {"home": fair_h, "draw": pd, "away": pd},
@@ -32,12 +35,12 @@ def _analysis(fid, home, fair_h, best_h, model_h, elo_h):
 
 
 def test_best_picks_requires_agreement_and_price():
-    good = _analysis(1, "Good", 0.55, 1.90, 0.56, 0.58)      # все согласны, цена > честной
-    model_no = _analysis(2, "ModelNo", 0.55, 1.90, 0.45, 0.58)  # модель против
-    cheap = _analysis(3, "Cheap", 0.55, 1.70, 0.60, 0.60)    # кэф ниже честного (1.82)
+    good = _analysis(1, "Good", 0.55, 1.90, 0.56, 0.58)      # ТБ 2.5: модель за, цена > честной
+    model_no = _analysis(2, "ModelNo", 0.55, 1.90, 0.56, 0.58, model_over=0.40)  # модель против
+    cheap = _analysis(3, "Cheap", 0.55, 1.90, 0.56, 0.58, best_over=1.90)  # кэф ниже честного 2.0
     picks = digest.best_picks([good, model_no, cheap])
     assert [p.match.split(" — ")[0] for p in picks] == ["Good"]
-    assert picks[0].selection.startswith("П1")
+    assert picks[0].selection == "ТБ 2.5"                    # исход матча не советуем
 
 
 def test_full_run_saves_and_reports_next_day(tmp_path):
@@ -72,8 +75,8 @@ def test_full_run_saves_and_reports_next_day(tmp_path):
     assert "Ставки на" in text and "Экспресс" in text and "✅" in text
     day = datetime.now(digest.MSK).date().isoformat()
     # имитируем результаты и смотрим итоги
-    db.execute("INSERT OR REPLACE INTO results (fixture_id, competition, hg, ag) VALUES (1,'PL',2,0)")
-    db.execute("INSERT OR REPLACE INTO results (fixture_id, competition, hg, ag) VALUES (2,'PL',0,1)")
+    db.execute("INSERT OR REPLACE INTO results (fixture_id, competition, hg, ag) VALUES (1,'PL',2,1)")
+    db.execute("INSERT OR REPLACE INTO results (fixture_id, competition, hg, ag) VALUES (2,'PL',2,2)")
     rep = digest.results_text(db, day)
     assert "Итоги" in rep and "✅" in rep and "Итог по 1 ед." in rep
 

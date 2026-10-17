@@ -29,7 +29,7 @@ def _d(fair=(0.45, 0.27, 0.28), best=(2.30, 3.6, 3.4), model=(0.46, 0.26, 0.28),
 def test_recommends_value_when_sources_agree():
     v = alerts.analyze_view(_d())
     labels = [b.label for b, _ in v.picks]
-    assert "П1 (Depor)" in labels          # 0.45·2.30 = 1.035
+    assert "П1 (Depor)" not in labels      # 0.45·2.30 > 1, но исход не советуем
     assert "ТБ 2.5" in labels              # 0.52·1.98 = 1.03, модель 60%
     assert "Ничья" not in labels           # 0.27·3.6 < 1.01
     assert v.likely is not None
@@ -45,7 +45,7 @@ def test_model_against_line_blocks_pick_and_warns():
 
 def test_no_value_says_skip():
     v = alerts.analyze_view(_d(best=(2.1, 3.4, 3.3), best_over=(1.85, 1.95)))
-    assert not v.picks and "ПРОПУСК" in alerts.render_view(v)
+    assert not v.picks and "перевеса нет" in alerts.render_view(v)
 
 
 class Svc:
@@ -100,7 +100,6 @@ def test_line_move_warning(tmp_path):
     alerts.run(svc, db, lambda c, t: sent.append(t), [5], ["PD"], now=NOW)
     text = sent[0]
     assert "линия сдвинулась" in text and "38% → 45%" in text
-    assert "это плюс" in text            # П1 рекомендована, её шанс вырос
 
 
 def test_alert_picks_feed_calibration(tmp_path):
@@ -137,7 +136,7 @@ def test_btts_bet_and_credit_guard(tmp_path):
     yes = next(b for b in v.bets if b.key == ("btts", "yes"))
     assert abs(yes.prob - (1 / 1.40) / (1 / 1.40 + 1 / 3.30)) < 1e-9
     assert any(b.key == ("btts", "yes") for b, _ in v.picks)   # 0.70·1.48 > 1.01
-    assert "Обе забьют" in alerts.render_view(v) and "(x)" in alerts.render_view(v)
+    assert "Обе забьют" in alerts.render_view(v)
 
     class S(Svc):
         def analyze_fixture(self, f, with_odds=True, with_btts=False):

@@ -60,33 +60,24 @@ class Pick:
 
 # ------------------------------------------------------------------ подборка
 def pick_candidates(d: dict) -> List[Pick]:
+    """Кандидаты дня — тоталы голов (все линии с ценой); исход матча не советуем."""
     from .market_model import market_probs
     fair, overs = market_probs(d.get("fair_odds") or {})
     if not fair:
         return []
-    best = d.get("odds") or {}
-    bx = best.get("1x2") or {}
-    model = d.get("model_1x2") or {}
-    elo = d.get("elo_1x2") or {}
+    tot = (d.get("odds") or {}).get("totals") or {}
     label = f"{d['home']} — {d['away']}"
-    names = {"home": f"П1 ({d['home']})", "draw": "X", "away": f"П2 ({d['away']})"}
     out = []
-    for k in ("home", "draw", "away"):
-        if not bx.get(k):
-            continue
-        p = fair[k]
-        out.append(Pick(d.get("fixture_id"), label, d.get("kickoff", ""), "1X2",
-                        names[k], p, model.get(k, p), elo.get(k), float(bx[k]),
-                        p * float(bx[k]) - 1))
-    t = (best.get("totals") or {}).get("2.5") or {}
-    if 2.5 in overs:
-        mo = d.get("model_over25", d["totals"]["2.5"]["over"])
-        for side, p, m in (("ТБ 2.5", overs[2.5], mo), ("ТМ 2.5", 1 - overs[2.5], 1 - mo)):
+    for ln, p in overs.items():
+        key = f"{ln:g}"
+        t = tot.get(key) or {}
+        mo = d.get("model_over25") if ln == 2.5 else None
+        for side, pr, m in ((f"ТБ {key}", p, mo), (f"ТМ {key}", 1 - p, None if mo is None else 1 - mo)):
             price = t.get("over" if side.startswith("ТБ") else "under")
             if price:
                 out.append(Pick(d.get("fixture_id"), label, d.get("kickoff", ""),
-                                "Тотал 2.5", side, p, m, None, float(price),
-                                p * float(price) - 1))
+                                f"Тотал {key}", side, pr, pr if m is None else m, None,
+                                float(price), pr * float(price) - 1))
     return out
 
 
@@ -320,7 +311,7 @@ def today_text(picks: List[Pick], expresses: List[ex.Express], matches: int,
     for i, p in enumerate(good):
         lines += item(i, p, st.num)
     if not good:
-        lines.append("Сегодня нет событий, где и цена выше честной, и линия, модель и Elo "
+        lines.append("Сегодня нет событий, где и цена выше честной, и линия с моделью "
                      "сходятся — пропустить тоже решение.")
     if edge:
         lines += ["", "🟡 <b>НА ГРАНИ</b> <i>(источники согласны, но кэф ≈ честный — "

@@ -277,7 +277,7 @@ class Bot:
             self.send(chat, render(self._hockey_analyze(g)), self.back("hl", "⬅️ Матчи NHL"))
             return
         self.send(chat, f"Считаю {home} — {away}…")
-        self.send(chat, format_text(self.service.analyze(code, home, away, with_btts=True)),
+        self.send(chat, format_text(self.service.analyze(code, home, away, with_props=True)),
                   self.back("menu", "🏠 Меню"))
 
     def on_callback(self, chat: int, data: str) -> None:
@@ -356,7 +356,7 @@ class Bot:
             if f is None:
                 self.send(chat, "Матч уже не в списке ближайших.", self.back(f"c:{parts[1]}"))
                 return
-            d = self.service.analyze_fixture(f, with_btts=True)
+            d = self.service.analyze_fixture(f, with_props=True)
             self.send(chat, format_text(d), self.back(f"c:{parts[1]}", "⬅️ К матчам"))
             try:  # ранний снимок для журнала и «движения линии» — бесплатно
                 from datetime import datetime, timezone

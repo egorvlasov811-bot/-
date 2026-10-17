@@ -1,3 +1,4 @@
+import pytest
 from footy import express as ex
 
 
@@ -90,3 +91,9 @@ def test_target_maximises_hit_chance():
                     top = max(top, e.prob)
     assert best.prob >= top - 1e-6
     assert best.ev < 0                      # средние цены с маржой -> минус
+
+
+@pytest.fixture(autouse=True)
+def _all_markets(monkeypatch):
+    """Механику экспрессов проверяем на всех рынках, включая исход матча."""
+    monkeypatch.setattr(ex, "FOCUS_ONLY", False)

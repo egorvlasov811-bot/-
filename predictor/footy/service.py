@@ -25,6 +25,7 @@ from . import report, teams
 from .analysis import LeagueContext, MatchContext, TeamForm, analyze
 from .data import history
 from .round_analyzer import _odds_key, lookup_odds
+from .data.oddsapi import PROP_MARKETS
 
 HALF_LIFE_DAYS = 365.0
 PRIOR_GAMES = 5.0
@@ -296,20 +297,57 @@ class FootyService:
         self.cache.put(key, book or False)
         return book
 
-    def btts_odds(self, sport: str, event_id: str) -> dict:
-        """«Обе забьют» одного матча (1 кредит The Odds API, кэш 30 минут)."""
+    def btts_odds(self, sport: str, event_id: str, props: bool = False) -> dict:
+        """«Обе забьют» одного матча (1 кредит The Odds API, кэш 30 минут);
+        props=True — ещё угловые и карточки Pinnacle (всего 3 кредита)."""
         op = self.odds_provider
         if op is None or not sport or not event_id:
             return {}
-        key = ("btts", event_id)
+        key = ("btts", event_id, props)
         hit = self.cache.get(key, 1800)
         if hit is not None:
             return hit
+        markets = "btts," + ",".join(PROP_MARKETS) if props else "btts"
         try:
-            out = op.event_market(sport, event_id, "btts")
+            out = op.event_market(sport, event_id, markets)
         except Exception:
             out = {}
         self.cache.put(key, out)
+        return out
+
+    def count_model(self, competition: str, kind: str):
+        """Модель угловых/карточек лиги (кэш на день); None без истории."""
+        from . import props
+        code = history.league(competition).code
+        key = ("count", code, kind, self.today().isoformat())
+        hit = self.cache.get(key, 24 * 3600)
+        if hit is None:
+            try:
+                hit = props.league_model(code, kind, self.hist_dir,
+                                         self.today().isoformat()) or False
+            except Exception:
+                hit = False
+            self.cache.put(key, hit)
+        return hit or None
+
+    def _props(self, d: dict, code: str, home: str, away: str, bt: dict) -> dict:
+        """Угловые и карточки: линия Pinnacle (если есть) + модель."""
+        from . import props
+        out = {}
+        for kind in ("corners", "cards"):
+            fair = props.fair_lines((bt.get("fair") or {}).get(kind) or {})
+            model = None
+            cm = self.count_model(code, kind)
+            if cm is not None:
+                model = cm.probs(home, away)
+            if not fair and not model:
+                continue
+            out[kind] = {"line": {k: round(v, 4) for k, v in fair.items()},
+                         "main": props.main_line(fair) if fair else None,
+                         "model": model,
+                         "best": (bt.get("best") or {}).get(kind) or {},
+                         "per_book": {b: x.get(kind) for b, x in (bt.get("per_book") or {}).items()
+                                      if x.get(kind)}}
         return out
 
     # ------------------------------------------------------------ кэфы
@@ -344,9 +382,9 @@ class FootyService:
     def analyze(self, competition: str, home: str, away: str, *,
                 home_id: Optional[int] = None, away_id: Optional[int] = None,
                 kickoff: str = "", with_odds: bool = True,
-                with_btts: bool = False) -> dict:
+                with_btts: bool = False, with_props: bool = False) -> dict:
         lg = history.league(competition)
-        key = ("analysis", lg.code, home, away, with_odds, with_btts)
+        key = ("analysis", lg.code, home, away, with_odds, with_btts, with_props)
         hit = self.cache.get(key, 1800)
         if hit is not None and (hit.get("lineups") or {}).get("pending"):
             hit = self.cache.get(key, LINEUP_RECHECK)  # ждём составы — чаще
@@ -470,15 +508,18 @@ class FootyService:
         d["model_1x2"] = {k: round(v, 4) for k, v in model_rep.one_x_two.items()}
         d["model_over25"] = round(model_rep.totals[2.5]["over"], 4)
         d["model_btts"] = round(model_rep.btts["yes"], 4)
-        if with_btts and line and line.get("event_id"):
-            bt = self.btts_odds(line.get("sport", ""), line["event_id"])
-            if bt:
+        bt = {}
+        if (with_btts or with_props) and line and line.get("event_id"):
+            bt = self.btts_odds(line.get("sport", ""), line["event_id"], props=with_props)
+            if bt.get("btts") or (bt.get("best") or {}).get("btts"):
                 d["btts_odds"] = bt
                 fb = (bt.get("fair") or {}).get("btts") or {}
                 if fb.get("yes") and fb.get("no"):
                     from .value import remove_margin
                     pf = remove_margin({"yes": fb["yes"], "no": fb["no"]})
                     d["btts"] = {"yes": round(pf["yes"], 4), "no": round(pf["no"], 4)}
+        if with_props:
+            d["props"] = self._props(d, lg.code, home, away, bt)
         d["model_lambda"] = {"home": round(model_rep.lam_home, 3),
                              "away": round(model_rep.lam_away, 3)}
         d["basis"] = "market" if p1x2 else "model"
@@ -512,6 +553,7 @@ class FootyService:
         if elo:
             d["elo_1x2"] = elo
         _finalize_1x2(d, p1x2, overs if p1x2 else {}, elo)
+        d["team_totals"] = _team_totals(d["lambda"])
         d["verdict"] = _verdict(d)
         self.cache.put(key, d)
         return d
@@ -554,10 +596,10 @@ class FootyService:
         return variants, considered, len(analyses)
 
     def analyze_fixture(self, fx: Fixture, with_odds: bool = True,
-                        with_btts: bool = False) -> dict:
+                        with_btts: bool = False, with_props: bool = False) -> dict:
         d = self.analyze(fx.competition, fx.home, fx.away, home_id=fx.home_id,
                          away_id=fx.away_id, kickoff=fx.utc, with_odds=with_odds,
-                         with_btts=with_btts)
+                         with_btts=with_btts, with_props=with_props)
         d["fixture_id"] = fx.id
         return d
 
@@ -574,6 +616,17 @@ def _pool(a: dict, b: dict, w: float) -> dict:
     q = {k: (a[k] ** (1 - w)) * (b[k] ** w) for k in ("home", "draw", "away")}
     z = sum(q.values())
     return {k: v / z for k, v in q.items()}
+
+
+def _team_totals(lam: dict) -> dict:
+    """Индивидуальные тоталы: P(команда забьёт > 0.5 / > 1.5) по Пуассону."""
+    import math
+    out = {}
+    for side in ("home", "away"):
+        x = lam[side]
+        p0 = math.exp(-x)
+        out[side] = {"0.5": round(1 - p0, 4), "1.5": round(1 - p0 * (1 + x), 4)}
+    return out
 
 
 def _finalize_1x2(d: dict, p1x2: Optional[dict], overs: dict, elo: Optional[dict]) -> None:
@@ -636,31 +689,138 @@ def _esc(s: str) -> str:
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def format_text(d: dict) -> str:
-    """Разбор матча для Telegram (parse_mode=HTML): ✅ советую / ❌ пропустить."""
+PROP_NAMES = {"corners": "угл.", "cards": "карт."}
+
+
+def market_rows(d: dict) -> List[dict]:
+    """Все рынки кроме исхода: шанс (линия, иначе модель), модель, лучший кэф."""
+    rows = []
+
+    def add(group, label, prob, model=None, best=None, book=None):
+        if prob is not None and 0 < prob < 1:
+            rows.append({"group": group, "label": label, "prob": prob, "model": model,
+                         "best": best, "book": book})
+
+    t, bo = d["totals"], (d.get("odds") or {}).get("totals") or {}
+    for ln in ("1.5", "2.5", "3.5"):
+        if ln not in t:
+            continue
+        b = bo.get(ln) or {}
+        mo = d.get("model_over25") if ln == "2.5" else None
+        add("goals", f"ТБ {ln}", t[ln]["over"], mo, b.get("over"))
+        add("goals", f"ТМ {ln}", t[ln]["under"], None if mo is None else 1 - mo, b.get("under"))
+    bb = ((d.get("btts_odds") or {}).get("best") or {}).get("btts") or {}
+    mb = d.get("model_btts")
+    add("btts", "Обе забьют — да", d["btts"]["yes"], mb, bb.get("yes"))
+    add("btts", "Обе забьют — нет", 1 - d["btts"]["yes"], None if mb is None else 1 - mb, bb.get("no"))
     from . import style as st
-    from .alerts import analyze_view, verdict_lines
+    for side in ("home", "away"):
+        tt = (d.get("team_totals") or {}).get(side) or {}
+        for ln in ("0.5", "1.5"):
+            add("team", f"ИТБ {ln} {st.short(d[side])}", tt.get(ln))
+    for kind, pr in (d.get("props") or {}).items():
+        line, model = _half(pr.get("line")), _half((pr.get("model") or {}).get("over"))
+        src = line or model
+        main = pr.get("main") if pr.get("main") in src else (min(src, key=lambda x: abs(src[x] - 0.5)) if src else None)
+        if not main:
+            continue
+        lines = sorted(src, key=float)
+        i = lines.index(main)
+        for ln in lines[max(0, i - 1):i + 2]:
+            p = src[ln]
+            m = model.get(ln) if line else None
+            b = (pr.get("best") or {}).get(ln) or {}
+            add(kind, f"ТБ {ln} {PROP_NAMES[kind]}", p, m, b.get("over"))
+            add(kind, f"ТМ {ln} {PROP_NAMES[kind]}", 1 - p, None if m is None else 1 - m,
+                b.get("under"))
+    return rows
+
+
+def _half(lines: Optional[dict]) -> dict:
+    """Только линии x.5: на целых возможен возврат, «брать не ниже» там другое."""
+    return {k: v for k, v in (lines or {}).items() if float(k) % 1 == 0.5}
+
+
+def _agrees(r: dict) -> bool:
+    from .alerts import MODEL_SLACK
+    return r["model"] is None or r["model"] >= r["prob"] - MODEL_SLACK
+
+
+def market_verdict(d: dict) -> List[str]:
+    """✅ советую (цена выше честной) / 🔎 сверь в своей конторе / ❌ не брать."""
+    from . import style as st
+    from .alerts import MIN_EV, MIN_PROB
+    from .value import min_price
+    rows = market_rows(d)
+    good = [r for r in rows if r["best"] and r["prob"] >= MIN_PROB and _agrees(r)
+            and r["prob"] * r["best"] - 1 >= MIN_EV]
+    good.sort(key=lambda r: -(r["prob"] * r["best"]))
+    out = []
+    for r in good[:2]:
+        out.append(f"✅ <b>СОВЕТУЮ: {_esc(r['label'])} @ {r['best']:.2f}</b>")
+        out.append(f"      шанс {_pct(r['prob'])}"
+                   + (f" (модель {_pct(r['model'])})" if r["model"] is not None else "")
+                   + f" · брать не ниже {min_price(r['prob']):.2f}")
+    if not good:
+        out.append("❌ <b>По ценам в нашей базе перевеса нет</b> — смотри кэфы своей конторы ниже")
+    shown = {r["label"] for r in good[:2]}
+    cands = [r for r in rows if r["label"] not in shown and r["model"] is not None
+             and 0.5 <= r["prob"] <= 0.85 and _agrees(r)]
+    cands.sort(key=lambda r: (-(r["model"] - r["prob"]), -r["prob"]))
+    if cands:
+        out += ["", "🔎 <b>Сверь в своей конторе</b> <i>(линия и модель согласны; "
+                    "кэф не ниже — ✅ бери)</i>"]
+        for r in cands[:4]:
+            out.append(f"• {_esc(r['label'])} — {_pct(r['prob'])} "
+                       f"(модель {_pct(r['model'])}) → от <b>{min_price(r['prob']):.2f}</b>")
+    # угловые/карточки: единственная цена — сам Pinnacle, она всегда «ниже честной»
+    bad = [r for r in rows if r["best"] and 0.55 <= r["prob"] <= 0.9
+           and r["group"] not in ("corners", "cards")
+           and r["best"] < min_price(r["prob"]) and r["label"] not in shown]
+    if bad:
+        r = max(bad, key=lambda r: r["prob"])
+        out.append(f"❌ Не брать: {_esc(r['label'])} @ {r['best']:.2f} — шанс {_pct(r['prob'])}, "
+                   f"кэф занижен (честно от {min_price(r['prob']):.2f})")
+    return out
+
+
+def format_text(d: dict) -> str:
+    """Разбор матча для Telegram (parse_mode=HTML): упор на голы, ОЗ, угловые,
+    карточки; исход матча — только контекст."""
+    from . import style as st
     p, t = d["1x2"], d["totals"]
     h, a = st.short(d["home"]), st.short(d["away"])
     lines = [f"⚽ <b>{_esc(h)} — {_esc(a)}</b>"]
     if d.get("kickoff"):
         lines.append(f"{st.flag(d.get('competition', ''))} {_esc(d.get('competition_name', ''))}"
                      f" · 🕒 {st.msk(d['kickoff'])} МСК")
-    lines += ["", "📊 <b>Шансы</b>",
-              f"П1 <b>{_pct(p['home'])}</b> · X <b>{_pct(p['draw'])}</b> · "
-              f"П2 <b>{_pct(p['away'])}</b>"]
-    src = []
-    if d.get("basis") == "market":
-        m = d["model_1x2"]
-        src.append(f"модель {m['home'] * 100:.0f}·{m['draw'] * 100:.0f}·{m['away'] * 100:.0f}")
-    if d.get("elo_1x2"):
-        e = d["elo_1x2"]
-        src.append(f"Elo {e['home'] * 100:.0f}·{e['draw'] * 100:.0f}·{e['away'] * 100:.0f}")
-    if src:
-        lines.append(f"<i>{' · '.join(src)}</i>")
-    lines.append(f"⚽ Голы ≈ {d['lambda']['home']:.1f} : {d['lambda']['away']:.1f} · "
-                 f"ТБ2.5 {_pct(t['2.5']['over'])} · ТБ3.5 {_pct(t['3.5']['over'])} · "
-                 f"ОЗ {_pct(d['btts']['yes'])}")
+    lines.append(f"📊 Исход: П1 {_pct(p['home'])} · X {_pct(p['draw'])} · П2 {_pct(p['away'])} "
+                 "<i>(контекст, на исход не ставлю)</i>")
+    lines += ["", f"🥅 <b>Голы</b> ≈ {d['lambda']['home']:.1f} : {d['lambda']['away']:.1f}",
+              f"ТБ1.5 {_pct(t['1.5']['over'])} · ТБ2.5 {_pct(t['2.5']['over'])} · "
+              f"ТБ3.5 {_pct(t['3.5']['over'])} · ОЗ да {_pct(d['btts']['yes'])}"]
+    tt = d.get("team_totals") or {}
+    if tt:
+        lines.append(f"Забьёт: {_esc(h)} {_pct(tt['home']['0.5'])} (2+ {_pct(tt['home']['1.5'])}) · "
+                     f"{_esc(a)} {_pct(tt['away']['0.5'])} (2+ {_pct(tt['away']['1.5'])})")
+    for kind, icon, name in (("corners", "🚩", "Угловые"), ("cards", "🟨", "Карточки")):
+        pr = (d.get("props") or {}).get(kind)
+        if not pr:
+            continue
+        m, line, main = pr.get("model"), pr.get("line") or {}, pr.get("main")
+        head = f"{icon} <b>{name}</b>"
+        if m:
+            head += f" ≈ {m['home'] + m['away']:.1f} ({m['home']:.1f} : {m['away']:.1f})"
+        lines += ["", head]
+        if main:
+            mo = (m or {}).get("over", {}).get(main)
+            lines.append(f"линия {main}: ТБ {_pct(line[main])} · ТМ {_pct(1 - line[main])}"
+                         + (f" <i>(модель ТБ {_pct(mo)})</i>" if mo is not None else ""))
+        elif m:
+            ln = min(m["over"], key=lambda x: abs(m["over"][x] - 0.5))
+            lines.append(f"линии нет — по модели: {ln}: ТБ {_pct(m['over'][ln])}")
+    if d.get("props") is not None and "cards" in (d.get("props") or {}):
+        lines.append("<i>карточки: красная в разных конторах = 1 или 2, сверь правила</i>")
     lines.append("🎯 Счёт: " + " · ".join(f"{sc} ({_pct(pr)})" for sc, pr in d["correct_scores"][:3]))
     extra = []
     for side in ("home", "away"):
@@ -674,12 +834,8 @@ def format_text(d: dict) -> str:
     extra += lineup_lines(d)
     if extra:
         lines += [""] + extra
-    v = analyze_view(d)
-    lines += ["", st.DIV] + verdict_lines(v) + [st.DIV]
+    lines += ["", st.DIV] + market_verdict(d) + [st.DIV]
     lines += min_price_lines(d)
-    warn = [w for w in v.warnings if w.startswith("модель")]
-    for w in warn:
-        lines.append(f"⚠️ {_esc(w)}")
     for n in d.get("notes", []):
         lines.append(f"<i>⚠️ {_esc(n)}</i>")
     return "\n".join(lines)
@@ -687,20 +843,35 @@ def format_text(d: dict) -> str:
 
 def min_price_lines(d: dict) -> List[str]:
     """«Брать не ниже»: кэф, ниже которого ставка в минус (сверка с любой конторой)."""
-    from .value import min_price
-    p, dc, t = d["1x2"], d.get("double_chance") or {}, d["totals"].get("2.5") or {}
+    from . import style as st
+    from .value import min_price as mp
+    t = d["totals"]
     out = ["💰 <b>Брать не ниже</b> <i>(сверяй с любой конторой)</i>"]
-    out.append(f"П1 {min_price(p['home']):.2f} · X {min_price(p['draw']):.2f} · "
-               f"П2 {min_price(p['away']):.2f}")
-    if dc:
-        out.append(f"1X {min_price(dc['1X']):.2f} · 12 {min_price(dc['12']):.2f} · "
-                   f"X2 {min_price(dc['X2']):.2f}")
-    if t:
-        out.append(f"ТБ2.5 {min_price(t['over']):.2f} · ТМ2.5 {min_price(t['under']):.2f}")
+    out.append("Голы: " + " · ".join(
+        f"ТБ{ln} {mp(t[ln]['over']):.2f} / ТМ {mp(t[ln]['under']):.2f}"
+        for ln in ("1.5", "2.5", "3.5") if ln in t))
     bt = d.get("btts") or {}
     if bt.get("yes"):
-        out.append(f"Обе забьют: да {min_price(bt['yes']):.2f} · "
-                   f"нет {min_price(1 - bt['yes']):.2f}")
+        out.append(f"Обе забьют: да {mp(bt['yes']):.2f} · нет {mp(1 - bt['yes']):.2f}")
+    tt = d.get("team_totals") or {}
+    if tt:
+        out.append("ИТБ0.5: " + " · ".join(
+            f"{_esc(st.short(d[s]))} {mp(tt[s]['0.5']):.2f}" for s in ("home", "away")))
+        out.append("ИТБ1.5: " + " · ".join(
+            f"{_esc(st.short(d[s]))} {mp(tt[s]['1.5']):.2f}" for s in ("home", "away")))
+    for kind, name in (("corners", "Угловые"), ("cards", "Карточки")):
+        pr = (d.get("props") or {}).get(kind) or {}
+        src = _half(pr.get("line")) or _half((pr.get("model") or {}).get("over"))
+        if not src:
+            continue
+        main = pr.get("main") if pr.get("main") in src else min(src, key=lambda x: abs(src[x] - 0.5))
+        ls = sorted(src, key=float)
+        i = ls.index(main)
+        out.append(f"{name}: " + " · ".join(
+            f"{ln}: ТБ {mp(src[ln]):.2f} / ТМ {mp(1 - src[ln]):.2f}" for ln in ls[max(0, i - 1):i + 2]))
+    p = d["1x2"]
+    out.append(f"<i>Исход: П1 {mp(p['home']):.2f} · X {mp(p['draw']):.2f} · "
+               f"П2 {mp(p['away']):.2f}</i>")
     return out
 
 
