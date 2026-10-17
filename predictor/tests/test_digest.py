@@ -36,11 +36,11 @@ def _analysis(fid, home, fair_h, best_h, model_h, elo_h, best_over=2.10, model_o
 
 def test_best_picks_requires_agreement_and_price():
     good = _analysis(1, "Good", 0.55, 1.90, 0.56, 0.58)      # ТБ 2.5: модель за, цена > честной
-    model_no = _analysis(2, "ModelNo", 0.55, 1.90, 0.56, 0.58, model_over=0.40)  # модель против
-    cheap = _analysis(3, "Cheap", 0.55, 1.90, 0.56, 0.58, best_over=1.90)  # кэф ниже честного 2.0
+    model_no = _analysis(2, "ModelNo", 0.55, 1.90, 0.45, 0.58, model_over=0.40)  # модель против
+    cheap = _analysis(3, "Cheap", 0.55, 1.70, 0.60, 0.60, best_over=1.90)  # кэфы ниже честных
     picks = digest.best_picks([good, model_no, cheap])
     assert [p.match.split(" — ")[0] for p in picks] == ["Good"]
-    assert picks[0].selection == "ТБ 2.5"                    # исход матча не советуем
+    assert picks[0].selection in ("ТБ 2.5", "П1 (Good)")   # все рынки
 
 
 def test_full_run_saves_and_reports_next_day(tmp_path):

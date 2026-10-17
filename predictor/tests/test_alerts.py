@@ -29,7 +29,7 @@ def _d(fair=(0.45, 0.27, 0.28), best=(2.30, 3.6, 3.4), model=(0.46, 0.26, 0.28),
 def test_recommends_value_when_sources_agree():
     v = alerts.analyze_view(_d())
     labels = [b.label for b, _ in v.picks]
-    assert "П1 (Depor)" not in labels      # 0.45·2.30 > 1, но исход не советуем
+    assert "П1 (Depor)" in labels          # 0.45·2.30 = 1.035
     assert "ТБ 2.5" in labels              # 0.52·1.98 = 1.03, модель 60%
     assert "Ничья" not in labels           # 0.27·3.6 < 1.01
     assert v.likely is not None
@@ -132,6 +132,8 @@ def test_btts_bet_and_credit_guard(tmp_path):
                       "best": {"btts": {"yes": 1.48, "no": 3.1}},
                       "avg": {"btts": {"yes": 1.40, "no": 3.0}},
                       "per_book": {"x": {"btts": {"yes": 1.48, "no": 3.1}}}}
+    py = (1 / 1.40) / (1 / 1.40 + 1 / 3.30)
+    d["btts"] = {"yes": py, "no": 1 - py}         # так делает service.analyze
     v = alerts.analyze_view(d)
     yes = next(b for b in v.bets if b.key == ("btts", "yes"))
     assert abs(yes.prob - (1 / 1.40) / (1 / 1.40 + 1 / 3.30)) < 1e-9

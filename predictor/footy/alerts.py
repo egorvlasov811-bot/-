@@ -45,9 +45,6 @@ DEFAULT_COMPS = ("CL", "PL", "PD", "BL1", "SA", "FL1")
 MOVE_PP = 0.04            # сдвиг честной вероятности, о котором предупреждаем
 MOVE_MIN_AGE_MIN = 90     # ранний снимок должен быть старше 1.5 ч
 
-# рынки, которые советуем: тоталы и «обе забьют» (исход матча — только контекст)
-FOCUS = (("totals",), ("btts",))
-
 SCHEMA = "CREATE TABLE IF NOT EXISTS alerts (fixture_id INTEGER PRIMARY KEY, sent_at TEXT)"
 
 
@@ -178,8 +175,6 @@ def analyze_view(d: dict) -> MatchView:
                 "травмы); на мнение модели против линии не ставлю")
     for b in v.bets:
         if b.ev is None or b.ev < MIN_EV or b.prob < MIN_PROB or not b.agrees():
-            continue
-        if b.key[:1] not in FOCUS:     # исход матча и двойной шанс не советуем
             continue
         # «высокая» — только если исход подтверждают И модель, И Elo (у тоталов
         # Elo нет, поэтому им максимум «средняя»)

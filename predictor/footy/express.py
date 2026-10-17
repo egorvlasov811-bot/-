@@ -88,8 +88,8 @@ class Express:
         return self.prob * self.price - 1.0
 
 
-# экспрессы — из тоталов и «обе забьют»: исход матча не советуем
-FOCUS_ONLY = True
+# True — экспрессы только из тоталов и «обе забьют» (без исхода матча)
+FOCUS_ONLY = False
 
 
 def _dutch(*odds) -> Optional[float]:

@@ -690,16 +690,32 @@ def _esc(s: str) -> str:
 
 
 PROP_NAMES = {"corners": "угл.", "cards": "карт."}
+# доверие к мнению модели против линии (walk-forward): по угловым модель не лучше
+# среднего лиги, по карточкам — чуть лучше; голы/исход — модель + Elo
+SKILL = {"corners": 0.3, "cards": 0.6}
+# «явно занижен»: лучший кэф ниже честного больше чем на 2%
+CHEAP = 0.98
 
 
 def market_rows(d: dict) -> List[dict]:
-    """Все рынки кроме исхода: шанс (линия, иначе модель), модель, лучший кэф."""
+    """Все рынки матча: шанс (линия, иначе модель), модель, Elo, лучший кэф."""
+    from . import style as st
     rows = []
 
-    def add(group, label, prob, model=None, best=None, book=None):
+    def add(group, label, prob, model=None, best=None, book=None, elo=None):
         if prob is not None and 0 < prob < 1:
             rows.append({"group": group, "label": label, "prob": prob, "model": model,
-                         "best": best, "book": book})
+                         "best": best, "book": book, "elo": elo})
+
+    from .express import _dutch
+    p1, m1, e1 = d["1x2"], d.get("model_1x2") or {}, d.get("elo_1x2") or {}
+    bx = (d.get("odds") or {}).get("1x2") or {}
+    names = {"home": f"П1 {st.short(d['home'])}", "draw": "Ничья", "away": f"П2 {st.short(d['away'])}"}
+    for k in ("home", "draw", "away"):
+        add("1x2", names[k], p1[k], m1.get(k), bx.get(k), elo=e1.get(k))
+    for lbl, ks in (("1X", ("home", "draw")), ("X2", ("draw", "away")), ("12", ("home", "away"))):
+        add("dc", lbl, sum(p1[k] for k in ks), sum(m1[k] for k in ks) if m1 else None,
+            _dutch(*(bx.get(k) for k in ks)), elo=sum(e1[k] for k in ks) if e1 else None)
 
     t, bo = d["totals"], (d.get("odds") or {}).get("totals") or {}
     for ln in ("1.5", "2.5", "3.5"):
@@ -742,8 +758,10 @@ def _half(lines: Optional[dict]) -> dict:
 
 
 def _agrees(r: dict) -> bool:
-    from .alerts import MODEL_SLACK
-    return r["model"] is None or r["model"] >= r["prob"] - MODEL_SLACK
+    from .alerts import ELO_SLACK, MODEL_SLACK
+    ok_m = r["model"] is None or r["model"] >= r["prob"] - MODEL_SLACK
+    ok_e = r.get("elo") is None or r["elo"] >= r["prob"] - ELO_SLACK
+    return ok_m and ok_e
 
 
 def market_verdict(d: dict) -> List[str]:
@@ -756,27 +774,44 @@ def market_verdict(d: dict) -> List[str]:
             and r["prob"] * r["best"] - 1 >= MIN_EV]
     good.sort(key=lambda r: -(r["prob"] * r["best"]))
     out = []
-    for r in good[:2]:
+    for r in good[:3]:
         out.append(f"✅ <b>СОВЕТУЮ: {_esc(r['label'])} @ {r['best']:.2f}</b>")
         out.append(f"      шанс {_pct(r['prob'])}"
                    + (f" (модель {_pct(r['model'])})" if r["model"] is not None else "")
                    + f" · брать не ниже {min_price(r['prob']):.2f}")
     if not good:
         out.append("❌ <b>По ценам в нашей базе перевеса нет</b> — смотри кэфы своей конторы ниже")
-    shown = {r["label"] for r in good[:2]}
+    shown = {r["label"] for r in good[:3]}
+
+    def cheap(r):   # лучший кэф в базе явно ниже честного — уже знаем, что не брать
+        return r["best"] is not None and r["best"] < CHEAP / r["prob"] \
+            and r["group"] not in ("corners", "cards")
+
+    def lean(r):    # насколько модель (и Elo) выше линии, с поправкой на точность модели
+        xs = [x for x in (r["model"], r.get("elo")) if x is not None]
+        return (sum(xs) / len(xs) - r["prob"]) * SKILL.get(r["group"], 1.0)
+
     cands = [r for r in rows if r["label"] not in shown and r["model"] is not None
-             and 0.5 <= r["prob"] <= 0.85 and _agrees(r)]
-    cands.sort(key=lambda r: (-(r["model"] - r["prob"]), -r["prob"]))
+             and 0.4 <= r["prob"] <= 0.85 and _agrees(r) and not cheap(r)]
+    cands.sort(key=lambda r: (-lean(r), -r["prob"]))
+    picked, per = [], {}
+    for r in cands:   # не больше одного исхода с рынка угловых/карточек
+        if r["group"] in ("corners", "cards") and per.get(r["group"]):
+            continue
+        per[r["group"]] = 1
+        picked.append(r)
+    cands = picked
     if cands:
         out += ["", "🔎 <b>Сверь в своей конторе</b> <i>(линия и модель согласны; "
                     "кэф не ниже — ✅ бери)</i>"]
         for r in cands[:4]:
+            elo = f", Elo {_pct(r['elo'])}" if r.get("elo") is not None else ""
+            seen = f" <i>(лучший у нас {r['best']:.2f})</i>" \
+                if r["best"] and r["group"] not in ("corners", "cards") else ""
             out.append(f"• {_esc(r['label'])} — {_pct(r['prob'])} "
-                       f"(модель {_pct(r['model'])}) → от <b>{min_price(r['prob']):.2f}</b>")
+                       f"(модель {_pct(r['model'])}{elo}) → от <b>{min_price(r['prob']):.2f}</b>{seen}")
     # угловые/карточки: единственная цена — сам Pinnacle, она всегда «ниже честной»
-    bad = [r for r in rows if r["best"] and 0.55 <= r["prob"] <= 0.9
-           and r["group"] not in ("corners", "cards")
-           and r["best"] < min_price(r["prob"]) and r["label"] not in shown]
+    bad = [r for r in rows if 0.55 <= r["prob"] <= 0.9 and cheap(r) and r["label"] not in shown]
     if bad:
         r = max(bad, key=lambda r: r["prob"])
         out.append(f"❌ Не брать: {_esc(r['label'])} @ {r['best']:.2f} — шанс {_pct(r['prob'])}, "
@@ -785,8 +820,8 @@ def market_verdict(d: dict) -> List[str]:
 
 
 def format_text(d: dict) -> str:
-    """Разбор матча для Telegram (parse_mode=HTML): упор на голы, ОЗ, угловые,
-    карточки; исход матча — только контекст."""
+    """Разбор матча для Telegram (parse_mode=HTML): все рынки — исход, двойной
+    шанс, голы, ОЗ, инд. тоталы, угловые, карточки; советуем самые выгодные."""
     from . import style as st
     p, t = d["1x2"], d["totals"]
     h, a = st.short(d["home"]), st.short(d["away"])
@@ -794,9 +829,18 @@ def format_text(d: dict) -> str:
     if d.get("kickoff"):
         lines.append(f"{st.flag(d.get('competition', ''))} {_esc(d.get('competition_name', ''))}"
                      f" · 🕒 {st.msk(d['kickoff'])} МСК")
-    lines.append(f"📊 Исход: П1 {_pct(p['home'])} · X {_pct(p['draw'])} · П2 {_pct(p['away'])} "
-                 "<i>(контекст, на исход не ставлю)</i>")
-    lines += ["", f"🥅 <b>Голы</b> ≈ {d['lambda']['home']:.1f} : {d['lambda']['away']:.1f}",
+    lines += ["", f"📊 <b>Исход</b>: П1 <b>{_pct(p['home'])}</b> · X <b>{_pct(p['draw'])}</b> · "
+                  f"П2 <b>{_pct(p['away'])}</b>"]
+    src = []
+    if d.get("basis") == "market" and d.get("model_1x2"):
+        m = d["model_1x2"]
+        src.append(f"модель {m['home'] * 100:.0f}·{m['draw'] * 100:.0f}·{m['away'] * 100:.0f}")
+    if d.get("elo_1x2"):
+        e = d["elo_1x2"]
+        src.append(f"Elo {e['home'] * 100:.0f}·{e['draw'] * 100:.0f}·{e['away'] * 100:.0f}")
+    if src:
+        lines.append(f"<i>{' · '.join(src)}</i>")
+    lines += [f"🥅 <b>Голы</b> ≈ {d['lambda']['home']:.1f} : {d['lambda']['away']:.1f}",
               f"ТБ1.5 {_pct(t['1.5']['over'])} · ТБ2.5 {_pct(t['2.5']['over'])} · "
               f"ТБ3.5 {_pct(t['3.5']['over'])} · ОЗ да {_pct(d['btts']['yes'])}"]
     tt = d.get("team_totals") or {}
@@ -869,9 +913,10 @@ def min_price_lines(d: dict) -> List[str]:
         i = ls.index(main)
         out.append(f"{name}: " + " · ".join(
             f"{ln}: ТБ {mp(src[ln]):.2f} / ТМ {mp(1 - src[ln]):.2f}" for ln in ls[max(0, i - 1):i + 2]))
-    p = d["1x2"]
-    out.append(f"<i>Исход: П1 {mp(p['home']):.2f} · X {mp(p['draw']):.2f} · "
-               f"П2 {mp(p['away']):.2f}</i>")
+    p, dc = d["1x2"], d.get("double_chance") or {}
+    out.insert(1, f"Исход: П1 {mp(p['home']):.2f} · X {mp(p['draw']):.2f} · П2 {mp(p['away']):.2f}"
+               + (f" · 1X {mp(dc['1X']):.2f} · X2 {mp(dc['X2']):.2f} · 12 {mp(dc['12']):.2f}"
+                  if dc else ""))
     return out
 
 

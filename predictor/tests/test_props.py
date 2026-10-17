@@ -74,8 +74,7 @@ def test_market_rows_skip_integer_lines_and_use_model_without_line():
 def test_verdict_and_text_focus_on_markets():
     v = "\n".join(market_verdict(_d()))
     assert "✅ <b>СОВЕТУЮ: ТБ 2.5 @ 2.30</b>" in v      # 0.46·2.30 = 1.058, модель 50%
-    assert "П1" not in v
     t = format_text(_d())
     assert "🚩 <b>Угловые</b> ≈ 10.0" in t and "линия 9.5: ТБ 46%" in t
-    assert "линии нет — по модели" in t and "на исход не ставлю" in t
+    assert "линии нет — по модели" in t and "📊 <b>Исход</b>" in t
     assert "Угловые: 9.5: ТБ" in t

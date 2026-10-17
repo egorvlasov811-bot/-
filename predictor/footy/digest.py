@@ -60,14 +60,23 @@ class Pick:
 
 # ------------------------------------------------------------------ подборка
 def pick_candidates(d: dict) -> List[Pick]:
-    """Кандидаты дня — тоталы голов (все линии с ценой); исход матча не советуем."""
+    """Кандидаты дня — все исходы с ценой: П1/X/П2 и тоталы голов (все линии)."""
     from .market_model import market_probs
     fair, overs = market_probs(d.get("fair_odds") or {})
     if not fair:
         return []
     tot = (d.get("odds") or {}).get("totals") or {}
+    bx = (d.get("odds") or {}).get("1x2") or {}
+    model, elo = d.get("model_1x2") or {}, d.get("elo_1x2") or {}
     label = f"{d['home']} — {d['away']}"
+    names = {"home": f"П1 ({d['home']})", "draw": "X", "away": f"П2 ({d['away']})"}
     out = []
+    for k in ("home", "draw", "away"):
+        if bx.get(k):
+            p = fair[k]
+            out.append(Pick(d.get("fixture_id"), label, d.get("kickoff", ""), "1X2",
+                            names[k], p, model.get(k, p), elo.get(k), float(bx[k]),
+                            p * float(bx[k]) - 1))
     for ln, p in overs.items():
         key = f"{ln:g}"
         t = tot.get(key) or {}
