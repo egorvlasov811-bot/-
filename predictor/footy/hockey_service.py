@@ -226,41 +226,57 @@ def _esc(s) -> str:
     return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def render(v: HView) -> str:
+def bet_verdict(v, where=lambda b: "") -> List[str]:
+    """✅ советую / ❌ пропустить — общий блок для NHL и NBA."""
+    from . import style as st
     from .value import min_price
+    out = []
+    if not v.bets:
+        return ["❌ <b>ПРОПУСК</b> — линии нет, на одну модель не ставлю"]
+    for b, level in v.picks:
+        out.append(f"✅ <b>СОВЕТУЮ: {_esc(b.label)} @ {b.best:.2f}</b>{where(b)}")
+        out.append(f"      шанс {_pct(b.prob)} · брать не ниже {min_price(b.prob):.2f} · "
+                   f"{st.conf(level)}")
+    if not v.picks:
+        out.append("❌ <b>ПРОПУСК</b> — перевеса нет: цены не выше честных")
+    b = v.likely
+    if b and b.best and all(b is not x for x, _ in v.picks):
+        need = min_price(b.prob)
+        if b.best < need:
+            out.append(f"❌ Не брать: {_esc(b.label)} @ {b.best:.2f} — шанс {_pct(b.prob)}, "
+                       f"но кэф занижен (честно от {need:.2f})")
+        else:
+            out.append(f"⚪ {_esc(b.label)} @ {b.best:.2f} — самый вероятный ({_pct(b.prob)}), "
+                       f"брать не ниже {need:.2f}")
+    return out
+
+
+def render(v: HView) -> str:
+    from . import style as st
     from .data.oddsapi import best_book
     g, m = v.game, v.model
-    try:
-        t = datetime.fromisoformat(g.start.replace("Z", "+00:00")).astimezone(MSK).strftime("%d.%m %H:%M")
-    except ValueError:
-        t = ""
-    lines = [f"🏒 <b>{t} {_esc(g.home)} — {_esc(g.away)}</b> (NHL, время МСК)"]
+    lines = [f"🏒 <b>{_esc(g.home)} — {_esc(g.away)}</b>",
+             f"🇺🇸 NHL · 🕒 {st.msk(g.start)} МСК", ""]
     ml = v.line.get("ml")
     if ml:
         tot = v.line.get("total_5.5") or v.line.get("total_6.5")
         tl = "5.5" if "total_5.5" in v.line else "6.5"
-        lines.append(f"Линия: П1 {_pct(ml['home'])} · П2 {_pct(ml['away'])} (с ОТ)"
-                     + (f" | ТБ{tl} {_pct(tot['over'])}" if tot else ""))
-    lines.append(f"Модель: П1 {_pct(m['ml_home'])} · П2 {_pct(m['ml_away'])} (с ОТ); "
-                 f"в осн. время {_pct(m['reg_home'])} · ничья {_pct(m['reg_tie'])} · "
-                 f"{_pct(m['reg_away'])}; голы {m['lam_home']:.2f}–{m['lam_away']:.2f}; "
-                 f"ТБ5.5 {_pct(m['over_5.5'])}")
+        lines.append(f"📊 П1 <b>{_pct(ml['home'])}</b> · П2 <b>{_pct(ml['away'])}</b> <i>(с ОТ)</i>"
+                     + (f" · ТБ{tl} {_pct(tot['over'])}" if tot else ""))
+    lines.append(f"<i>модель {m['ml_home'] * 100:.0f}·{m['ml_away'] * 100:.0f}; в осн. время "
+                 f"{m['reg_home'] * 100:.0f}·{m['reg_tie'] * 100:.0f}·{m['reg_away'] * 100:.0f}</i>")
+    lines.append(f"🏒 Голы ≈ {m['lam_home']:.1f} : {m['lam_away']:.1f} · ТБ5.5 {_pct(m['over_5.5'])}")
+    gl = goalie_lines(v)
+    if gl:
+        lines += [""] + gl
     per_book = getattr(v, "per_book", {}) or {}
-    for b, conf in v.picks:
+
+    def where(b):
         bb = best_book(per_book, b.key[0], b.key[1], b.key[2] if len(b.key) > 2 else None) \
-            if b.key[0] != "spreads" else None
-        where = f" в {_esc(bb[0])}" if bb else ""
-        avg = f" (средний {b.avg:.2f})" if b.avg else ""
-        lines.append(f"✅ <b>{_esc(b.label)} @ {b.best:.2f}</b>{where}{avg} — шанс ≈{_pct(b.prob)}, "
-                     f"брать не ниже {min_price(b.prob):.2f}, EV {b.ev * 100:+.1f}%, уверенность: {conf}")
-    if v.bets and not v.picks:
-        lines.append("⛔ Ставки с перевесом нет — пропускаю.")
-    if v.likely:
-        b = v.likely
-        note = "" if (b.ev or -1) >= 0 else " — цена ниже честной"
-        lines.append(f"Самый вероятный исход: {_esc(b.label)} ≈{_pct(b.prob)} @ {b.best:.2f}{note} "
-                     f"(брать не ниже {min_price(b.prob):.2f})")
-    lines.extend(goalie_lines(v))
+            if b.key and b.key[0] != "spreads" else None
+        return f" ({_esc(bb[0])})" if bb else ""
+
+    lines += ["", st.DIV] + bet_verdict(v, where) + [st.DIV]
     for w in v.warnings:
         lines.append(f"⚠️ {_esc(w)}")
     return "\n".join(lines)

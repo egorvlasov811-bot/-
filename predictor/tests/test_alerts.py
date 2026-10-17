@@ -45,7 +45,7 @@ def test_model_against_line_blocks_pick_and_warns():
 
 def test_no_value_says_skip():
     v = alerts.analyze_view(_d(best=(2.1, 3.4, 3.3), best_over=(1.85, 1.95)))
-    assert not v.picks and "пропускаю" in alerts.render_view(v)
+    assert not v.picks and "ПРОПУСК" in alerts.render_view(v)
 
 
 class Svc:
@@ -137,7 +137,7 @@ def test_btts_bet_and_credit_guard(tmp_path):
     yes = next(b for b in v.bets if b.key == ("btts", "yes"))
     assert abs(yes.prob - (1 / 1.40) / (1 / 1.40 + 1 / 3.30)) < 1e-9
     assert any(b.key == ("btts", "yes") for b, _ in v.picks)   # 0.70·1.48 > 1.01
-    assert "ОЗ да" in alerts.render_view(v) and "в x" in alerts.render_view(v)
+    assert "Обе забьют" in alerts.render_view(v) and "(x)" in alerts.render_view(v)
 
     class S(Svc):
         def analyze_fixture(self, f, with_odds=True, with_btts=False):

@@ -225,7 +225,7 @@ class Bot:
             analyses: list = []
             picks, expresses, n = digest.build_today(self.service, EXPRESS_COMPS,
                                                      analyses_out=analyses)
-            self.send(chat, (digest.today_text(picks, expresses, n) if n else
+            self.send(chat, (digest.today_text(picks, expresses, n, analyses) if n else
                              "Сегодня в ЛЧ и топ-5 лигах матчей с линией нет.")
                       + self._credits_line())
             if n:

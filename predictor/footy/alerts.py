@@ -32,6 +32,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable, List, Optional, Sequence
 
 from . import express as ex
+from . import style as st
 from .market_model import market_probs
 
 MSK = timezone(timedelta(hours=3))
@@ -209,57 +210,82 @@ def _esc(s) -> str:
     return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+def _where(d: dict, b: Bet) -> str:
+    from .data.oddsapi import best_book
+    books = (d.get("btts_odds") or {}).get("per_book") if b.key[:1] == ("btts",) \
+        else d.get("book_odds")
+    bb = best_book(books or {}, b.key[0], b.key[1],
+                   b.key[2] if len(b.key) > 2 else None) if b.key else None
+    return f" ({st.esc(bb[0])})" if bb else ""
+
+
+def _lbl(b: Bet) -> str:
+    """«П1 (Newcastle United FC)» -> «П1 Newcastle United»."""
+    for pre in ("П1 (", "П2 ("):
+        if b.label.startswith(pre) and b.label.endswith(")"):
+            return f"{pre[:2]} {st.short(b.label[4:-1])}"
+    return b.label
+
+
+def likely_single(v: MatchView) -> Optional[Bet]:
+    """Самый вероятный «одиночный» исход (П1/X/П2, тоталы, ОЗ — без двойных шансов,
+    их цена в линии синтетическая)."""
+    cands = [b for b in v.bets if b.key and b.best and b.key != ("1x2", "draw")]
+    return max(cands, key=lambda b: b.prob) if cands else None
+
+
+def verdict_lines(v: MatchView) -> List[str]:
+    """✅ что советую / ❌ что пропустить — одинаково в разборе и уведомлении."""
+    from .value import min_price
+    d, out = v.d, []
+    if not v.bets:
+        return ["❌ <b>Пропуск</b> — линии нет, на одну модель не ставлю"]
+    for b, level in v.picks:
+        out.append(f"✅ <b>СОВЕТУЮ: {st.esc(_lbl(b))} @ {b.best:.2f}</b>{_where(d, b)}")
+        out.append(f"      шанс {st.pct(b.prob)} · брать не ниже {min_price(b.prob):.2f} · "
+                   f"{st.conf(level)}")
+    if not v.picks:
+        out.append("❌ <b>ПРОПУСК</b> — перевеса нет: цены в конторах не выше честных "
+                   "или модель с Elo против")
+    picked = {id(b) for b, _ in v.picks}
+    b = likely_single(v)
+    if b and id(b) not in picked and b.best:
+        need = min_price(b.prob)
+        if b.best < need:
+            out.append(f"❌ Не брать: {st.esc(_lbl(b))} @ {b.best:.2f} — шанс {st.pct(b.prob)}, "
+                       f"но кэф занижен (честно от {need:.2f})")
+        else:
+            out.append(f"⚪ {st.esc(_lbl(b))} @ {b.best:.2f} — самый вероятный ({st.pct(b.prob)}), "
+                       "цена норм, но источники не согласны; только для экспресса")
+    return out
+
+
 def render_view(v: MatchView, tips: Sequence = ()) -> str:
     d = v.d
-    try:
-        ko = datetime.fromisoformat(d["kickoff"].replace("Z", "+00:00")).astimezone(MSK)
-        t = ko.strftime("%H:%M")
-    except (KeyError, ValueError):
-        t = ""
-    lines = [f"⏰ <b>{t} {_esc(d['home'])} — {_esc(d['away'])}</b> "
-             f"({_esc(d.get('competition_name', ''))})"]
+    lines = [f"🔔 <b>Через час: {st.esc(st.short(d['home']))} — {st.esc(st.short(d['away']))}</b>",
+             f"{st.flag(d.get('competition', ''))} {st.esc(d.get('competition_name', ''))} · "
+             f"🕒 {st.msk(d.get('kickoff', ''), '%H:%M')} МСК", ""]
     fair, overs = market_probs(d.get("fair_odds") or {})
     m, e = d.get("model_1x2") or {}, d.get("elo_1x2") or {}
     if fair:
-        bty = next((b for b in v.bets if b.key == ("btts", "yes")), None)
-        lines.append(f"Линия: П1 {_pct(fair['home'])} · X {_pct(fair['draw'])} · "
-                     f"П2 {_pct(fair['away'])}"
-                     + (f" | ТБ2.5 {_pct(overs[2.5])}" if 2.5 in overs else "")
-                     + (f" | ОЗ да {_pct(bty.prob)} @ {bty.best:.2f}" if bty and bty.best else ""))
-    lines.append(f"Модель (рейтинг+xG): {_pct(m.get('home'))} · {_pct(m.get('draw'))} · "
-                 f"{_pct(m.get('away'))}"
-                 + (f" | ТБ2.5 {_pct(d.get('model_over25'))}" if d.get("model_over25") else "")
-                 + (f" | ОЗ {_pct(d.get('model_btts'))}" if d.get("model_btts") else "")
-                 + (f" | Elo: {_pct(e.get('home'))} · {_pct(e.get('draw'))} · "
-                    f"{_pct(e.get('away'))}" if e else ""))
-    if v.picks:
-        from .data.oddsapi import best_book
-        for b, conf in v.picks:
-            avg = f" (средний {b.avg:.2f})" if b.avg else ""
-            books = (d.get("btts_odds") or {}).get("per_book") if b.key[:1] == ("btts",) \
-                else d.get("book_odds")
-            bb = best_book(books or {}, b.key[0], b.key[1],
-                           b.key[2] if len(b.key) > 2 else None) if b.key else None
-            where = f" в {_esc(bb[0])}" if bb else ""
-            lines.append(f"✅ <b>{_esc(b.label)} @ {b.best:.2f}</b>{where}{avg} — шанс ≈{_pct(b.prob)}, "
-                         f"честный кэф {b.fair_odds:.2f}, EV {b.ev * 100:+.1f}%, "
-                         f"уверенность: {conf}")
-    elif v.bets:
-        lines.append("⛔ Ставки с перевесом нет: лучшие цены не выше честных или "
-                     "источники расходятся — пропускаю.")
-    if v.likely:
-        b = v.likely
-        note = "" if (b.ev or -1) >= 0 else " — цена ниже честной, только для экспресса"
-        lines.append(f"Самый вероятный исход: {_esc(b.label)} ≈{_pct(b.prob)} @ {b.best:.2f}{note}")
-    for m in v.moves:
-        lines.append(f"📉 {_esc(m)}")
+        lines.append(f"📊 П1 <b>{st.pct(fair['home'])}</b> · X <b>{st.pct(fair['draw'])}</b> · "
+                     f"П2 <b>{st.pct(fair['away'])}</b>"
+                     + (f" · ТБ2.5 {st.pct(overs[2.5])}" if 2.5 in overs else ""))
+    if m:
+        lines.append(f"<i>модель {m['home'] * 100:.0f}·{m['draw'] * 100:.0f}·{m['away'] * 100:.0f}"
+                     + (f" · Elo {e['home'] * 100:.0f}·{e['draw'] * 100:.0f}·{e['away'] * 100:.0f}"
+                        if e else "") + "</i>")
+    from .service import lineup_lines
+    lu = lineup_lines(d)
+    if lu:
+        lines += [""] + lu
+    lines += ["", st.DIV] + verdict_lines(v) + [st.DIV]
+    for mv in v.moves:
+        lines.append(f"📉 {st.esc(mv)}")
     for w in v.warnings:
-        lines.append(f"⚠️ {_esc(w)}")
+        lines.append(f"⚠️ {st.esc(w)}")
     for c in tips:
-        lines.append(f"🗣 Проверенные каперы: {_esc(c.label)} ({len(c.voices)}) — "
-                     "как дополнительное мнение")
-    lines.append("<i>Составы уже должны быть объявлены — если у фаворита нет ключевого "
-                 "игрока, пересмотри ставку.</i>")
+        lines.append(f"🗣 Каперы: {st.esc(c.label)} ({len(c.voices)}) — доп. мнение")
     return "\n".join(lines)
 
 

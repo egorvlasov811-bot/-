@@ -276,46 +276,37 @@ def _absent_line(team: str, absent: list) -> Optional[str]:
 
 
 def render(v: BView) -> str:
-    from .value import min_price
+    from . import style as st
+    from .hockey_service import bet_verdict
     g, m = v.game, v.model
-    try:
-        t = datetime.fromisoformat(g.start.replace("Z", "+00:00")).astimezone(MSK).strftime("%d.%m %H:%M")
-    except ValueError:
-        t = ""
-    lines = [f"🏀 <b>{t} {_esc(g.home)} — {_esc(g.away)}</b> (NBA, время МСК)"]
+    lines = [f"🏀 <b>{_esc(g.home)} — {_esc(g.away)}</b>",
+             f"🇺🇸 NBA · 🕒 {st.msk(g.start)} МСК", ""]
     ml, spr, tot = v.line.get("ml"), v.line.get("spread"), v.line.get("total")
     if ml or spr or tot:
         parts = []
         if ml:
-            parts.append(f"П1 {_pct(ml['home'])} · П2 {_pct(ml['away'])}")
+            parts.append(f"П1 <b>{_pct(ml['home'])}</b> · П2 <b>{_pct(ml['away'])}</b>")
         if spr:
             parts.append(f"фора хозяев {spr[0]:+g}")
         if tot:
             parts.append(f"тотал {tot[0]:g}")
-        lines.append("Линия: " + " | ".join(parts))
+        lines.append("📊 " + " · ".join(parts))
     ph, pa = (m["total"] + m["margin"]) / 2, (m["total"] - m["margin"]) / 2
-    lines.append(f"Модель (с учётом состава): П1 {_pct(m['p_home'])} · П2 {_pct(1 - m['p_home'])}; "
-                 f"счёт ≈ {ph:.0f}–{pa:.0f}, разница {m['margin']:+.1f}, тотал {m['total']:.0f}")
+    lines.append(f"<i>модель (с учётом состава): {m['p_home'] * 100:.0f}·{(1 - m['p_home']) * 100:.0f}</i>")
+    lines.append(f"🏀 Счёт ≈ {ph:.0f} : {pa:.0f} · разница {m['margin']:+.1f} · тотал {m['total']:.0f}")
+    extra = []
     for team, ab in ((g.home, v.absent[0]), (g.away, v.absent[1])):
         s = _absent_line(team, ab)
         if s:
-            lines.append(s)
+            extra.append(s)
     b2b = [team for team, f in ((g.home, v.b2b[0]), (g.away, v.b2b[1])) if f]
     if b2b:
-        lines.append(f"😴 Вчера играли: {', '.join(_esc(x) for x in b2b)}")
-    for b, conf in v.picks:
-        avg = f" (средний {b.avg:.2f})" if b.avg else ""
-        lines.append(f"✅ <b>{_esc(b.label)} @ {b.best:.2f}</b>{avg} — шанс ≈{_pct(b.prob)}, "
-                     f"брать не ниже {min_price(b.prob):.2f}, EV {b.ev * 100:+.1f}%, уверенность: {conf}")
-    if v.bets and not v.picks:
-        lines.append("⛔ Ставки с перевесом нет — пропускаю.")
-    if v.likely:
-        b = v.likely
-        note = "" if (b.ev or -1) >= 0 else " — цена ниже честной"
-        lines.append(f"Самый вероятный исход: {_esc(b.label)} ≈{_pct(b.prob)} @ {b.best:.2f}{note} "
-                     f"(брать не ниже {min_price(b.prob):.2f})")
+        extra.append(f"😴 Вчера играли: {', '.join(_esc(x) for x in b2b)}")
+    if extra:
+        lines += [""] + extra
+    lines += ["", st.DIV] + bet_verdict(v) + [st.DIV]
     for w in v.warnings:
         lines.append(f"⚠️ {_esc(w)}")
-    lines.append("<i>На истории линия точнее модели даже с учётом составов — ставка только "
-                 "там, где цена выше честной линии. Статусы травм проверь за час до игры.</i>")
+    lines.append("<i>💡 Линия в NBA точнее модели — советую только когда цена выше честной. "
+                 "Статусы травм проверь за час до игры.</i>")
     return "\n".join(lines)

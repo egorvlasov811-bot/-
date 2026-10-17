@@ -637,56 +637,51 @@ def _esc(s: str) -> str:
 
 
 def format_text(d: dict) -> str:
-    """Компактный разбор матча для Telegram (parse_mode=HTML)."""
-    p = d["1x2"]
-    lines = [f"<b>{_esc(d['home'])} — {_esc(d['away'])}</b>"]
+    """Разбор матча для Telegram (parse_mode=HTML): ✅ советую / ❌ пропустить."""
+    from . import style as st
+    from .alerts import analyze_view, verdict_lines
+    p, t = d["1x2"], d["totals"]
+    h, a = st.short(d["home"]), st.short(d["away"])
+    lines = [f"⚽ <b>{_esc(h)} — {_esc(a)}</b>"]
     if d.get("kickoff"):
-        lines.append(f"{_esc(d.get('competition_name', ''))}, {_fmt_kickoff(d['kickoff'])}")
-    lines.append(f"Ожидаемые голы: {d['lambda']['home']:.2f} — {d['lambda']['away']:.2f}")
-    lines.append("")
-    lines.append(f"П1 {_pct(p['home'])} · X {_pct(p['draw'])} · П2 {_pct(p['away'])}")
+        lines.append(f"{st.flag(d.get('competition', ''))} {_esc(d.get('competition_name', ''))}"
+                     f" · 🕒 {st.msk(d['kickoff'])} МСК")
+    lines += ["", "📊 <b>Шансы</b>",
+              f"П1 <b>{_pct(p['home'])}</b> · X <b>{_pct(p['draw'])}</b> · "
+              f"П2 <b>{_pct(p['away'])}</b>"]
+    src = []
     if d.get("basis") == "market":
         m = d["model_1x2"]
-        lines.append(f"<i>модель: {_pct(m['home'])} · {_pct(m['draw'])} · "
-                     f"{_pct(m['away'])}</i>")
+        src.append(f"модель {m['home'] * 100:.0f}·{m['draw'] * 100:.0f}·{m['away'] * 100:.0f}")
     if d.get("elo_1x2"):
         e = d["elo_1x2"]
-        lines.append(f"<i>ClubElo {e['elo'][0]:.0f}–{e['elo'][1]:.0f}: {_pct(e['home'])} · "
-                     f"{_pct(e['draw'])} · {_pct(e['away'])}</i>")
-    t = d["totals"]
-    lines.append(f"ТБ1.5 {_pct(t['1.5']['over'])} · ТБ2.5 {_pct(t['2.5']['over'])} · "
-                 f"ТБ3.5 {_pct(t['3.5']['over'])}")
-    bo = (d.get("btts_odds") or {}).get("best", {}).get("btts") or {}
-    if bo.get("yes"):
-        ev = d["btts"]["yes"] * bo["yes"] - 1
-        lines.append(f"Обе забьют: да {_pct(d['btts']['yes'])} @ {bo['yes']:.2f} "
-                     f"(EV {ev * 100:+.1f}%) · нет @ {bo.get('no', 0):.2f}"
-                     + (f" <i>(модель {_pct(d['model_btts'])})</i>" if d.get("model_btts") else ""))
-    else:
-        lines.append(f"Обе забьют: {_pct(d['btts']['yes'])}")
-    cs = ", ".join(f"{s} ({_pct(pr)})" for s, pr in d["correct_scores"][:3])
-    lines.append(f"Счёт: {cs}")
+        src.append(f"Elo {e['home'] * 100:.0f}·{e['draw'] * 100:.0f}·{e['away'] * 100:.0f}")
+    if src:
+        lines.append(f"<i>{' · '.join(src)}</i>")
+    lines.append(f"⚽ Голы ≈ {d['lambda']['home']:.1f} : {d['lambda']['away']:.1f} · "
+                 f"ТБ2.5 {_pct(t['2.5']['over'])} · ТБ3.5 {_pct(t['3.5']['over'])} · "
+                 f"ОЗ {_pct(d['btts']['yes'])}")
+    lines.append("🎯 Счёт: " + " · ".join(f"{sc} ({_pct(pr)})" for sc, pr in d["correct_scores"][:3]))
+    extra = []
     for side in ("home", "away"):
         lst = (d.get("absences") or {}).get(side) or []
         if lst:
             parts = []
-            for a in lst[:4]:
-                tag = "не сыграет" if a["p_out"] >= 0.99 else f"{(1 - a['p_out']) * 100:.0f}%"
-                parts.append(f"{a['name']} ({tag})")
-            lines.append(f"🚑 {_esc(d[side])}: {_esc(', '.join(parts))}")
-    lines.extend(lineup_lines(d))
-    lines.extend(min_price_lines(d))
-    vb = [b for b in d["value_bets"] if b["ev"] > 0][:3]
-    if vb:
-        lines.append("")
-        lines.append("<b>Кэфы выше честной линии:</b>")
-        for b in vb:
-            lines.append(f"• {_esc(_bet_label(b))} @ {b['book_odds']:.2f} — "
-                         f"EV {b['ev'] * 100:+.1f}%, Келли {b['kelly'] * 100:.1f}%")
-    lines.append("")
-    lines.append(_esc(d["verdict"]))
+            for x in lst[:4]:
+                tag = "" if x["p_out"] >= 0.99 else f" {(1 - x['p_out']) * 100:.0f}%"
+                parts.append(f"{x['name']}{tag}")
+            extra.append(f"🚑 {_esc(st.short(d[side]))}: {_esc(', '.join(parts))}")
+    extra += lineup_lines(d)
+    if extra:
+        lines += [""] + extra
+    v = analyze_view(d)
+    lines += ["", st.DIV] + verdict_lines(v) + [st.DIV]
+    lines += min_price_lines(d)
+    warn = [w for w in v.warnings if w.startswith("модель")]
+    for w in warn:
+        lines.append(f"⚠️ {_esc(w)}")
     for n in d.get("notes", []):
-        lines.append(f"<i>⚠ {_esc(n)}</i>")
+        lines.append(f"<i>⚠️ {_esc(n)}</i>")
     return "\n".join(lines)
 
 
@@ -694,7 +689,7 @@ def min_price_lines(d: dict) -> List[str]:
     """«Брать не ниже»: кэф, ниже которого ставка в минус (сверка с любой конторой)."""
     from .value import min_price
     p, dc, t = d["1x2"], d.get("double_chance") or {}, d["totals"].get("2.5") or {}
-    out = ["", "<b>💰 Брать не ниже</b> <i>(в любой конторе; ниже — ставка в минус)</i>:"]
+    out = ["💰 <b>Брать не ниже</b> <i>(сверяй с любой конторой)</i>"]
     out.append(f"П1 {min_price(p['home']):.2f} · X {min_price(p['draw']):.2f} · "
                f"П2 {min_price(p['away']):.2f}")
     if dc:
@@ -711,6 +706,7 @@ def min_price_lines(d: dict) -> List[str]:
 
 def lineup_lines(d: dict) -> List[str]:
     """Подтверждённые составы и кто из основы не в старте."""
+    from . import style as st
     lu = d.get("lineups") or {}
     if lu.get("pending"):
         return ["📋 Составы ещё не объявлены (обычно за ~час до матча)."]
@@ -725,9 +721,9 @@ def lineup_lines(d: dict) -> List[str]:
                                                  if m.get("share", 0) >= 0.1 else "")
                               for m in miss[:5])
             tag = " — <b>ротация</b>" if s.get("rotation") else ""
-            out.append(f"🔄 {_esc(d[side])}: нет в старте {_esc(names)}{tag}")
+            out.append(f"🔄 {_esc(st.short(d[side]))}: нет в старте {_esc(names)}{tag}")
         elif s.get("known"):
-            out.append(f"✅ {_esc(d[side])}: основа на месте")
+            out.append(f"👌 {_esc(st.short(d[side]))}: основа на месте")
     return out
 
 

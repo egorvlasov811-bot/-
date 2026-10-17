@@ -273,31 +273,78 @@ def _ko(utc: str) -> str:
         return ""
 
 
-def today_text(picks: List[Pick], expresses: List[ex.Express], matches: int) -> str:
+def skip_list(analyses: Sequence[dict], picks: Sequence[Pick], limit: int = 4) -> List[tuple]:
+    """Популярные исходы (шанс ≥ 50%), у которых лучший кэф ниже «брать не ниже»."""
+    from .alerts import analyze_view, likely_single, _lbl
     from .value import min_price
-    lines = [f"<b>Ставки на сегодня</b> (матчей с линией: {matches}, время МСК)"]
-    if picks:
-        lines.append("")
-        lines.append("<b>Лучшие события</b> — линия, модель и Elo согласны, цена не хуже честной:")
-        for p in picks:
-            elo = f", Elo {p.elo * 100:.0f}%" if p.elo is not None else ""
-            lines.append(f"• {_ko(p.kickoff)} {_esc(p.match)}: <b>{_esc(p.selection)}</b> "
-                         f"@ {p.price:.2f} (брать не ниже {min_price(p.prob):.2f}) — "
-                         f"шанс {p.prob * 100:.0f}% "
-                         f"(модель {p.model * 100:.0f}%{elo}), EV {p.ev * 100:+.1f}%")
-    else:
-        lines += ["", "Событий, где всё сходится, сегодня нет — это тоже ответ."]
+    picked = {p.match for p in picks}
+    out = []
+    for d in analyses:
+        if f"{d['home']} — {d['away']}" in picked:
+            continue
+        b = likely_single(analyze_view(d))
+        if b and b.prob >= 0.5 and b.best < min_price(b.prob):
+            out.append((d, _lbl(b), b.best, min_price(b.prob), b.prob))
+    out.sort(key=lambda x: -x[4])
+    return out[:limit]
+
+
+def today_text(picks: List[Pick], expresses: List[ex.Express], matches: int,
+               analyses: Sequence[dict] = ()) -> str:
+    from . import style as st
+    from .value import min_price
+
+    def match(m: str) -> str:
+        h, _, a = m.partition(" — ")
+        return f"{st.esc(st.short(h))} — {st.esc(st.short(a))}"
+
+    def sel(x: str) -> str:
+        for pre in ("П1 (", "П2 ("):
+            if x.startswith(pre) and x.endswith(")"):
+                return f"{pre[:2]} {st.short(x[4:-1])}"
+        return x
+
+    day = datetime.now(MSK).strftime("%d.%m")
+    lines = [f"📅 <b>Ставки на {day}</b>", f"<i>матчей с линией: {matches} · время МСК</i>",
+             "", st.DIV, "✅ <b>СОВЕТУЮ</b>"]
+    good = [p for p in picks if p.price >= min_price(p.prob)]
+    edge = [p for p in picks if p.price < min_price(p.prob)]
+
+    def item(i, p, mark):
+        elo = f" · Elo {p.elo * 100:.0f}%" if p.elo is not None else ""
+        return [f"{mark(i)} {_ko(p.kickoff)} {match(p.match)}",
+                f"      👉 <b>{st.esc(sel(p.selection))} @ {p.price:.2f}</b>",
+                f"      шанс {p.prob * 100:.0f}% (модель {p.model * 100:.0f}%{elo}) · "
+                f"брать не ниже {min_price(p.prob):.2f}"]
+
+    for i, p in enumerate(good):
+        lines += item(i, p, st.num)
+    if not good:
+        lines.append("Сегодня нет событий, где и цена выше честной, и линия, модель и Elo "
+                     "сходятся — пропустить тоже решение.")
+    if edge:
+        lines += ["", "🟡 <b>НА ГРАНИ</b> <i>(источники согласны, но кэф ≈ честный — "
+                      "бери, только если найдёшь не ниже)</i>"]
+        for i, p in enumerate(edge):
+            lines += item(i, p, lambda _: "•")
+    skips = skip_list(analyses, picks)
+    if skips:
+        lines += ["", "❌ <b>НЕ БРАТЬ</b> <i>(популярно, но кэф занижен)</i>"]
+        for d, lbl, price, need, prob in skips:
+            lines.append(f"• {_ko(d.get('kickoff', ''))} {match(d['home'] + ' — ' + d['away'])}: "
+                         f"{st.esc(lbl)} @ {price:.2f} — нужно от {need:.2f}")
     for e in expresses:
-        lines += ["", f"<b>{_esc(e.title)}</b> — заход {e.prob * 100:.0f}%, "
-                      f"кэф {'≈' if e.estimated else ''}{e.price:.2f}"]
+        lines += ["", st.DIV,
+                  f"🎲 <b>{st.esc(e.title)}</b>",
+                  f"<i>кэф {'≈' if e.estimated else ''}{e.price:.2f} · заход {e.prob * 100:.0f}%</i>"]
         for l in e.legs:
             k = f"{l.price:.2f}" if l.price else f"≈{l.est_price:.2f}*"
-            lines.append(f"  • {_ko(l.kickoff)} {_esc(l.match)}: {_esc(l.selection)} "
-                         f"({l.prob * 100:.0f}%) @ {k}, не ниже {min_price(l.prob):.2f}")
-    lines += ["", "<i>Кэфы событий — лучшие среди контор, экспрессов — средние "
-                  "(ставятся в одной конторе). Вероятности, а не гарантии: на истории "
-                  "стабильного плюса нет, EV экспрессов отрицательный. Составы — "
-                  "за час до матча, проверь перед ставкой.</i>"]
+            lines.append(f"• {_ko(l.kickoff)} {match(l.match)}: <b>{st.esc(sel(l.selection))}</b> "
+                         f"@ {k} ({l.prob * 100:.0f}%)")
+    lines += ["", st.DIV,
+              "<i>💡 Кэф в твоей конторе ниже «не ниже» — пропускай. Экспрессы — для "
+              "азарта: на истории их EV отрицательный. Составы выходят за час до "
+              "матча — проверь перед ставкой.</i>"]
     return "\n".join(lines)
 
 
@@ -402,7 +449,8 @@ def run(service, db: sqlite3.Connection, send, recipients: Sequence[int],
     if prev:
         parts.append(prev)
     if with_odds:
-        picks, expresses, n = build_today(service, competitions)
+        analyses: list = []
+        picks, expresses, n = build_today(service, competitions, analyses_out=analyses)
         tips = []
         try:
             from . import tips_service as ts
@@ -412,7 +460,7 @@ def run(service, db: sqlite3.Connection, send, recipients: Sequence[int],
                     if c.start and _within_day(c.start, now)]
         except Exception as e:
             print(f"tips: {e}")
-        parts.append(today_text(picks, expresses, n) if n else
+        parts.append(today_text(picks, expresses, n, analyses) if n else
                      "Сегодня в ЛЧ и топ-5 лигах матчей с линией нет.")
         parts.append(tips_text(tips))
         save(db, today.isoformat(), picks if n else [], expresses if n else [], tips)

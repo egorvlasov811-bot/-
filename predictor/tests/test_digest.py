@@ -69,7 +69,7 @@ def test_full_run_saves_and_reports_next_day(tmp_path):
     text = digest.run(Svc(), db, lambda c, t: sent.append((c, t)), [7], competitions=["PL"],
                       collect_tips=lambda svc: ([], {}), with_odds=True)
     assert sent and all(c == 7 for c, _ in sent)
-    assert "Ставки на сегодня" in text and "Экспресс" in text
+    assert "Ставки на" in text and "Экспресс" in text and "✅" in text
     day = datetime.now(digest.MSK).date().isoformat()
     # имитируем результаты и смотрим итоги
     db.execute("INSERT OR REPLACE INTO results (fixture_id, competition, hg, ag) VALUES (1,'PL',2,0)")
