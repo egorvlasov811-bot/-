@@ -863,8 +863,9 @@ def format_text(d: dict) -> str:
         elif m:
             ln = min(m["over"], key=lambda x: abs(m["over"][x] - 0.5))
             lines.append(f"линии нет — по модели: {ln}: ТБ {_pct(m['over'][ln])}")
-    if d.get("props") is not None and "cards" in (d.get("props") or {}):
-        lines.append("<i>карточки: красная в разных конторах = 1 или 2, сверь правила</i>")
+    if d.get("props"):
+        lines.append("<i>угловые/карточки: если в конторе нет отдельного тотала — "
+                     "см. 🧩 «победа + тотал» внизу; красная = 1 или 2 — сверь правила</i>")
     lines.append("🎯 Счёт: " + " · ".join(f"{sc} ({_pct(pr)})" for sc, pr in d["correct_scores"][:3]))
     extra = []
     for side in ("home", "away"):
@@ -880,9 +881,62 @@ def format_text(d: dict) -> str:
         lines += [""] + extra
     lines += ["", st.DIV] + market_verdict(d) + [st.DIV]
     lines += min_price_lines(d)
+    lines += combo_lines(d)
     for n in d.get("notes", []):
         lines.append(f"<i>⚠️ {_esc(n)}</i>")
     return "\n".join(lines)
+
+
+# P(больше | исход) / P(больше) — 9306 матчей 8 лиг 2023–2026 (CSV football-data):
+# при ничьей карточек больше, у победившей команды — меньше; угловые почти не зависят
+COMBO_ADJ = {"corners": {"home": 0.98, "away": 1.01},
+             "cards": {"home": 0.95, "away": 1.0},
+             "own_cards": 0.93,      # у победителя (сам «соперник» проигравшего)
+             "opp_cards": 1.04}      # у проигравшего соперника
+
+
+def _p_team_over(mu: float, line: float = 1.5) -> float:
+    import math
+    k = int(line)
+    return 1 - sum(math.exp(-mu) * mu ** i / math.factorial(i) for i in range(k + 1))
+
+
+def combo_lines(d: dict) -> List[str]:
+    """«Победа + тотал угловых/карточек» — пороги для контор, где отдельного
+    тотала нет (как «Исход и статистика» в Пари Матче)."""
+    from . import style as st
+    from .value import min_price as mp
+    pr = d.get("props") or {}
+    if not pr:
+        return []
+    mains = {}
+    for kind in ("cards", "corners"):
+        x = pr.get(kind) or {}
+        src = _half(x.get("line")) or _half((x.get("model") or {}).get("over"))
+        if src:
+            main = x.get("main") if x.get("main") in src else min(src, key=lambda k: abs(src[k] - 0.5))
+            mains[kind] = (main, src[main])
+    if not mains:
+        return []
+    cm = (pr.get("cards") or {}).get("model") or {}
+    out = ["", "🧩 <b>Победа + тотал</b> <i>(если отдельного тотала нет; брать не ниже)</i>"]
+    for side, opp in (("home", "away"), ("away", "home")):
+        pw = d["1x2"][side]
+        parts = []
+        if "cards" in mains:
+            ln, po = mains["cards"]
+            po = min(0.99, po * COMBO_ADJ["cards"][side])
+            parts.append(f"   ж/к &lt;{ln} — {mp(pw * (1 - po)):.2f} · &gt;{ln} — {mp(pw * po):.2f}")
+        if cm.get(opp) is not None:
+            po = min(0.99, _p_team_over(cm[opp]) * COMBO_ADJ["opp_cards"])
+            parts.append(f"   ж/к у соперника &lt;1.5 — {mp(pw * (1 - po)):.2f} · &gt;1.5 — {mp(pw * po):.2f}")
+        if "corners" in mains:
+            ln, po = mains["corners"]
+            po = min(0.99, po * COMBO_ADJ["corners"][side])
+            parts.append(f"   угловых &lt;{ln} — {mp(pw * (1 - po)):.2f} · &gt;{ln} — {mp(pw * po):.2f}")
+        out.append(f"<b>{_esc(st.short(d[side]))}</b> победит ({_pct(pw)}) и:")
+        out += parts
+    return out
 
 
 def min_price_lines(d: dict) -> List[str]:

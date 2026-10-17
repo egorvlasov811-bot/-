@@ -78,3 +78,15 @@ def test_verdict_and_text_focus_on_markets():
     assert "🚩 <b>Угловые</b> ≈ 10.0" in t and "линия 9.5: ТБ 46%" in t
     assert "линии нет — по модели" in t and "📊 <b>Исход</b>" in t
     assert "Угловые: 9.5: ТБ" in t
+
+
+def test_combo_lines_win_plus_totals():
+    from footy.service import combo_lines
+    d = _d()
+    d["props"]["cards"]["model"]["over"] = {"3.5": 0.5}
+    txt = "\n".join(combo_lines(d))
+    assert "🧩" in txt and "<b>Valencia</b> победит (30%) и:" in txt
+    # П2 0.4 × угловые ТМ 9.5 (1 − 0.46·1.01) → 1.01 / (0.4·0.5354)
+    assert "угловых &lt;9.5 — 4.72" in txt
+    assert "ж/к у соперника &lt;1.5" in txt
+    assert combo_lines({"props": {}}) == []
