@@ -702,10 +702,10 @@ def market_rows(d: dict) -> List[dict]:
     from . import style as st
     rows = []
 
-    def add(group, label, prob, model=None, best=None, book=None, elo=None):
+    def add(group, label, prob, model=None, best=None, book=None, elo=None, side=None):
         if prob is not None and 0 < prob < 1:
             rows.append({"group": group, "label": label, "prob": prob, "model": model,
-                         "best": best, "book": book, "elo": elo})
+                         "best": best, "book": book, "elo": elo, "side": side})
 
     from .express import _dutch
     p1, m1, e1 = d["1x2"], d.get("model_1x2") or {}, d.get("elo_1x2") or {}
@@ -733,7 +733,7 @@ def market_rows(d: dict) -> List[dict]:
     for side in ("home", "away"):
         tt = (d.get("team_totals") or {}).get(side) or {}
         for ln in ("0.5", "1.5"):
-            add("team", f"ИТБ {ln} {st.short(d[side])}", tt.get(ln))
+            add("team", f"ИТБ {ln} {st.short(d[side])}", tt.get(ln), side=side)
     for kind, pr in (d.get("props") or {}).items():
         line, model = _half(pr.get("line")), _half((pr.get("model") or {}).get("over"))
         src = line or model

@@ -16,7 +16,7 @@ import os
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
-from typing import Callable, Optional, Set
+from typing import Callable, Optional, Set, Dict
 
 from .data import history
 from .service import FootyService, format_text, _fmt_kickoff
@@ -77,6 +77,7 @@ class Bot:
         self.service = service
         self.api = api
         self.allowed = allowed or set()
+        self.last: Dict[int, dict] = {}     # последний разбор чата — для «Подробный разбор»
         self.pool = ThreadPoolExecutor(max_workers=workers)
         self.offset = 0
 
@@ -277,11 +278,25 @@ class Bot:
             self.send(chat, render(self._hockey_analyze(g)), self.back("hl", "⬅️ Матчи NHL"))
             return
         self.send(chat, f"Считаю {home} — {away}…")
-        self.send(chat, format_text(self.service.analyze(code, home, away, with_props=True)),
-                  self.back("menu", "🏠 Меню"))
+        d = self.service.analyze(code, home, away, with_props=True)
+        self._send_card(chat, d, self.back("menu", "🏠 Меню"))
+
+    def _send_card(self, chat: int, d: dict, back: list) -> None:
+        """Короткая карточка прогноза; полный разбор — по кнопке (последний матч чата)."""
+        from .cards import match_card
+        self.last[chat] = d
+        self.send(chat, match_card(d),
+                  [[{"text": "📊 Подробный разбор", "callback_data": "full"}]] + back)
 
     def on_callback(self, chat: int, data: str) -> None:
         parts = data.split(":")
+        if parts[0] == "full":
+            d = self.last.get(chat)
+            if d is None:
+                self.send(chat, "Разбор устарел — открой матч ещё раз.", self.back("menu"))
+            else:
+                self.send(chat, format_text(d), self.back("menu", "🏠 Меню"))
+            return
         if parts[0] == "menu":
             self.send(chat, "Выбери турнир или напиши матч: <code>Arsenal - Chelsea</code>",
                       self.leagues_keyboard())
@@ -357,7 +372,7 @@ class Bot:
                 self.send(chat, "Матч уже не в списке ближайших.", self.back(f"c:{parts[1]}"))
                 return
             d = self.service.analyze_fixture(f, with_props=True)
-            self.send(chat, format_text(d), self.back(f"c:{parts[1]}", "⬅️ К матчам"))
+            self._send_card(chat, d, self.back(f"c:{parts[1]}", "⬅️ К матчам"))
             try:  # ранний снимок для журнала и «движения линии» — бесплатно
                 from datetime import datetime, timezone
                 from . import journal

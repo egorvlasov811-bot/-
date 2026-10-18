@@ -126,7 +126,10 @@ def test_bot_flow(tmp_path):
     assert kb[0][0]["callback_data"] == "m:PL:1"
     bot.handle({"callback_query": {"id": "2", "from": {"id": 5},
                                    "message": {"chat": {"id": 9}}, "data": "m:PL:1"}})
-    assert "Arsenal" in sent[-1][1]["text"]
+    assert "Арсенал" in sent[-1][1]["text"] and "Подробный разбор" in str(sent[-1])
+    bot.handle({"callback_query": {"id": "3", "from": {"id": 5},
+                                   "message": {"chat": {"id": 9}}, "data": "full"}})
+    assert "📊 <b>Исход</b>" in sent[-1][1]["text"]         # полный разбор
 
 
 def test_bot_private(tmp_path):

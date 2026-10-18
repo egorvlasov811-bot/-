@@ -291,60 +291,51 @@ def skip_list(analyses: Sequence[dict], picks: Sequence[Pick], limit: int = 4) -
 
 def today_text(picks: List[Pick], expresses: List[ex.Express], matches: int,
                analyses: Sequence[dict] = ()) -> str:
+    """Подборка дня карточками: шапка матча + жирная ставка (как в каналах прогнозов)."""
+    from . import cards
     from . import style as st
+    from .ru_names import ru
     from .value import min_price
+    by_match = {f"{d['home']} — {d['away']}": d for d in analyses}
 
-    def match(m: str) -> str:
+    def card(p, mark):
+        d = by_match.get(p.match) or {"home": p.match.split(" — ")[0],
+                                       "away": p.match.split(" — ")[-1], "kickoff": p.kickoff}
+        head = cards.header(d) if d.get("competition_name") else cards.header(d)[1:]
+        return head + [f"<b>{st.esc(cards.bet_name(p.selection))} {cards._price(p.price)}</b> {mark}",
+                       f"<i>шанс {p.prob * 100:.0f}% · брать от {min_price(p.prob):.2f}</i>"]
+
+    def short_match(m: str) -> str:
         h, _, a = m.partition(" — ")
-        return f"{st.esc(st.short(h))} — {st.esc(st.short(a))}"
+        return f"{st.esc(ru(h))} - {st.esc(ru(a))}"
 
-    def sel(x: str) -> str:
-        for pre in ("П1 (", "П2 ("):
-            if x.startswith(pre) and x.endswith(")"):
-                return f"{pre[:2]} {st.short(x[4:-1])}"
-        return x
-
-    day = datetime.now(MSK).strftime("%d.%m")
-    lines = [f"📅 <b>Ставки на {day}</b>", f"<i>матчей с линией: {matches} · время МСК</i>",
-             "", st.DIV, "✅ <b>СОВЕТУЮ</b>"]
+    t = datetime.now(MSK)
+    lines = [f"🟢 <b>Прогноз footy на {t.day} {cards.MONTHS[t.month - 1]}</b>",
+             f"<i>матчей с линией: {matches}</i>"]
     good = [p for p in picks if p.price >= min_price(p.prob)]
     edge = [p for p in picks if p.price < min_price(p.prob)]
-
-    def item(i, p, mark):
-        elo = f" · Elo {p.elo * 100:.0f}%" if p.elo is not None else ""
-        return [f"{mark(i)} {_ko(p.kickoff)} {match(p.match)}",
-                f"      👉 <b>{st.esc(sel(p.selection))} @ {p.price:.2f}</b>",
-                f"      шанс {p.prob * 100:.0f}% (модель {p.model * 100:.0f}%{elo}) · "
-                f"брать не ниже {min_price(p.prob):.2f}"]
-
-    for i, p in enumerate(good):
-        lines += item(i, p, st.num)
-    if not good:
-        lines.append("Сегодня нет событий, где и цена выше честной, и линия с моделью "
-                     "сходятся — пропустить тоже решение.")
-    if edge:
-        lines += ["", "🟡 <b>НА ГРАНИ</b> <i>(источники согласны, но кэф ≈ честный — "
-                      "бери, только если найдёшь не ниже)</i>"]
-        for i, p in enumerate(edge):
-            lines += item(i, p, lambda _: "•")
+    for p in good:
+        lines += [""] + card(p, "✅")
+    for p in edge:
+        lines += [""] + card(p, "🔎")
+    if not picks:
+        lines += ["", "Сегодня нет событий, где цена выше честной и источники согласны — "
+                      "пропустить тоже решение ❌"]
     skips = skip_list(analyses, picks)
     if skips:
-        lines += ["", "❌ <b>НЕ БРАТЬ</b> <i>(популярно, но кэф занижен)</i>"]
+        lines += ["", "❌ <b>Не брать</b> <i>(популярно, но кэф занижен)</i>"]
         for d, lbl, price, need, prob in skips:
-            lines.append(f"• {_ko(d.get('kickoff', ''))} {match(d['home'] + ' — ' + d['away'])}: "
-                         f"{st.esc(lbl)} @ {price:.2f} — нужно от {need:.2f}")
+            lines.append(f"{short_match(d['home'] + ' — ' + d['away'])}: "
+                         f"{st.esc(cards.bet_name(lbl))} {cards._price(price)} (нужно от {need:.2f})")
     for e in expresses:
-        lines += ["", st.DIV,
-                  f"🎲 <b>{st.esc(e.title)}</b>",
-                  f"<i>кэф {'≈' if e.estimated else ''}{e.price:.2f} · заход {e.prob * 100:.0f}%</i>"]
+        lines += ["", f"🎲 <b>Экспресс {'≈' if e.estimated else ''}{e.price:.2f}</b> "
+                      f"<i>(шанс {e.prob * 100:.0f}%)</i>"]
         for l in e.legs:
-            k = f"{l.price:.2f}" if l.price else f"≈{l.est_price:.2f}*"
-            lines.append(f"• {_ko(l.kickoff)} {match(l.match)}: <b>{st.esc(sel(l.selection))}</b> "
-                         f"@ {k} ({l.prob * 100:.0f}%)")
-    lines += ["", st.DIV,
-              "<i>💡 Кэф в твоей конторе ниже «не ниже» — пропускай. Экспрессы — для "
-              "азарта: на истории их EV отрицательный. Составы выходят за час до "
-              "матча — проверь перед ставкой.</i>"]
+            k = cards._price(l.price) if l.price else f"≈{l.est_price:.2f}"
+            lines.append(f"{_ko(l.kickoff)} {short_match(l.match)}: "
+                         f"<b>{st.esc(cards.bet_name(l.selection))} {k}</b>")
+    lines += ["", "<i>✅ — кэф выше честного · 🔎 — бери, если в твоей конторе не ниже "
+                  "«брать от» · экспрессы — для азарта</i>"]
     return "\n".join(lines)
 
 

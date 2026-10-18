@@ -261,26 +261,14 @@ def verdict_lines(v: MatchView) -> List[str]:
 
 
 def render_view(v: MatchView, tips: Sequence = ()) -> str:
-    d = v.d
-    lines = [f"🔔 <b>Через час: {st.esc(st.short(d['home']))} — {st.esc(st.short(d['away']))}</b>",
-             f"{st.flag(d.get('competition', ''))} {st.esc(d.get('competition_name', ''))} · "
-             f"🕒 {st.msk(d.get('kickoff', ''), '%H:%M')} МСК", ""]
-    fair, overs = market_probs(d.get("fair_odds") or {})
-    m, e = d.get("model_1x2") or {}, d.get("elo_1x2") or {}
-    if fair:
-        lines.append(f"📊 П1 <b>{st.pct(fair['home'])}</b> · X <b>{st.pct(fair['draw'])}</b> · "
-                     f"П2 <b>{st.pct(fair['away'])}</b>"
-                     + (f" · ТБ2.5 {st.pct(overs[2.5])}" if 2.5 in overs else ""))
-    if m:
-        lines.append(f"<i>модель {m['home'] * 100:.0f}·{m['draw'] * 100:.0f}·{m['away'] * 100:.0f}"
-                     + (f" · Elo {e['home'] * 100:.0f}·{e['draw'] * 100:.0f}·{e['away'] * 100:.0f}"
-                        if e else "") + "</i>")
+    """Уведомление за час: карточка прогноза + составы, движение линии, каперы."""
+    from .cards import match_card
     from .service import lineup_lines
+    d = v.d
+    lines = ["🔔 <b>Через час</b>", match_card(d)]
     lu = lineup_lines(d)
     if lu:
         lines += [""] + lu
-    from .service import market_verdict
-    lines += ["", st.DIV] + market_verdict(d) + [st.DIV]
     for mv in v.moves:
         lines.append(f"📉 {st.esc(mv)}")
     for w in v.warnings:
