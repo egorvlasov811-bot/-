@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
 
-from .http import HttpClient, client_from_env
+from .http import HttpClient, HttpError, client_from_env
 
 BASE_URL = "https://api.the-odds-api.com/v4"
 
@@ -187,8 +187,12 @@ def _merge_fair(sharp: dict, avg: dict) -> dict:
 class OddsApiProvider:
     def __init__(self, api_key: Optional[str] = None,
                  http: Optional[HttpClient] = None, regions: str = "eu"):
-        self.api_key = api_key or os.environ.get("ODDS_API_KEY", "")
-        if not self.api_key:
+        # ключей может быть несколько через запятую: кончились кредиты на одном —
+        # берём следующий
+        raw = api_key or os.environ.get("ODDS_API_KEY", "")
+        self.keys = [k.strip() for k in raw.split(",") if k.strip()]
+        self._i = 0
+        if not self.keys:
             raise RuntimeError(
                 "Нет ключа The Odds API. Зарегистрируйся на https://the-odds-api.com "
                 "(бесплатно 500 кредитов/мес) и впиши ODDS_API_KEY в .env.")
@@ -199,25 +203,48 @@ class OddsApiProvider:
             http.ttl = float(os.environ.get("FOOTY_ODDS_CACHE_TTL", 1800))
         self.http = http
 
+    @property
+    def api_key(self) -> str:
+        return self.keys[self._i]
+
+    def _get(self, url: str, params: dict):
+        """Запрос с текущим ключом; 401 (кредиты кончились / ключ неверный) —
+        переходим к следующему ключу."""
+        last = None
+        for _ in range(len(self.keys)):
+            try:
+                return self.http.get_json(url, params={**params, "apiKey": self.api_key})
+            except HttpError as e:
+                if "HTTP 401" not in str(e) or self._i + 1 >= len(self.keys):
+                    raise
+                last = e
+                self._i += 1
+        raise last  # type: ignore[misc]
+
+    def remaining_by_key(self) -> List[Optional[int]]:
+        out = []
+        for k in self.keys:
+            try:
+                import requests
+                r = requests.get(f"{BASE_URL}/sports", params={"apiKey": k}, timeout=15)
+                out.append(int(r.headers.get("x-requests-remaining")))
+            except Exception:
+                out.append(None)
+        return out
+
     def remaining(self) -> Optional[int]:
-        """Остаток кредитов за месяц (запрос /sports бесплатный)."""
-        try:
-            import requests
-            r = requests.get(f"{BASE_URL}/sports", params={"apiKey": self.api_key},
-                             timeout=15)
-            return int(r.headers.get("x-requests-remaining"))
-        except Exception:
-            return None
+        """Остаток кредитов за месяц по всем ключам (запрос /sports бесплатный)."""
+        xs = [x for x in self.remaining_by_key() if x is not None]
+        return sum(xs) if xs else None
 
     def event_market(self, sport: str, event_id: str, market: str = "btts") -> dict:
         """Доп. рынок одного матча (напр. «обе забьют»): 1 кредит за матч.
 
         Возвращает {'best','fair','avg','per_book'} в формате движка.
         """
-        data = self.http.get_json(
+        data = self._get(
             f"{BASE_URL}/sports/{sport}/events/{event_id}/odds",
-            params={"apiKey": self.api_key, "regions": self.regions,
-                    "markets": market, "oddsFormat": "decimal"})
+            {"regions": self.regions, "markets": market, "oddsFormat": "decimal"})
         if not isinstance(data, dict) or not data.get("bookmakers"):
             return {}
         avg = _collect(data, "avg")
@@ -229,15 +256,14 @@ class OddsApiProvider:
 
     def sports(self) -> list:
         """Активные виды спорта/турниры (бесплатный запрос, кредиты не тратит)."""
-        data = self.http.get_json(f"{BASE_URL}/sports", params={"apiKey": self.api_key})
+        data = self._get(f"{BASE_URL}/sports", {})
         return [s for s in data if s.get("active")] if isinstance(data, list) else []
 
     def raw_events(self, competition: str, markets: str = "h2h,totals") -> list:
-        data = self.http.get_json(
+        data = self._get(
             f"{BASE_URL}/sports/{sport_key(competition)}/odds",
-            params={"apiKey": self.api_key, "regions": self.regions,
-                    "markets": markets, "oddsFormat": "decimal",
-                    "dateFormat": "iso"})
+            {"regions": self.regions, "markets": markets, "oddsFormat": "decimal",
+             "dateFormat": "iso"})
         return data if isinstance(data, list) else []
 
     def events(self, competition: str, mode: str = "best",

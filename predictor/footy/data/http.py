@@ -49,8 +49,13 @@ def _default_fetch(url: str, headers: dict, params: dict,
     return resp.status_code, data, retry_after
 
 
+# секреты не входят в ключ кэша: при смене API-ключа кэш остаётся годным
+_SECRET_PARAMS = {"apiKey", "apikey", "api_key", "token"}
+
+
 def _cache_key(url: str, params: dict) -> str:
-    raw = url + "?" + "&".join(f"{k}={params[k]}" for k in sorted(params))
+    raw = url + "?" + "&".join(f"{k}={params[k]}" for k in sorted(params)
+                               if k not in _SECRET_PARAMS)
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()
 
 

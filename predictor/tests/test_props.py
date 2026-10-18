@@ -90,3 +90,26 @@ def test_combo_lines_win_plus_totals():
     assert "угловых &lt;9.5 — 4.72" in txt
     assert "ж/к у соперника &lt;1.5" in txt
     assert combo_lines({"props": {}}) == []
+
+
+def test_odds_keys_rotate_on_401():
+    from footy.data.http import HttpClient
+    from footy.data.oddsapi import OddsApiProvider
+    seen = []
+
+    def fetch(url, headers, params, timeout):
+        seen.append(params["apiKey"])
+        if params["apiKey"] == "old":
+            return 401, None, None          # кредиты кончились
+        return 200, [{"key": "soccer_epl", "active": True}], None
+
+    p = OddsApiProvider("old, new", http=HttpClient(fetch=fetch, sleep=lambda s: None))
+    assert p.sports() == [{"key": "soccer_epl", "active": True}]
+    assert seen == ["old", "new"] and p.api_key == "new"
+    p.sports()
+    assert seen[-1] == "new"                # дальше сразу с рабочим ключом
+
+
+def test_cache_key_ignores_api_key():
+    from footy.data.http import _cache_key
+    assert _cache_key("u", {"apiKey": "a", "x": 1}) == _cache_key("u", {"apiKey": "b", "x": 1})
