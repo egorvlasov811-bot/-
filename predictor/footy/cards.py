@@ -65,20 +65,54 @@ def _price(x: Optional[float]) -> str:
     return f"{x:.3f}".rstrip("0").rstrip(".") if x else ""
 
 
+RU_NAMES = {"pari": "Пари", "fonbet": "Фонбет", "marathon": "Марафон"}
+
+
+def _ru_best(r: dict):
+    """Лучший кэф в российских конторах для строки: (контора, кэф) или None."""
+    ru = r.get("ru") or {}
+    if not ru:
+        return None
+    b = max(ru, key=ru.get)
+    return b, ru[b]
+
+
+def _ru_line(r: dict, mp: float) -> str:
+    """«Марафон 1.60 ✅ · Пари/Фонбет 1.57» — одинаковые линии в одной записи."""
+    ru = r.get("ru") or {}
+    by_price: dict = {}
+    for b, x in ru.items():
+        by_price.setdefault(x, []).append(RU_NAMES.get(b, b))
+    return " · ".join("/".join(sorted(ns, key=lambda n: n != "Пари")) + f" {_price(x)}"
+                      + (" ✅" if x >= mp else "")
+                      for x, ns in sorted(by_price.items(), key=lambda kv: -kv[0]))
+
+
 def match_card(d: dict) -> str:
-    """Короткий прогноз по матчу: шапка + ставки (✅ / 🔎 / ❌)."""
+    """Короткий прогноз по матчу: шапка + ставки (✅ / 🔎 / ❌).
+
+    Есть линия Пари/Фонбета — ✅ считается по ИХ кэфу (ставить можно только
+    там), иначе по лучшему кэфу европейских контор."""
     from .service import market_rows, _agrees, CHEAP, SKILL
     from .alerts import MIN_EV, MIN_PROB
     rows = market_rows(d)
-    good = [r for r in rows if r["best"] and r["prob"] >= MIN_PROB and _agrees(r)
-            and r["prob"] * r["best"] - 1 >= MIN_EV]
-    good.sort(key=lambda r: -(r["prob"] * r["best"]))
-    good = good[:2]
+    has_ru = any(r.get("ru") for r in rows)
+
+    def price(r):
+        if has_ru:
+            x = _ru_best(r)
+            return x[1] if x else None
+        return r["best"]
+
+    good = [r for r in rows if price(r) and r["prob"] >= MIN_PROB and _agrees(r)
+            and r["prob"] * price(r) - 1 >= MIN_EV]
+    good.sort(key=lambda r: -(r["prob"] * price(r)))
+    good = good[:3 if has_ru else 2]
     shown = {r["label"] for r in good}
 
     def cheap(r):
-        return r["best"] is not None and r["best"] < CHEAP / r["prob"] \
-            and r["group"] not in ("corners", "cards")
+        x = price(r)
+        return x is not None and x < CHEAP / r["prob"] and r["group"] not in ("corners", "cards")
 
     def lean(r):
         xs = [x for x in (r["model"], r.get("elo")) if x is not None]
@@ -97,25 +131,48 @@ def match_card(d: dict) -> str:
 
     lines = ["🟢 <b>Прогноз footy</b>", ""] + header(d)
     for r in good:
-        lines.append(f"<b>{st.esc(bet_name(r['label'], r.get('side')))} {_price(r['best'])}</b> ✅")
-        lines.append(f"<i>шанс {st.pct(r['prob'])} · брать от {min_price(r['prob']):.2f}</i>")
+        mp = min_price(r["prob"])
+        name = st.esc(bet_name(r["label"], r.get("side")))
+        if has_ru:
+            b, x = _ru_best(r)
+            lines.append(f"<b>{name} {_price(x)}</b> ✅ <i>{RU_NAMES.get(b, b)}</i>")
+            lines.append(f"<i>шанс {st.pct(r['prob'])} · брать от {mp:.2f} · {_ru_line(r, mp)}</i>")
+        else:
+            lines.append(f"<b>{name} {_price(r['best'])}</b> ✅")
+            lines.append(f"<i>шанс {st.pct(r['prob'])} · брать от {mp:.2f}</i>")
     for r in picked:
-        lines.append(f"<b>{st.esc(bet_name(r['label'], r.get('side')))} от "
-                     f"{min_price(r['prob']):.2f}</b> 🔎")
-        lines.append(f"<i>шанс {st.pct(r['prob'])} · сверь кэф в своей конторе</i>")
+        mp = min_price(r["prob"])
+        lines.append(f"<b>{st.esc(bet_name(r['label'], r.get('side')))} от {mp:.2f}</b> 🔎")
+        tail = _ru_line(r, mp) if r.get("ru") else "сверь кэф в своей конторе"
+        if r.get("ru"):
+            tail += " — ниже порога, ждём" if max(r["ru"].values()) < mp else ""
+        lines.append(f"<i>шанс {st.pct(r['prob'])} · {tail}</i>")
     if not good and not picked:
         lines.append("<b>Пропуск</b> ❌")
         lines.append("<i>перевеса нет ни в одном исходе</i>")
+        if has_ru:   # чего не хватает: ближе всего к порогу
+            near = [r for r in rows if _ru_best(r) and 0.4 <= r["prob"] <= 0.9 and _agrees(r)]
+            near.sort(key=lambda r: -_ru_best(r)[1] * r["prob"])
+            for r in near[:2]:
+                b, x = _ru_best(r)
+                lines.append(f"<i>ближе всего: {st.esc(bet_name(r['label'], r.get('side')))} — "
+                             f"{RU_NAMES.get(b, b)} {_price(x)}, нужно {min_price(r['prob']):.2f}</i>")
     bad = [r for r in rows if 0.55 <= r["prob"] <= 0.9 and cheap(r) and r["label"] not in shown]
     if bad:
         r = max(bad, key=lambda r: r["prob"])
+        where = ""
+        if has_ru and _ru_best(r):
+            b, _ = _ru_best(r)
+            where = f" в {RU_NAMES.get(b, b)}"
         lines += ["", f"❌ Не брать: {st.esc(bet_name(r['label'], r.get('side')))} "
-                      f"{_price(r['best'])} — кэф занижен"]
+                      f"{_price(price(r))}{where} — кэф занижен"]
     lu = d.get("lineups") or {}
     rot = [ru(d[s]) for s in ("home", "away") if (lu.get(s) or {}).get("rotation")]
     if rot:
         lines.append(f"🔄 Ротация: {st.esc(', '.join(rot))}")
-    lines += ["", "<i>✅ — кэф выше честного · 🔎 — бери, если дадут не ниже</i>"]
+    legend = "✅ — кэф выше честного" + (" в российской конторе" if has_ru else "") + \
+        " · 🔎 — бери, если дадут не ниже"
+    lines += ["", f"<i>{legend}</i>"]
     return "\n".join(lines)
 
 

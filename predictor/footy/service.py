@@ -288,6 +288,15 @@ class FootyService:
         return hit
 
     @property
+    def ru_books(self):
+        """Пари/Фонбет (FOOTY_RU_BOOKS, пусто — выключено)."""
+        if not hasattr(self, "_ru_books"):
+            from .data.rubk import RuBooks
+            rb = RuBooks()
+            self._ru_books = rb if rb.books else None
+        return self._ru_books
+
+    @property
     def lineup_source(self):
         """None без ключа API-Football — тогда составы не смотрим."""
         if self._lineup_source is None and os.environ.get("API_FOOTBALL_KEY"):
@@ -610,6 +619,11 @@ class FootyService:
             d["elo_1x2"] = elo
         _finalize_1x2(d, p1x2, overs if p1x2 else {}, elo)
         d["team_totals"] = _team_totals(d["lambda"])
+        if with_odds and self.ru_books is not None:
+            try:   # Пари/Фонбет — бесплатно, без кредитов
+                d["ru_odds"] = self.ru_books.prices(home, away, kickoff, lg.code)
+            except Exception as e:
+                notes.append(f"Линии Пари/Фонбета недоступны ({type(e).__name__}).")
         d["verdict"] = _verdict(d)
         self.cache.put(key, d)
         return d
@@ -756,12 +770,18 @@ CHEAP = 0.98
 def market_rows(d: dict) -> List[dict]:
     """Все рынки матча: шанс (линия, иначе модель), модель, Elo, лучший кэф."""
     from . import style as st
+    from .data.rubk import price_for
     rows = []
 
     def add(group, label, prob, model=None, best=None, book=None, elo=None, side=None):
         if prob is not None and 0 < prob < 1:
+            ru = {}
+            for bk, o in (d.get("ru_odds") or {}).items():
+                x = price_for(o, group, label, side)
+                if x:
+                    ru[bk] = x
             rows.append({"group": group, "label": label, "prob": prob, "model": model,
-                         "best": best, "book": book, "elo": elo, "side": side})
+                         "best": best, "book": book, "elo": elo, "side": side, "ru": ru})
 
     from .express import _dutch
     p1, m1, e1 = d["1x2"], d.get("model_1x2") or {}, d.get("elo_1x2") or {}
@@ -937,6 +957,7 @@ def format_text(d: dict) -> str:
         lines += [""] + extra
     lines += ["", st.DIV] + market_verdict(d) + [st.DIV]
     lines += min_price_lines(d)
+    lines += ru_lines(d)
     lines += combo_lines(d)
     for n in d.get("notes", []):
         lines.append(f"<i>⚠️ {_esc(n)}</i>")
@@ -992,6 +1013,47 @@ def combo_lines(d: dict) -> List[str]:
             parts.append(f"   угловых &lt;{ln} — {mp(pw * (1 - po)):.2f} · &gt;{ln} — {mp(pw * po):.2f}")
         out.append(f"<b>{_esc(st.short(d[side]))}</b> победит ({_pct(pw)}) и:")
         out += parts
+    return out
+
+
+def ru_groups(rows: List[dict]) -> List[List[str]]:
+    """Конторы с одинаковой линией — в одну колонку (Пари и Фонбет совпадают)."""
+    books = sorted({b for r in rows for b in r["ru"]}, key=lambda b: ("pari", "fonbet").index(b)
+                   if b in ("pari", "fonbet") else 9)
+    groups: List[List[str]] = []
+    for b in books:
+        for g in groups:
+            both = [r for r in rows if b in r["ru"] and g[0] in r["ru"]]
+            if both and all(r["ru"][b] == r["ru"][g[0]] for r in both):
+                g.append(b)
+                break
+        else:
+            groups.append([b])
+    return groups
+
+
+def ru_lines(d: dict) -> List[str]:
+    """Пари/Фонбет/Марафон: их кэф против порога «брать от» по всем рынкам."""
+    from .cards import RU_NAMES, bet_name
+    from .value import min_price as mp
+    rows = [r for r in market_rows(d) if r.get("ru") and 0.3 <= r["prob"] <= 0.93]
+    if not rows:
+        return []
+    groups = ru_groups(rows)
+    gname = ["/".join(RU_NAMES.get(b, b) for b in g) for g in groups]
+    out = ["", "🇷🇺 <b>Российские конторы сейчас</b> <i>(✅ — кэф не ниже порога «брать от»)</i>"]
+    rows.sort(key=lambda r: -max(r["ru"].values()) * r["prob"])
+    for r in rows[:12]:
+        need = mp(r["prob"])
+        best = max(r["ru"].values())
+        got = [(n, next((r["ru"][b] for b in g if b in r["ru"]), None))
+               for g, n in zip(groups, gname)]
+        got = [(n, x) for n, x in got if x]
+        parts = [f"<b>{n} {x:.2f}</b>" if x == best and len(got) > 1 else f"{n} {x:.2f}"
+                 for n, x in got]
+        mark = "✅" if best >= need else "❌"
+        out.append(f"{mark} {_esc(bet_name(r['label'], r.get('side')))}: " + " · ".join(parts)
+                   + f" <i>(нужно {need:.2f}, шанс {_pct(r['prob'])})</i>")
     return out
 
 

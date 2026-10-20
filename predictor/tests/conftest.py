@@ -1,0 +1,7 @@
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _no_ru_books(monkeypatch):
+    """Тесты не ходят в Пари/Фонбет: линии российских контор выключены."""
+    monkeypatch.setenv("FOOTY_RU_BOOKS", "")
