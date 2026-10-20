@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import threading
 import time
@@ -32,6 +33,11 @@ PRIOR_GAMES = 5.0
 # турниры для экспресса «по всем»: каждый тянет линию (2 кредита The Odds API,
 # кэш 10 минут)
 EXPRESS_COMPS = ("CL", "PL", "PD", "BL1", "SA", "FL1")
+# турниров нет в бесплатном football-data.org — календарь берём из линии
+# The Odds API (2 кредита на запрос, кэш 30 мин), силу команд — из модели ЛЧ
+ODDS_ONLY = ("EL", "ECL")
+# где искать матч из купона: сначала бесплатные календари, еврокубки — потом
+COUPON_COMPS = EXPRESS_COMPS + ("ELC", "DED", "PPL") + ODDS_ONLY
 
 # доля xG-рейтинга в λ (топ-5 лиг, Understat): walk-forward 2023–2026,
 # ~5500 матчей — log-loss 1X2 0.9873 (голы) -> 0.9839 (70% xG), лучше во всех 5
@@ -117,6 +123,10 @@ class FootyService:
         hit = self.cache.get(key, 600)
         if hit is not None:
             return hit  # type: ignore[return-value]
+        if competition in ODDS_ONLY:
+            out = self._odds_fixtures(competition, days)
+            self.cache.put(key, out)
+            return out
         d0 = self.today()
         raw = self.provider.competition_matches(
             competition=competition, date_from=d0.isoformat(),
@@ -130,6 +140,46 @@ class FootyService:
         out.sort(key=lambda f: f.utc)
         self.cache.put(key, out)
         return out
+
+    def _odds_fixtures(self, competition: str, days: int) -> List[Fixture]:
+        """Календарь турнира из линии The Odds API (для ЛЕ/ЛК)."""
+        end = datetime.now(timezone.utc) + timedelta(days=days + 1)
+        out = []
+        for line in self.odds_map(competition).values():
+            ko = line.get("commence") or ""
+            try:
+                if datetime.fromisoformat(ko.replace("Z", "+00:00")) > end:
+                    continue
+            except ValueError:
+                continue
+            eid = line.get("event_id") or ""
+            out.append(Fixture(id=int(hashlib.md5(eid.encode()).hexdigest()[:12], 16),
+                               competition=competition, home=line["home"], away=line["away"],
+                               home_id=None, away_id=None, utc=ko, status="TIMED"))
+        out.sort(key=lambda f: f.utc)
+        return out
+
+    def find_match(self, home: str, away: str, comps=None) -> Optional[dict]:
+        """Разбор матча по названиям команд (можно по-русски) из ближайших
+        турниров: «Ливерпуль - Вильярреал» -> analyze(... with_btts, props)."""
+        from .coupon import team_score
+        best, best_s = None, 0.0
+        for code in comps or COUPON_COMPS:
+            try:
+                fixtures = self.upcoming(code, days=4)
+            except Exception:
+                continue
+            for f in fixtures:
+                sh, sa = team_score(home, f.home), team_score(away, f.away)
+                # одна команда узнана уверенно, вторая хотя бы похожа
+                s = (sh + sa) / 2 if max(sh, sa) >= 0.85 and min(sh, sa) >= 0.5 else 0.0
+                if s > best_s:
+                    best, best_s = f, s
+            if best_s >= 0.9:
+                break
+        if best is None or best_s < 0.7:
+            return None
+        return self.analyze_fixture(best, with_btts=True, with_props=True)
 
     def fixture(self, competition: str, fixture_id: int,
                 days: int = 7) -> Optional[Fixture]:
@@ -217,6 +267,9 @@ class FootyService:
                     ctry = euro_model.country.get(hit) if hit else None
                 return clubelo.COUNTRY_CODES.get(ctry or "")
             eh, ea = ce.elo(home, cc(home)), ce.elo(away, cc(away))
+            # страна известна, но клуба нет в её таблице — ищем по всем
+            eh = eh if eh is not None else ce.elo_any(home)
+            ea = ea if ea is not None else ce.elo_any(away)
             if eh is None or ea is None:
                 return None
             p = clubelo.probs_1x2(eh, ea, total)
@@ -366,7 +419,9 @@ class FootyService:
         out = {_odds_key(e.home, e.away): {"best": e.odds, "fair": e.fair,
                                             "avg": e.avg, "books": e.books,
                                             "per_book": e.per_book,
-                                            "event_id": e.event_id, "sport": e.sport}
+                                            "event_id": e.event_id, "sport": e.sport,
+                                            "home": e.home, "away": e.away,
+                                            "commence": e.commence}
                for e in events if e.odds}
         self.cache.put(key, out)
         return out
@@ -400,7 +455,8 @@ class FootyService:
         xg_used = False
         if not lg.csv:
             try:
-                euro_model = self.euro_model(lg.code)
+                # ЛЕ/ЛК: своей истории нет — межлиговая модель ЛЧ
+                euro_model = self.euro_model("CL" if lg.code in ODDS_ONLY else lg.code)
             except Exception as e:
                 notes.append(f"Межлиговый рейтинг недоступен ({e}).")
         if euro_model is not None:

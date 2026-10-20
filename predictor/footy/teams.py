@@ -29,6 +29,10 @@ _STOP = {
 
 # синонимы: нормализованная форма -> каноническая
 _ALIASES = {
+    # ClubElo
+    "union saint gilloise": "st gillis", "union st gilloise": "st gillis",
+    "royale union saint gilloise": "st gillis", "union sg": "st gillis",
+    "hapoel be er sheva": "beer sheva", "hapoel beer sheva": "beer sheva",
     "man city": "manchester city",
     "man united": "manchester united",
     "man utd": "manchester united",

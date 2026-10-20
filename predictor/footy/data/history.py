@@ -25,6 +25,8 @@ class League:
 # football-data.org (бесплатный тариф) ↔ football-data.co.uk
 LEAGUES: Dict[str, League] = {l.code: l for l in [
     League("CL", None, "Лига чемпионов"),
+    League("EL", None, "Лига Европы"),
+    League("ECL", None, "Лига конференций"),
     League("PL", "E0", "Англия — Премьер-лига"),
     League("ELC", "E1", "Англия — Чемпионшип"),
     League("PD", "SP1", "Испания — Ла Лига"),

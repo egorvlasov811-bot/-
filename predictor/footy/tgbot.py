@@ -33,6 +33,9 @@ HELP = ("⚽ <b>footy</b> — статистический разбор матч
         "/tips — прогнозы проверенных каперов (футбол, хоккей), "
         "сверенные с линией.\n"
         "/stats — журнал: точность прогнозов и CLV на реальных матчах (футбол и NHL).\n"
+        "/coupon — калькулятор купона: пришли ставки строками "
+        "(<code>Ливерпуль - Вильярреал: Ливерпуль не проиграет и обе забьют 1.90</code>) — "
+        "посчитаю шанс, честный кэф и стоит ли брать (одинар, комбо, экспресс).\n"
         "/books — где ставить: какие конторы дают цену ближе к честной.\n"
         "/credits — сколько осталось кредитов The Odds API.\n\n"
         "Модель даёт вероятности, а не гарантии. На истории букмекерская "
@@ -196,6 +199,15 @@ class Bot:
         return v
 
     def on_text(self, chat: int, text: str) -> None:
+        low = text.lower()
+        if low.startswith(("/coupon", "/kupon", "купон", "/купон")) or \
+                (":" in text and not text.startswith("/")):
+            from . import coupon
+            body = re.sub(r"^\s*/?(coupon|kupon|купон)(@\w+)?\s*", "", text, flags=re.I)
+            if body.strip():
+                self.send(chat, "Считаю купон… (первый раз до минуты)")
+            self.send(chat, coupon.render(coupon.evaluate(self.service, body)))
+            return
         if text.startswith("/stats"):
             from . import journal
             from . import hockey_journal as hj
@@ -206,6 +218,7 @@ class Bot:
             except Exception as e:
                 print(f"nhl results: {e}")
             text = journal.render_report(journal.report(db)) + "\n\n" + \
+                journal.render_picks_clv(journal.picks_clv(db)) + "\n\n" + \
                 journal.render_calibration(journal.calibration(db)) + "\n\n" + \
                 hj.render_report(hj.report(hdb))
             self.send(chat, "<pre>" + text.replace("&", "&amp;").replace("<", "&lt;")

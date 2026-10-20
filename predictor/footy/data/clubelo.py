@@ -37,6 +37,11 @@ COUNTRY_CODES = {
     "Poland": "POL", "Hungary": "HUN", "Israel": "ISR", "Romania": "ROU",
     "Bulgaria": "BUL", "Slovenia": "SVN", "Sweden": "SWE", "Ireland": "IRL",
     "Moldova": "MDA", "Belarus": "BLR", "Finland": "FIN",
+    "Armenia": "ARM", "Georgia": "GEO", "Iceland": "ISL", "Latvia": "LVA",
+    "Lithuania": "LTU", "Estonia": "EST", "Bosnia-Herzegovina": "BIH",
+    "North Macedonia": "MKD", "Albania": "ALB", "Kosovo": "KOS", "Montenegro": "MNE",
+    "Luxembourg": "LUX", "Malta": "MLT", "Faroe Islands": "FRO", "Wales": "WAL",
+    "Northern Ireland": "NIR", "Gibraltar": "GIB", "Andorra": "AND",
 }
 # лига -> код ClubElo (для внутренних матчей)
 LEAGUE_CODES = {"PL": "ENG", "ELC": "ENG", "PD": "ESP", "BL1": "GER",
@@ -111,9 +116,47 @@ class ClubElo:
         self._mem[code] = data or {}
         return self._mem[code]
 
+    def top(self, code: str) -> Dict[str, float]:
+        """Топ-25 страны одним запросом (без страниц клубов) — для поиска клуба,
+        страна которого неизвестна. Полная таблица из кэша, если уже есть."""
+        if code in self._mem:
+            return self._mem[code]
+        for path in (os.path.join(self.dir, f"clubelo_{code}.json"),
+                     os.path.join(self.dir, f"clubelo_{code}_top.json")):
+            if os.path.isfile(path) and self.clock() - os.path.getmtime(path) < self.ttl:
+                with open(path, encoding="utf-8") as f:
+                    return json.load(f)
+        path = os.path.join(self.dir, f"clubelo_{code}_top.json")
+        try:
+            data = parse(self.get(URL.format(code=code)))
+            if data:
+                os.makedirs(self.dir, exist_ok=True)
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump(data, f, ensure_ascii=False)
+            return data
+        except Exception:
+            if os.path.isfile(path):
+                with open(path, encoding="utf-8") as f:
+                    return json.load(f)
+            return {}
+
+    def elo_any(self, team: str) -> Optional[float]:
+        """Elo клуба без известной страны: лучшее совпадение по всем странам
+        (ЛЕ/ЛК — Арарат, Целе, Лиллестрём…). Неуверенно — None."""
+        best, best_s = None, 0.0
+        for code in sorted(set(COUNTRY_CODES.values())):
+            table = self.top(code)
+            for name, elo in table.items():
+                sc = tm.similarity(team, name)
+                if sc > best_s:
+                    best, best_s = elo, sc
+            if best_s >= 0.999:
+                break
+        return best if best_s >= 0.85 else None
+
     def elo(self, team: str, code: Optional[str]) -> Optional[float]:
         if not code:
-            return None
+            return self.elo_any(team)
         table = self.country(code)
         hit = tm.best_match(team, table)
         return table.get(hit) if hit else None

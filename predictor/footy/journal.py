@@ -490,3 +490,72 @@ def render_calibration(c: dict) -> str:
     lines.append("CLV > 0 на сотне+ ставок — признак реального перевеса; ROI на малой "
                  "выборке — в основном удача.")
     return "\n".join(lines)
+
+
+# ------------------------------------------------------------------ CLV советов
+def _close_prob(sel: str, r) -> Optional[float]:
+    """Честная вероятность исхода по закрывающей линии (1X2 и тотал 2.5)."""
+    s = sel.strip()
+    h, d, a = r["c_home"], r["c_draw"], r["c_away"]
+    if s.startswith(("ТБ 2.5", "ТМ 2.5")):
+        o = r["c_over25"]
+        return None if o is None else (o if s.startswith("ТБ") else 1 - o)
+    if h is None:
+        return None
+    if s.startswith("П1"):
+        return h
+    if s.startswith("П2"):
+        return a
+    return {"X": d, "1X": h + d, "X2": d + a, "12": h + a}.get(s)
+
+
+def picks_clv(db: sqlite3.Connection) -> dict:
+    """Советы дня (/today, digest_items): брали ли мы цену лучше закрытия.
+
+    clv = кэф совета × честная вероятность на закрытии − 1. Устойчиво > 0 —
+    линия после совета шла в нашу сторону: перевес настоящий, а не везение.
+    Считается для 1X2 и тотала 2.5 лиг (закрытие Pinnacle из CSV
+    football-data.co.uk, бесплатно); для ЛЧ закрытия нет — только заход."""
+    from .digest import SCHEMA as DSCHEMA, settle
+    db.executescript(DSCHEMA)
+    rows = db.execute(
+        "SELECT i.day, i.match, i.selection, i.price, i.prob, r.hg, r.ag, r.c_home, "
+        "r.c_draw, r.c_away, r.c_over25, r.c_src FROM digest_items i JOIN results r "
+        "USING (fixture_id) WHERE i.kind='pick' AND r.hg IS NOT NULL").fetchall()
+    clv, moved, pnl, won = [], [], [], []
+    for r in rows:
+        w = settle(r["selection"], r["hg"], r["ag"])
+        if w is not None and r["price"]:
+            won.append(w)
+            pnl.append(r["price"] - 1 if w else -1.0)
+        # закрытие из снимка в момент совета — это не закрытие, а та же линия
+        cp = _close_prob(r["selection"], r) if r["c_src"] == "csv" else None
+        if cp and r["price"]:
+            clv.append(r["price"] * cp - 1)
+            if r["prob"]:
+                moved.append(cp - r["prob"])
+
+    def avg(xs):
+        return sum(xs) / len(xs) if xs else None
+    return {"n": len(rows), "settled": len(won), "hit": avg([float(x) for x in won]),
+            "roi": avg(pnl), "clv_n": len(clv), "clv": avg(clv),
+            "clv_beat": (sum(1 for c in clv if c > 0) / len(clv)) if clv else None,
+            "moved": avg(moved)}
+
+
+def render_picks_clv(s: dict) -> str:
+    if not s["n"]:
+        return ("CLV советов: пока пусто — советы пишутся при /today, "
+                "закрытие подтягивается после матчей.")
+    out = [f"CLV советов дня: {s['n']} советов, рассчитано {s['settled']}"]
+    if s["hit"] is not None:
+        out.append(f"  заход {s['hit'] * 100:.0f}%, ROI {s['roi'] * 100:+.1f}% "
+                   "(на малой выборке — в основном шум)")
+    if s["clv_n"]:
+        out.append(f"  CLV {s['clv'] * 100:+.1f}% на {s['clv_n']}, "
+                   f"цена лучше закрытия в {s['clv_beat'] * 100:.0f}%")
+        if s["moved"] is not None:
+            out.append(f"  линия после совета: {s['moved'] * 100:+.1f} п.п. к нашему исходу")
+        out.append("  CLV > 0 стабильно (50+ советов) — перевес настоящий; "
+                   "≈ 0 — угадываем линию, но не обыгрываем.")
+    return "\n".join(out)
