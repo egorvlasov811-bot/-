@@ -102,3 +102,16 @@ def test_picks_clv_uses_csv_closing_only():
     assert s["settled"] == 2 and s["hit"] == 0.5
     assert s["clv_n"] == 1 and s["clv"] == pytest.approx(2.0 * 0.55 - 1)
     assert "CLV" in journal.render_picks_clv(s)
+
+
+def test_team_totals_respect_btts_line():
+    import math
+    from footy.service import _team_totals
+    d = _d()
+    d.update({"lambda": {"home": 0.85, "away": 2.57},
+              "1x2": {"home": 0.08, "draw": 0.15, "away": 0.77},
+              "totals": {"2.5": {"over": 0.65, "under": 0.35}},
+              "btts": {"yes": 0.48, "no": 0.52}})
+    tt = _team_totals(d)
+    assert tt["home"]["0.5"] < 1 - math.exp(-0.85) - 0.02   # не завышаем аутсайдера
+    assert tt["home"]["0.5"] >= 0.48                          # но не меньше ОЗ

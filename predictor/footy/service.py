@@ -618,7 +618,7 @@ class FootyService:
         if elo:
             d["elo_1x2"] = elo
         _finalize_1x2(d, p1x2, overs if p1x2 else {}, elo)
-        d["team_totals"] = _team_totals(d["lambda"])
+        d["team_totals"] = _team_totals(d)
         if with_odds and self.ru_books is not None:
             try:   # Пари/Фонбет — бесплатно, без кредитов
                 d["ru_odds"] = self.ru_books.prices(home, away, kickoff, lg.code)
@@ -688,14 +688,22 @@ def _pool(a: dict, b: dict, w: float) -> dict:
     return {k: v / z for k, v in q.items()}
 
 
-def _team_totals(lam: dict) -> dict:
-    """Индивидуальные тоталы: P(команда забьёт > 0.5 / > 1.5) по Пуассону."""
-    import math
+def _team_totals(d: dict) -> dict:
+    """Индивидуальные тоталы: P(команда забьёт > 0.5 / > 1.5) из матрицы счёта,
+    подогнанной под 1X2, ТБ 2.5 и «обе забьют» (coupon.fitted_matrix).
+
+    Голый Пуассон по λ без учёта линии ОЗ завышал «аутсайдер забьёт» на 3–6
+    п.п. (21.10: Lincoln — Twente 57% по Пуассону против 51% по матрице) —
+    отсюда были ложные ✅ на ИТБ аутсайдеров."""
+    from .coupon import fitted_matrix
+    m = fitted_matrix(d)
+    n = len(m)
     out = {}
     for side in ("home", "away"):
-        x = lam[side]
-        p0 = math.exp(-x)
-        out[side] = {"0.5": round(1 - p0, 4), "1.5": round(1 - p0 * (1 + x), 4)}
+        def goals(k, s=side):
+            return sum(m[i][j] for i in range(n) for j in range(n)
+                       if (i if s == "home" else j) >= k)
+        out[side] = {"0.5": round(goals(1), 4), "1.5": round(goals(2), 4)}
     return out
 
 
