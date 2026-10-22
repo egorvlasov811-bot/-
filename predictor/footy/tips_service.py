@@ -160,7 +160,10 @@ def collect(service=None, cfg: Optional[dict] = None, *, sources=None,
     tipsters: Dict[Tuple[str, str], Tipster] = {}
     picks: List[TipPick] = []
     stats = {"sources": []}
-    for src in (sources if sources is not None else (BetBuddyRank(hist_dir), NbBet(hist_dir))):
+    if sources is None:   # nb-bet запрещает программное копирование — только по флагу
+        sources = (BetBuddyRank(hist_dir),) + \
+            ((NbBet(hist_dir),) if os.environ.get("FOOTY_NBBET") == "1" else ())
+    for src in sources:
         try:
             if isinstance(src, BetBuddyRank):
                 ts = src.tipsters()

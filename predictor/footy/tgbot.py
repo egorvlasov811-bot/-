@@ -348,6 +348,11 @@ class Bot:
         """Короткая карточка прогноза; полный разбор — по кнопке (последний матч чата)."""
         from .cards import match_card, card_picks
         self.last[chat] = d
+        if "tips" not in d:
+            try:   # мнение проверенных каперов (BetBuddyRank, кэш 1 час)
+                d["tips"] = self.service.tips_for(d["home"], d["away"])
+            except Exception as e:
+                print(f"tips: {e}")
         try:   # архив советов: проверим по итогу матча
             from . import picks
             picks.record_card(picks.connect(), d, card_picks(d)["picks"])

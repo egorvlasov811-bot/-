@@ -287,6 +287,26 @@ class FootyService:
             self.cache.put(("fpl",), hit)
         return hit
 
+    def tips_for(self, home: str, away: str) -> List[dict]:
+        """Открытые прогнозы проверенных каперов на матч (кэш 1 час)."""
+        hit = self.cache.get(("tips_all",), 3600)
+        if hit is None:
+            from .tips_service import collect
+            try:
+                hit, _ = collect(None)
+            except Exception:
+                hit = []
+            self.cache.put(("tips_all",), hit)
+        from .tips_service import _pair_match
+        out = []
+        for c in hit:
+            if c.sport != "football":
+                continue
+            if _pair_match(home, away, [(c.home, c.away, c)]) is not None:
+                out.append({"label": c.label, "for": len(c.voices), "against": c.opposed,
+                            "confidence": c.confidence})
+        return out
+
     def _ru_snapshot(self, home: str, away: str, kickoff: str, odds: dict) -> dict:
         """Снимок линий в архив + первый снимок дня по каждой конторе."""
         from .data.rusnap import SnapStore

@@ -169,11 +169,12 @@ def main_line(fair_over: Dict[str, float]) -> Optional[str]:
 # только жёлтые. ЛЧ 20–21.10.2026: линия Pinnacle ждала ~3.8 карт за матч,
 # жёлтых было 2.94 (18 матчей), красных в лигах ~0.175 за матч. Поэтому для
 # сравнения с кэфами российских контор сдвигаем распределение вниз на
-# CARDS_SHIFT карты (смесь P(>L) и P(>L+1)). 0.5 — осторожно, между долей
-# красных и тем, что видели; уточняется отчётом `footy picks cards`.
+# CARDS_SHIFT карты (смесь P(>L) и P(>L+1)). 0.3 — столько закладывают сами
+# российские конторы (их линия ЖК без маржи); 0.5 давало «ТМ — VALUE» почти в
+# каждом матче, то есть сдвиг, а не перевес. Уточняется `footy picks cards`.
 import os as _os
 
-CARDS_SHIFT = float(_os.environ.get("FOOTY_CARDS_SHIFT", 0.5))
+CARDS_SHIFT = float(_os.environ.get("FOOTY_CARDS_SHIFT", 0.3))
 
 
 def _over_at(fair_over: Dict[str, float], ln: float) -> Optional[float]:
