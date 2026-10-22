@@ -181,3 +181,17 @@ def test_espn_soccer_fallback(tmp_path):
     day = r.football_any("2026-10-20")
     assert len(day) == 1 and day[0]["hg"] == 2 and day[0]["status"] == "FT"
     assert r.football_stats(day[0]["id"]) == {"yc": 4, "rc": 0, "corners": 8}
+
+
+def test_youth_fixture_not_confused(db):
+    picks.record_user(db, "21.10\nИнтер - Шахтёр: Ф1 -1.5 1.60\nсумма 100", today=date(2026, 10, 22))
+    res = FakeRes(fb={"2026-10-21": [fx(1, "Inter U19", "Shakhtar Donetsk U19", 2, 0),
+                                     fx(2, "Inter", "Shakhtar Donetsk", 1, 0)]})
+    picks.grade(db, res, NOW)
+    assert db.execute("SELECT result FROM picks").fetchone()[0] == 0.0
+
+
+def test_nhl_russian_names():
+    assert picks.settle_us("ТБ 6.5", "Миннесота", "Коламбус", 2, 1) == 0.0
+    from footy.coupon import team_score
+    assert team_score("Коламбус", "Columbus Blue Jackets") >= 0.9

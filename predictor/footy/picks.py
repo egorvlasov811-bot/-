@@ -294,12 +294,22 @@ def settle_us(bet: str, home: str, away: str, hg: int, ag: int) -> Optional[floa
     return None
 
 
+_YOUTH = re.compile(r"\bU-?\d{2}\b|women|femin|\bW\b|youth|reserve|\bII\b|\bB\b|\(ж\)", re.I)
+
+
+def _youth(name: str) -> bool:
+    """Молодёжные, женские и вторые составы — в тот же день у тех же клубов."""
+    return bool(_YOUTH.search(name or ""))
+
+
 def _find_football(res, home: str, away: str, kickoff: str, exact: bool):
     from .coupon import team_score
     from .data.results import FINISHED, candidate_days
     best, best_s = None, 0.0
     for day in candidate_days(kickoff, 0 if exact else 1):
         for f in res.football_any(day):
+            if _youth(f["home"]) or _youth(f["away"]):
+                continue
             sh, sa = team_score(home, f["home"]), team_score(away, f["away"])
             s = (sh + sa) / 2 if min(sh, sa) >= 0.6 and max(sh, sa) >= 0.8 else 0.0
             if s > best_s:
@@ -325,11 +335,13 @@ def _find_us(res, sport: str, home: str, away: str, kickoff: str):
 
 
 def _save_stats(db, sport, home, away, day, st) -> None:
-    db.execute("INSERT OR REPLACE INTO match_stats (sport, home, away, day, hg, ag, yc, rc, "
-               "corners, cards_mean) VALUES (?,?,?,?,?,?,?,?,?, (SELECT cards_mean FROM "
-               "match_stats WHERE sport=? AND home=? AND away=? AND day=?))",
-               (sport, home, away, day, st.get("hg"), st.get("ag"), st.get("yc"),
-                st.get("rc"), st.get("corners"), sport, home, away, day))
+    """Счёт и статистика матча; уже известные жёлтые/угловые не затираем."""
+    db.execute("INSERT OR IGNORE INTO match_stats (sport, home, away, day) VALUES (?,?,?,?)",
+               (sport, home, away, day))
+    db.execute("UPDATE match_stats SET hg=?, ag=?, yc=COALESCE(?, yc), rc=COALESCE(?, rc), "
+               "corners=COALESCE(?, corners) WHERE sport=? AND home=? AND away=? AND day=?",
+               (st.get("hg"), st.get("ag"), st.get("yc"), st.get("rc"), st.get("corners"),
+                sport, home, away, day))
 
 
 def grade(db, res=None, now: Optional[datetime] = None) -> int:
