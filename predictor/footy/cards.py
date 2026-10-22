@@ -88,11 +88,24 @@ def _ru_line(r: dict, mp: float) -> str:
                       for x, ns in sorted(by_price.items(), key=lambda kv: -kv[0]))
 
 
-def match_card(d: dict) -> str:
-    """Короткий прогноз по матчу: шапка + ставки (✅ / 🔎 / ❌).
+def prob_range(r: dict) -> tuple:
+    """Шанс диапазоном: шире, когда Elo/модель расходятся с линией; у карточек
+    и угловых — не уже ±5 п.п. (рынок слабее, правила подсчёта разные)."""
+    p = r["prob"]
+    spread = max([abs(x - p) for x in (r.get("model"), r.get("elo")) if x is not None] or [0.0])
+    u = min(0.08, max(0.05 if r["group"] in ("corners", "cards") else 0.03, spread / 2))
+    return max(0.01, p - u), min(0.99, p + u)
 
-    Есть линия Пари/Фонбета — ✅ считается по ИХ кэфу (ставить можно только
-    там), иначе по лучшему кэфу европейских контор."""
+
+def pct_range(r: dict) -> str:
+    lo, hi = prob_range(r)
+    return f"{lo * 100:.0f}–{hi * 100:.0f}%"
+
+
+def card_picks(d: dict) -> dict:
+    """Что советует карточка матча: VALUE (кэф не ниже порога), LEAN (склоняюсь,
+    нужен кэф от …), иначе PASS. Есть линия Пари/Фонбета/Марафона — VALUE
+    считается по ИХ кэфу (ставить можно только там)."""
     from .service import market_rows, _agrees, CHEAP, SKILL
     from .alerts import MIN_EV, MIN_PROB
     rows = market_rows(d)
@@ -129,29 +142,58 @@ def match_card(d: dict) -> str:
         picked.append(r)
     picked = picked[:3 - len(good)] if good else picked[:3]
 
+    def item(r, status):
+        lo, hi = prob_range(r)
+        b = _ru_best(r) if has_ru else None
+        return {"bet": bet_name(r["label"], r.get("side")), "prob": r["prob"], "lo": lo,
+                "hi": hi, "need": min_price(r["prob"]), "status": status, "row": r,
+                "price": b[1] if b else (None if has_ru else r["best"]),
+                "book": b[0] if b else ("" if has_ru else (r.get("book") or ""))}
+    return {"rows": rows, "has_ru": has_ru, "price": price, "cheap": cheap,
+            "picks": [item(r, "VALUE") for r in good] + [item(r, "LEAN") for r in picked]}
+
+
+def _move(r: dict, book: str) -> str:
+    """«(утром 1.60)» — если кэф конторы сдвинулся с первого снимка."""
+    x0 = (r.get("ru_open") or {}).get(book)
+    x = (r.get("ru") or {}).get(book)
+    if not x0 or not x or abs(x - x0) < 0.015:
+        return ""
+    return f" {'⬆️' if x > x0 else '⬇️'} было {_price(x0)}"
+
+
+def match_card(d: dict) -> str:
+    """Короткий прогноз по матчу: шапка + ставки со статусом VALUE / LEAN / PASS."""
+    cp = card_picks(d)
+    rows, has_ru, price, cheap = cp["rows"], cp["has_ru"], cp["price"], cp["cheap"]
+    good = [p for p in cp["picks"] if p["status"] == "VALUE"]
+    picked = [p for p in cp["picks"] if p["status"] == "LEAN"]
+    shown = {p["row"]["label"] for p in good}
+
     lines = ["🟢 <b>Прогноз footy</b>", ""] + header(d)
-    for r in good:
-        mp = min_price(r["prob"])
-        name = st.esc(bet_name(r["label"], r.get("side")))
+    for p in good:
+        r, mp = p["row"], p["need"]
+        name = st.esc(p["bet"])
         if has_ru:
             b, x = _ru_best(r)
-            lines.append(f"<b>{name} {_price(x)}</b> ✅ <i>{RU_NAMES.get(b, b)}</i>")
-            lines.append(f"<i>шанс {st.pct(r['prob'])} · брать от {mp:.2f} · {_ru_line(r, mp)}</i>")
+            lines.append(f"✅ <b>VALUE · {name} {_price(x)}</b> <i>{RU_NAMES.get(b, b)}</i>"
+                         + _move(r, b))
+            lines.append(f"<i>шанс {pct_range(r)} · брать от {mp:.2f} · {_ru_line(r, mp)}</i>")
         else:
-            lines.append(f"<b>{name} {_price(r['best'])}</b> ✅")
-            lines.append(f"<i>шанс {st.pct(r['prob'])} · брать от {mp:.2f}</i>")
-    for r in picked:
-        mp = min_price(r["prob"])
-        lines.append(f"<b>{st.esc(bet_name(r['label'], r.get('side')))} от {mp:.2f}</b> 🔎")
+            lines.append(f"✅ <b>VALUE · {name} {_price(r['best'])}</b>")
+            lines.append(f"<i>шанс {pct_range(r)} · брать от {mp:.2f}</i>")
+    for p in picked:
+        r, mp = p["row"], p["need"]
+        lines.append(f"🔎 <b>LEAN · {st.esc(p['bet'])} от {mp:.2f}</b>")
         tail = _ru_line(r, mp) if r.get("ru") else "сверь кэф в своей конторе"
         if r.get("ru"):
             tail += " — ниже порога, ждём" if max(r["ru"].values()) < mp else ""
-        lines.append(f"<i>шанс {st.pct(r['prob'])} · {tail}</i>")
+        lines.append(f"<i>шанс {pct_range(r)} · {tail}</i>")
     if not good and not picked:
-        lines.append("<b>Пропуск</b> ❌")
+        lines.append("❌ <b>PASS</b>")
         lines.append("<i>перевеса нет ни в одном исходе</i>")
         if has_ru:   # чего не хватает: ближе всего к порогу
-            near = [r for r in rows if _ru_best(r) and 0.4 <= r["prob"] <= 0.9 and _agrees(r)]
+            near = [r for r in rows if _ru_best(r) and 0.4 <= r["prob"] <= 0.9 and _agrees_row(r)]
             near.sort(key=lambda r: -_ru_best(r)[1] * r["prob"])
             for r in near[:2]:
                 b, x = _ru_best(r)
@@ -170,10 +212,15 @@ def match_card(d: dict) -> str:
     rot = [ru(d[s]) for s in ("home", "away") if (lu.get(s) or {}).get("rotation")]
     if rot:
         lines.append(f"🔄 Ротация: {st.esc(', '.join(rot))}")
-    legend = "✅ — кэф выше честного" + (" в российской конторе" if has_ru else "") + \
-        " · 🔎 — бери, если дадут не ниже"
+    legend = ("VALUE — кэф выше честного" + (" в российской конторе" if has_ru else "")
+              + " · LEAN — склоняюсь, бери, если дадут не ниже порога · PASS — пропуск")
     lines += ["", f"<i>{legend}</i>"]
     return "\n".join(lines)
+
+
+def _agrees_row(r: dict) -> bool:
+    from .service import _agrees
+    return _agrees(r)
 
 
 def pick_card(p, mark: str = "✅") -> List[str]:

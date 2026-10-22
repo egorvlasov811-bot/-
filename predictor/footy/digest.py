@@ -439,6 +439,15 @@ def run(service, db: sqlite3.Connection, send, recipients: Sequence[int],
     prev = results_text(db, (today - timedelta(days=1)).isoformat())
     if prev:
         parts.append(prev)
+    try:   # архив советов и ставок: проверка по счёту, жёлтым, угловым
+        from . import picks as pk
+        db.executescript(pk.SCHEMA)
+        pk.grade(db)
+        arch = pk.day_text(db, (today - timedelta(days=1)).isoformat())
+        if arch:
+            parts.append(arch)
+    except Exception as e:
+        print(f"picks: {e}")
     if with_odds:
         analyses: list = []
         picks, expresses, n = build_today(service, competitions, analyses_out=analyses)

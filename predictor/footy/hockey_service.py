@@ -11,6 +11,8 @@
 
 from __future__ import annotations
 
+import os
+
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -57,9 +59,13 @@ class HView:
 class HockeyService:
     def __init__(self, odds_provider=None, data: Optional[NhlData] = None,
                  params: Optional[hk.HockeyParams] = None,
-                 goalies: Optional[GoalieSource] = None):
+                 goalies: Optional[GoalieSource] = None, moneypuck=None):
         self.data = data or NhlData()
         self.goalies = goalies if goalies is not None else GoalieSource()
+        if moneypuck is None:   # FOOTY_MONEYPUCK='' — выключено (тесты)
+            from .data.moneypuck import MoneyPuck
+            moneypuck = MoneyPuck() if os.environ.get("FOOTY_MONEYPUCK", "1") else False
+        self.moneypuck = moneypuck
         self.odds_provider = odds_provider
         self.params = params or hk.HockeyParams()
         self._model = None
@@ -126,6 +132,15 @@ class HockeyService:
             v.goalies = self.goalies.for_game(g.home, g.away, d)
         except Exception:
             v.goalies = None
+        for gk in (v.goalies or ()):
+            if gk is None or not self.moneypuck:
+                continue
+            try:
+                x = self.moneypuck.goalie(gk.name)
+            except Exception:
+                x = None
+            if x:
+                gk.gsax, gk.gsax60 = x["gsax"], x["gsax60"]
         try:
             prev = self.data.day(d - timedelta(days=1))
             v.b2b = (played_on(prev, g.home), played_on(prev, g.away))
@@ -145,6 +160,8 @@ class HockeyService:
             if side is not None and gk.sv is not None and gk.games >= 5 \
                     and gk.sv < LEAGUE_SV - 0.010:
                 return f"у {gk.name} {gk.sv:.3f} отражённых — ниже среднего"
+            if side is not None and gk.gsax60 is not None and gk.gsax60 <= GSAX60_WEAK:
+                return f"у {gk.name} GSAx {gk.gsax60:+.2f} за 60 мин (MoneyPuck) — ниже ожидаемого"
         return None
 
     # ------------------------------------------------------------ разбор
@@ -282,6 +299,7 @@ def render(v: HView) -> str:
     return "\n".join(lines)
 
 
+GSAX60_WEAK = -0.25     # хуже — вратарь заметно пропускает лишнее (MoneyPuck)
 _STATUS = {"confirmed": "подтверждён", "likely": "вероятно", "projected": "прогноз"}
 
 
@@ -289,6 +307,8 @@ def _gk(gk: Optional[Goalie], b2b: bool) -> str:
     if gk is None:
         return "неизвестен" + (" (вчера играли)" if b2b else "")
     stat = f" {gk.sv:.3f}".replace(" 0.", " .") if gk.sv is not None and gk.games else ""
+    if gk.gsax is not None:
+        stat += f", GSAx {gk.gsax:+.1f}"
     note = f", игр: {gk.games}" if gk.games else ""
     tail = ", вчера играли — возможен сменщик" if b2b and not gk.confirmed else (
         ", вчера играли" if b2b else "")
@@ -304,6 +324,9 @@ def goalie_lines(v: HView) -> List[str]:
     h, a = gl if gl else (None, None)
     out = [f"🥅 {_esc(g.home_abbr or g.home)}: {_gk(h, v.b2b[0])} · "
            f"{_esc(g.away_abbr or g.away)}: {_gk(a, v.b2b[1])}"]
+    if any(x is not None and x.gsax is not None for x in (h, a)):
+        out.append("<i>GSAx — голы, спасённые сверх ожидаемого по качеству бросков "
+                   "(данные MoneyPuck.com)</i>")
     if not (h and a and h.confirmed and a.confirmed):
         out.append("<i>Не все вратари подтверждены — уверенность в ставке снижена; "
                    "подтверждение обычно за 1–2 часа до игры.</i>")

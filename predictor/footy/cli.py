@@ -330,6 +330,44 @@ def cmd_journal(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_picks(args: argparse.Namespace) -> int:
+    _load_dotenv()
+    from . import picks
+    db = picks.connect(args.db)
+    if args.action == "grade":
+        print(f"Рассчитано: {picks.grade(db)}")
+    elif args.action == "cards":
+        print(picks.render_cards(picks.cards_calibration(db)))
+    elif args.action == "user":
+        text = args.text if args.text else sys.stdin.read()
+        cid, c = picks.record_user(db, text)
+        print(f"Купон №{cid}: {len(c.legs)} ног" if cid else "Не понял ставку")
+        for e in c.errors:
+            print("  !", e)
+    elif args.action == "add":
+        # совет из чата: «Хоффенхайм - Лион: ж/к ТБ 3.5 1.64» + --prob/--kickoff
+        from .coupon import split_match, split_price
+        from .value import min_price
+        h, a, bet = split_match(args.text)
+        bet, price = split_price(bet)
+        pid = picks.add_pick(db, source="footy", home=h, away=a, kickoff=args.kickoff,
+                             bet=bet, prob=args.prob, price=price, book=args.book,
+                             need=min_price(args.prob) if args.prob else None,
+                             status=args.status, sport=args.sport)
+        print(f"Записан №{pid}" if pid else "Уже есть")
+    else:
+        print(picks.render(picks.report(db, days=args.days)))
+    return 0
+
+
+def cmd_moves(args: argparse.Namespace) -> int:
+    _load_dotenv()
+    from .data.rubk import RuBooks
+    from .data.rusnap import SnapStore, render_scan, scan
+    print(render_scan(scan(RuBooks(), SnapStore(args.db), min_pp=args.min_pp)))
+    return 0
+
+
 def cmd_express(args: argparse.Namespace) -> int:
     _load_dotenv()
     from . import express as ex
@@ -861,6 +899,25 @@ def build_parser() -> argparse.ArgumentParser:
                     help="снимать матчи, начинающиеся в ближайшие N часов")
     sp.add_argument("--db", default=None, help="путь к SQLite (деф. footy.db)")
     sp.set_defaults(func=cmd_journal)
+
+    sp = sub.add_parser("picks", parents=[common],
+                        help="архив советов и ставок: report / grade / cards / user / add")
+    sp.add_argument("action", choices=["report", "grade", "cards", "user", "add"])
+    sp.add_argument("--text", default=None, help="ставка: «Команда - Команда: ставка кэф»")
+    sp.add_argument("--prob", type=float, default=None)
+    sp.add_argument("--kickoff", default="", help="ISO-время или дата матча")
+    sp.add_argument("--book", default="")
+    sp.add_argument("--status", default="VALUE", choices=["VALUE", "LEAN"])
+    sp.add_argument("--sport", default="football", choices=["football", "hockey", "basketball"])
+    sp.add_argument("--days", type=int, default=None, help="отчёт за последние N дней")
+    sp.add_argument("--db", default=None, help="путь к SQLite (деф. footy.db)")
+    sp.set_defaults(func=cmd_picks)
+
+    sp = sub.add_parser("moves", parents=[common],
+                        help="снимок линии Пари и движение кэфов с первого снимка (бесплатно)")
+    sp.add_argument("--min-pp", dest="min_pp", type=float, default=4.0)
+    sp.add_argument("--db", default=None)
+    sp.set_defaults(func=cmd_moves)
 
     sp = sub.add_parser("nhl-journal", parents=[common],
                         help="журнал NHL: run — итоги (+снимок), report — метрики и CLV")

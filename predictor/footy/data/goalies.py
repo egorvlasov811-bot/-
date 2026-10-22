@@ -34,6 +34,8 @@ class Goalie:
     sv: Optional[float]    # % отражённых в сезоне (0.905)
     gaa: Optional[float]
     games: int = 0
+    gsax: Optional[float] = None     # MoneyPuck: спасено сверх ожидаемого за сезон
+    gsax60: Optional[float] = None   # на 60 минут, с прошлым сезоном (вес 0.5)
 
     @property
     def confirmed(self) -> bool:

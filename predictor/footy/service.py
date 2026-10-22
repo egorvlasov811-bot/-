@@ -287,6 +287,22 @@ class FootyService:
             self.cache.put(("fpl",), hit)
         return hit
 
+    def _ru_snapshot(self, home: str, away: str, kickoff: str, odds: dict) -> dict:
+        """Снимок линий в архив + первый снимок дня по каждой конторе."""
+        from .data.rusnap import SnapStore
+        if not hasattr(self, "_snaps"):
+            self._snaps = SnapStore()
+        day, out = (kickoff or "")[:10], {}
+        try:
+            for b, o in (odds or {}).items():
+                self._snaps.put(b, home, away, day, o)
+                f = self._snaps.first(b, home, away, day)
+                if f:
+                    out[b] = f[1]
+        except Exception:
+            return {}
+        return out
+
     @property
     def ru_books(self):
         """Пари/Фонбет (FOOTY_RU_BOOKS, пусто — выключено)."""
@@ -398,6 +414,9 @@ class FootyService:
         out = {}
         for kind in ("corners", "cards"):
             fair = props.fair_lines((bt.get("fair") or {}).get(kind) or {})
+            raw = dict(fair)
+            if kind == "cards" and fair:     # РФ-конторы считают только жёлтые
+                fair = props.yellows_only(fair)
             model = None
             cm = self.count_model(code, kind)
             if cm is not None:
@@ -407,6 +426,8 @@ class FootyService:
             out[kind] = {"line": {k: round(v, 4) for k, v in fair.items()},
                          "main": props.main_line(fair) if fair else None,
                          "model": model,
+                         "raw": {k: round(v, 4) for k, v in raw.items()},
+                         "mean": props.implied_mean(raw) if raw else None,
                          "best": (bt.get("best") or {}).get(kind) or {},
                          "per_book": {b: x.get(kind) for b, x in (bt.get("per_book") or {}).items()
                                       if x.get(kind)}}
@@ -622,6 +643,7 @@ class FootyService:
         if with_odds and self.ru_books is not None:
             try:   # Пари/Фонбет — бесплатно, без кредитов
                 d["ru_odds"] = self.ru_books.prices(home, away, kickoff, lg.code)
+                d["ru_open"] = self._ru_snapshot(home, away, kickoff, d["ru_odds"])
             except Exception as e:
                 notes.append(f"Линии Пари/Фонбета недоступны ({type(e).__name__}).")
         d["verdict"] = _verdict(d)
@@ -783,13 +805,18 @@ def market_rows(d: dict) -> List[dict]:
 
     def add(group, label, prob, model=None, best=None, book=None, elo=None, side=None):
         if prob is not None and 0 < prob < 1:
-            ru = {}
+            ru, ru_open = {}, {}
             for bk, o in (d.get("ru_odds") or {}).items():
                 x = price_for(o, group, label, side)
                 if x:
                     ru[bk] = x
+            for bk, o in (d.get("ru_open") or {}).items():
+                x = price_for(o, group, label, side)
+                if x:
+                    ru_open[bk] = x
             rows.append({"group": group, "label": label, "prob": prob, "model": model,
-                         "best": best, "book": book, "elo": elo, "side": side, "ru": ru})
+                         "best": best, "book": book, "elo": elo, "side": side, "ru": ru,
+                         "ru_open": ru_open})
 
     from .express import _dutch
     p1, m1, e1 = d["1x2"], d.get("model_1x2") or {}, d.get("elo_1x2") or {}

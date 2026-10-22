@@ -162,3 +162,59 @@ def main_line(fair_over: Dict[str, float]) -> Optional[str]:
     if not half:
         return None
     return min(half, key=lambda ln: abs(half[ln] - 0.5))
+
+
+# ------------------------------------------------------------------ жёлтые (РФ-конторы)
+# Pinnacle в «картах», судя по всему, считает и красные, а Пари/Фонбет/Марафон —
+# только жёлтые. ЛЧ 20–21.10.2026: линия Pinnacle ждала ~3.8 карт за матч,
+# жёлтых было 2.94 (18 матчей), красных в лигах ~0.175 за матч. Поэтому для
+# сравнения с кэфами российских контор сдвигаем распределение вниз на
+# CARDS_SHIFT карты (смесь P(>L) и P(>L+1)). 0.5 — осторожно, между долей
+# красных и тем, что видели; уточняется отчётом `footy picks cards`.
+import os as _os
+
+CARDS_SHIFT = float(_os.environ.get("FOOTY_CARDS_SHIFT", 0.5))
+
+
+def _over_at(fair_over: Dict[str, float], ln: float) -> Optional[float]:
+    p = fair_over.get(f"{ln:g}")
+    if p is not None:
+        return p
+    lo, lo2 = fair_over.get(f"{ln - 1:g}"), fair_over.get(f"{ln - 2:g}")
+    if lo is not None and lo2:          # хвост: геометрическое продолжение
+        return lo * lo / lo2
+    return lo * 0.75 if lo is not None else None
+
+
+def yellows_only(fair_over: Dict[str, float], shift: Optional[float] = None) -> Dict[str, float]:
+    """P(жёлтых > L) из P(карт > L) Pinnacle: (1−w)·P(>L) + w·P(>L+1)."""
+    w = CARDS_SHIFT if shift is None else shift
+    if w <= 0:
+        return dict(fair_over)
+    out = {}
+    for k, p in fair_over.items():
+        ln = float(k)
+        nxt = _over_at(fair_over, ln + 1)
+        out[k] = p if nxt is None else (1 - w) * p + w * min(p, nxt)
+    return out
+
+
+def implied_mean(fair_over: Dict[str, float]) -> Optional[float]:
+    """Среднее число карт, при котором Пуассон даёт P(>main) как в линии."""
+    ln = main_line(fair_over)
+    if ln is None:
+        return None
+    target, L = fair_over[ln], float(ln)
+
+    def p_over_pois(mu):
+        k_max = int(L)
+        cdf = sum(math.exp(-mu) * mu ** k / math.factorial(k) for k in range(k_max + 1))
+        return 1 - cdf
+    lo, hi = 0.1, 15.0
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        if p_over_pois(mid) < target:
+            lo = mid
+        else:
+            hi = mid
+    return round((lo + hi) / 2, 3)

@@ -23,6 +23,10 @@ from .service import FootyService, format_text, _fmt_kickoff
 
 ApiCall = Callable[[str, dict], dict]
 
+
+def st_esc(t: str) -> str:
+    return t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
 HELP = ("⚽ <b>footy</b> — статистический разбор матчей.\n\n"
         "Выбери турнир кнопкой или напиши матч: <code>Arsenal - Chelsea</code>\n"
         "С турниром: <code>Real Madrid - Barcelona PD</code>, хоккей: "
@@ -36,6 +40,9 @@ HELP = ("⚽ <b>footy</b> — статистический разбор матч
         "/coupon — калькулятор купона: пришли ставки строками "
         "(<code>Ливерпуль - Вильярреал: Ливерпуль не проиграет и обе забьют 1.90</code>) — "
         "посчитаю шанс, честный кэф и стоит ли брать (одинар, комбо, экспресс).\n"
+        "/bet — записать свою ставку (одинар или экспресс), бот сам проверит итог.\n"
+        "/mybets — архив: как заходят мои советы и твои ставки, по рынкам.\n"
+        "/moves — куда двигалась линия Пари с утра.\n"
         "/books — где ставить: какие конторы дают цену ближе к честной.\n"
         "/credits — сколько осталось кредитов The Odds API.\n\n"
         "Модель даёт вероятности, а не гарантии. На истории букмекерская "
@@ -200,6 +207,49 @@ class Bot:
 
     def on_text(self, chat: int, text: str) -> None:
         low = text.lower()
+        if low.startswith(("/bet", "/ставка", "/mybet")):
+            from . import picks
+            body = re.sub(r"^\s*/(bet|ставка|mybet)\w*(@\w+)?\s*", "", text, flags=re.I)
+            if not body.strip():
+                self.send(chat, st_esc(picks.user_help()))
+                return
+            cid, c = picks.record_user(picks.connect(), body)
+            if cid is None:
+                self.send(chat, "Не понял ставку.\n" + st_esc("\n".join(c.errors)) + "\n\n"
+                          + st_esc(picks.user_help()))
+                return
+            legs = "\n".join(f"• {h} — {a}: {b}" + (f" @ {x:g}" if x else "")
+                             for h, a, b, x, _ in c.legs)
+            tail = []
+            if c.stake:
+                tail.append(f"сумма {c.stake:g}₽")
+            if c.price:
+                tail.append(f"кэф {c.price:g}")
+            tail.append({"win": "итог: выигрыш", "loss": "итог: проигрыш",
+                         "cashout": f"продано за {c.cashout:g}₽"}.get(c.outcome or "",
+                                                                     "итог проверю сам по счёту"))
+            self.send(chat, f"📒 Записал купон №{cid}:\n{st_esc(legs)}\n<i>{', '.join(tail)}</i>"
+                      + (("\n⚠️ " + st_esc("; ".join(c.errors))) if c.errors else ""))
+            return
+        if low.startswith(("/mybets", "/archive", "/архив")):
+            from . import picks
+            db = picks.connect()
+            try:
+                picks.grade(db)
+            except Exception as e:
+                print(f"picks grade: {e}")
+            text = picks.render(picks.report(db)) + "\n\n" + \
+                picks.render_cards(picks.cards_calibration(db))
+            self.send(chat, "<pre>" + st_esc(text) + "</pre>")
+            return
+        if low.startswith("/moves"):
+            from .data.rusnap import SnapStore, render_scan, scan
+            if self.service.ru_books is None:
+                self.send(chat, "Российские конторы выключены (FOOTY_RU_BOOKS).")
+                return
+            self.send(chat, "<pre>" + st_esc(render_scan(scan(self.service.ru_books, SnapStore())))
+                      + "</pre>")
+            return
         if low.startswith(("/coupon", "/kupon", "купон", "/купон")) or \
                 (":" in text and not text.startswith("/")):
             from . import coupon
@@ -296,8 +346,13 @@ class Bot:
 
     def _send_card(self, chat: int, d: dict, back: list) -> None:
         """Короткая карточка прогноза; полный разбор — по кнопке (последний матч чата)."""
-        from .cards import match_card
+        from .cards import match_card, card_picks
         self.last[chat] = d
+        try:   # архив советов: проверим по итогу матча
+            from . import picks
+            picks.record_card(picks.connect(), d, card_picks(d)["picks"])
+        except Exception as e:
+            print(f"picks: {e}")
         self.send(chat, match_card(d),
                   [[{"text": "📊 Подробный разбор", "callback_data": "full"}]] + back)
 
