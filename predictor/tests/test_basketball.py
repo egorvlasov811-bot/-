@@ -128,4 +128,4 @@ def test_service_lineup_shift_and_picks():
     assert v.line["ml"]["home"] > 0.5 and v.line["spread"][0] == -1.5 and v.line["total"][0] == 220.5
     (b, conf), = [p for p in v.picks if p[0].key == ("ml", "home")]
     assert b.ev > 0.01 and conf.startswith("средняя")
-    assert "Home Team" in render(v)
+    assert "Хоме Теам" in render(v)

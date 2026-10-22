@@ -309,4 +309,8 @@ def render(v: BView) -> str:
         lines.append(f"⚠️ {_esc(w)}")
     lines.append("<i>💡 Линия в NBA точнее модели — советую только когда цена выше честной. "
                  "Статусы травм проверь за час до игры.</i>")
-    return "\n".join(lines)
+    from .ru_names import ru
+    text = "\n".join(lines)
+    for n in sorted((g.home, g.away), key=len, reverse=True):
+        text = text.replace(_esc(n), _esc(ru(n)))
+    return text

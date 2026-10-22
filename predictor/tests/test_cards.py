@@ -19,4 +19,4 @@ def test_header_like_tip_channels():
          "competition_name": "Франция — Лига 1"}
     assert cards.header(d) == ["⚽ Франция. Лига 1", "18 октября 2026 (17:15)", "Гавр - Осер"]
     assert cards._price(1.949) == "1.949" and cards._price(1.6) == "1.6"
-    assert ru("Unknown United FC") == "Unknown United"
+    assert ru("Unknown United FC") == "Ункновн Унитед"

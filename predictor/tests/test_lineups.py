@@ -123,7 +123,7 @@ def test_text_blocks():
                               "missing": [{"name": "Vitinha", "share": 0.12}]}}}
     txt = "\n".join(min_price_lines(d) + lineup_lines(d))
     assert "П1 2.02" in txt and "ТБ2.5 1.69" in txt and "да 1.84" in txt
-    assert "A: основа на месте" in txt
+    assert "А: основа на месте" in txt
     assert "Vitinha (12% атаки)" in txt and "ротация" in txt
     assert lineup_lines({"lineups": {"pending": True}})[0].startswith("📋 Составы ещё")
     assert lineup_lines({}) == []

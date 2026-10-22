@@ -68,7 +68,7 @@ def test_analyze_uses_ratings_and_fuzzy_names(tmp_path):
     d = s.analyze_fixture(s.fixture("PL", 1))
     assert d["sources"]["ratings"] and d["sources"]["ratings_known"]["home"]
     assert d["1x2"]["home"] > d["1x2"]["away"]  # Arsenal всегда выигрывал
-    assert "Arsenal" in format_text(d)
+    assert "Арсенал" in format_text(d)
 
 
 def test_euro_model_unknown_country_is_weak():

@@ -68,7 +68,7 @@ def test_market_rows_skip_integer_lines_and_use_model_without_line():
     labels = [r["label"] for r in market_rows(_d())]
     assert "ТМ 9.5 угл." in labels and not any(" 9 угл." in x for x in labels)
     assert "ТБ 4.5 карт." in labels                    # линии нет — по модели
-    assert "ИТБ 0.5 Valencia" in labels
+    assert "ИТБ 0.5 Валенсия" in labels
 
 
 def test_verdict_and_text_focus_on_markets():
@@ -85,7 +85,7 @@ def test_combo_lines_win_plus_totals():
     d = _d()
     d["props"]["cards"]["model"]["over"] = {"3.5": 0.5}
     txt = "\n".join(combo_lines(d))
-    assert "🧩" in txt and "<b>Valencia</b> победит (30%) и:" in txt
+    assert "🧩" in txt and "<b>Валенсия</b> победит (30%) и:" in txt
     # П2 0.4 × угловые ТМ 9.5 (1 − 0.46·1.01) → 1.01 / (0.4·0.5354)
     assert "угловых &lt;9.5 — 4.72" in txt
     assert "ж/к у соперника &lt;1.5" in txt

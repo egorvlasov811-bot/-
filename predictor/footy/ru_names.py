@@ -96,6 +96,21 @@ RU = {
     "Sabah": "Сабах", "Kairat": "Кайрат", "Ararat-Armenia": "Арарат-Армения",
     "FCSB": "ФКСБ", "CFR Cluj": "ЧФР Клуж", "Slovan Bratislava": "Слован",
     "Shamrock Rovers": "Шэмрок Роверс",
+    # еврокубки и прочие лиги (дополнение 22.10)
+    "AGF Aarhus": "Орхус", "Academico Viseu": "Академику Визеу", "Alverca": "Алверка",
+    "Arouca": "Арока", "Cambuur": "Камбюр", "Casa Pia": "Каза Пия", "Den Haag": "Ден Хааг",
+    "Estoril": "Эшторил", "Estrela": "Эштрела", "Excelsior": "Эксельсиор",
+    "FC Iberia 1999": "Иберия 1999", "FC Nordsjaelland": "Норшелланн", "FC Thun": "Тун",
+    "FK Borac Banja Luka": "Борац", "FK Jablonec": "Яблонец", "FK Kauno Žalgiris": "Жальгирис Каунас",
+    "Famalicao": "Фамаликан", "For Sittard": "Фортуна Ситтард", "Gil Vicente": "Жил Висенте",
+    "Inter Club d'Escaldes": "Интер Эскальдес", "KF Egnatia": "Эгнатия", "KuPS Kuopio": "КуПС",
+    "Lincoln Red Imps FC": "Линкольн Ред Импс", "Maritimo": "Маритиму",
+    "Mjällby AIF": "Мьельбю", "Moreirense": "Морейренсе", "Nacional": "Насьонал",
+    "Nijmegen": "НЕК", "NEC Nijmegen": "НЕК", "PFC CSKA Sofia": "ЦСКА София", "QPR": "КПР", "Riga FC": "Рига",
+    "Rio Ave": "Риу Аве", "Santa Clara": "Санта-Клара", "Sint Truiden": "Синт-Трёйден",
+    "Sp Lisbon": "Спортинг", "Universitatea Craiova": "Университатя Крайова",
+    "Viking FK": "Викинг", "West Brom": "Вест Бромвич", "Willem II": "Виллем II",
+    "Zwolle": "Зволле",
     # NHL
     "Anaheim Ducks": "Анахайм", "Boston Bruins": "Бостон", "Buffalo Sabres": "Баффало",
     "Calgary Flames": "Калгари", "Carolina Hurricanes": "Каролина",
@@ -131,8 +146,46 @@ RU = {
 }
 
 
+_LAT = [("shch", "щ"), ("sch", "ш"), ("tsch", "ч"), ("ch", "ч"), ("sh", "ш"), ("zh", "ж"),
+        ("kh", "х"), ("ts", "ц"), ("ya", "я"), ("yu", "ю"), ("ja", "я"), ("ju", "ю"),
+        ("ou", "у"), ("ph", "ф"), ("th", "т"), ("ck", "к"), ("qu", "кв"), ("ee", "и"),
+        ("oo", "у"), ("ö", "ё"), ("ø", "ё"), ("ä", "е"), ("å", "о"), ("ü", "ю"),
+        ("a", "а"), ("b", "б"), ("c", "к"), ("d", "д"), ("e", "е"), ("f", "ф"), ("g", "г"),
+        ("h", "х"), ("i", "и"), ("j", "й"), ("k", "к"), ("l", "л"), ("m", "м"), ("n", "н"),
+        ("o", "о"), ("p", "п"), ("q", "к"), ("r", "р"), ("s", "с"), ("t", "т"), ("u", "у"),
+        ("v", "в"), ("w", "в"), ("x", "кс"), ("y", "и"), ("z", "з")]
+_SERVICE = {"fc", "fk", "sk", "aif", "kf", "pfc", "ac", "as", "cf", "sc", "cd", "afc", "nk",
+            "if", "bk", "ik", "ff", "club", "de"}
+
+
+def to_cyrillic(name: str) -> str:
+    """Запасной вариант для клуба без перевода: транслит на кириллицу."""
+    import unicodedata
+    words = [w for w in name.split() if w.lower().strip(".") not in _SERVICE] or name.split()
+    out = []
+    for w in words:
+        if not any("a" <= c.lower() <= "z" or c in "öøäåü" for c in w):
+            out.append(w)
+            continue
+        low = "".join(c for c in unicodedata.normalize("NFKD", w.lower())
+                      if not unicodedata.combining(c) or c in "öøäåü")
+        res, i = "", 0
+        while i < len(low):
+            for a, b in _LAT:
+                if low.startswith(a, i):
+                    res, i = res + b, i + len(a)
+                    break
+            else:
+                res, i = res + low[i], i + 1
+        out.append(res[:1].upper() + res[1:])
+    return " ".join(out)
+
+
 @lru_cache(maxsize=2048)
 def ru(name: str) -> str:
     from .style import short
     key = tm.best_match(name, RU, threshold=0.85)
-    return RU[key] if key else short(name)
+    if key:
+        return RU[key]
+    s = short(name)
+    return to_cyrillic(s) if any("a" <= c.lower() <= "z" for c in s) else s

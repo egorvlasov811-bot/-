@@ -296,7 +296,11 @@ def render(v: HView) -> str:
     lines += ["", st.DIV] + bet_verdict(v, where) + [st.DIV]
     for w in v.warnings:
         lines.append(f"⚠️ {_esc(w)}")
-    return "\n".join(lines)
+    from .ru_names import ru
+    text = "\n".join(lines)
+    for n in sorted((g.home, g.away), key=len, reverse=True):
+        text = text.replace(_esc(n), _esc(ru(n)))
+    return text
 
 
 GSAX60_WEAK = -0.25     # хуже — вратарь заметно пропускает лишнее (MoneyPuck)

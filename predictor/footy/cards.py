@@ -187,7 +187,8 @@ def overview(d: dict) -> List[str]:
     alt = []
     if e:
         alt.append(f"Elo {e['home'] * 100:.0f}/{e['draw'] * 100:.0f}/{e['away'] * 100:.0f}")
-    if m:
+    known = ((d.get("sources") or {}).get("ratings_known")) or {}
+    if m and (not known or (known.get("home") and known.get("away"))):
         alt.append(f"модель {m['home'] * 100:.0f}/{m['draw'] * 100:.0f}/{m['away'] * 100:.0f}")
     if alt:
         out.append("<i>" + " · ".join(alt) + "</i>")

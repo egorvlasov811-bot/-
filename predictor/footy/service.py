@@ -19,6 +19,7 @@ from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
+from .ru_names import ru
 from . import backtest as bt
 from . import ratings as rt
 from . import market_model as mm
@@ -772,7 +773,7 @@ def _verdict(d: dict) -> str:
     """Короткий честный итог по матчу."""
     p = d["1x2"]
     fav = max(p, key=p.get)
-    name = {"home": d["home"], "draw": "ничья", "away": d["away"]}[fav]
+    name = {"home": ru(d["home"]), "draw": "ничья", "away": ru(d["away"])}[fav]
     conf = p[fav]
     level = "уверенный" if conf >= 0.6 else ("умеренный" if conf >= 0.45 else "слабый")
     basis = "по линии и модели" if d.get("basis") == "market" else "по модели"
@@ -841,7 +842,7 @@ def market_rows(d: dict) -> List[dict]:
     from .express import _dutch
     p1, m1, e1 = d["1x2"], d.get("model_1x2") or {}, d.get("elo_1x2") or {}
     bx = (d.get("odds") or {}).get("1x2") or {}
-    names = {"home": f"П1 {st.short(d['home'])}", "draw": "Ничья", "away": f"П2 {st.short(d['away'])}"}
+    names = {"home": f"П1 {ru(d['home'])}", "draw": "Ничья", "away": f"П2 {ru(d['away'])}"}
     for k in ("home", "draw", "away"):
         add("1x2", names[k], p1[k], m1.get(k), bx.get(k), elo=e1.get(k))
     for lbl, ks in (("1X", ("home", "draw")), ("X2", ("draw", "away")), ("12", ("home", "away"))):
@@ -864,7 +865,7 @@ def market_rows(d: dict) -> List[dict]:
     for side in ("home", "away"):
         tt = (d.get("team_totals") or {}).get(side) or {}
         for ln in ("0.5", "1.5"):
-            add("team", f"ИТБ {ln} {st.short(d[side])}", tt.get(ln), side=side)
+            add("team", f"ИТБ {ln} {ru(d[side])}", tt.get(ln), side=side)
     for kind, pr in (d.get("props") or {}).items():
         line, model = _half(pr.get("line")), _half((pr.get("model") or {}).get("over"))
         src = line or model
@@ -955,7 +956,7 @@ def format_text(d: dict) -> str:
     шанс, голы, ОЗ, инд. тоталы, угловые, карточки; советуем самые выгодные."""
     from . import style as st
     p, t = d["1x2"], d["totals"]
-    h, a = st.short(d["home"]), st.short(d["away"])
+    h, a = ru(d["home"]), ru(d["away"])
     lines = [f"⚽ <b>{_esc(h)} — {_esc(a)}</b>"]
     if d.get("kickoff"):
         lines.append(f"{st.flag(d.get('competition', ''))} {_esc(d.get('competition_name', ''))}"
@@ -1006,7 +1007,7 @@ def format_text(d: dict) -> str:
             for x in lst[:4]:
                 tag = "" if x["p_out"] >= 0.99 else f" {(1 - x['p_out']) * 100:.0f}%"
                 parts.append(f"{x['name']}{tag}")
-            extra.append(f"🚑 {_esc(st.short(d[side]))}: {_esc(', '.join(parts))}")
+            extra.append(f"🚑 {_esc(ru(d[side]))}: {_esc(', '.join(parts))}")
     extra += lineup_lines(d)
     if extra:
         lines += [""] + extra
@@ -1066,7 +1067,7 @@ def combo_lines(d: dict) -> List[str]:
             ln, po = mains["corners"]
             po = min(0.99, po * COMBO_ADJ["corners"][side])
             parts.append(f"   угловых &lt;{ln} — {mp(pw * (1 - po)):.2f} · &gt;{ln} — {mp(pw * po):.2f}")
-        out.append(f"<b>{_esc(st.short(d[side]))}</b> победит ({_pct(pw)}) и:")
+        out.append(f"<b>{_esc(ru(d[side]))}</b> победит ({_pct(pw)}) и:")
         out += parts
     return out
 
@@ -1127,9 +1128,9 @@ def min_price_lines(d: dict) -> List[str]:
     tt = d.get("team_totals") or {}
     if tt:
         out.append("ИТБ0.5: " + " · ".join(
-            f"{_esc(st.short(d[s]))} {mp(tt[s]['0.5']):.2f}" for s in ("home", "away")))
+            f"{_esc(ru(d[s]))} {mp(tt[s]['0.5']):.2f}" for s in ("home", "away")))
         out.append("ИТБ1.5: " + " · ".join(
-            f"{_esc(st.short(d[s]))} {mp(tt[s]['1.5']):.2f}" for s in ("home", "away")))
+            f"{_esc(ru(d[s]))} {mp(tt[s]['1.5']):.2f}" for s in ("home", "away")))
     for kind, name in (("corners", "Угловые"), ("cards", "Карточки")):
         pr = (d.get("props") or {}).get(kind) or {}
         src = _half(pr.get("line")) or _half((pr.get("model") or {}).get("over"))
@@ -1164,9 +1165,9 @@ def lineup_lines(d: dict) -> List[str]:
                                                  if m.get("share", 0) >= 0.1 else "")
                               for m in miss[:5])
             tag = " — <b>ротация</b>" if s.get("rotation") else ""
-            out.append(f"🔄 {_esc(st.short(d[side]))}: нет в старте {_esc(names)}{tag}")
+            out.append(f"🔄 {_esc(ru(d[side]))}: нет в старте {_esc(names)}{tag}")
         elif s.get("known"):
-            out.append(f"👌 {_esc(st.short(d[side]))}: основа на месте")
+            out.append(f"👌 {_esc(ru(d[side]))}: основа на месте")
     return out
 
 

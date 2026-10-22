@@ -543,6 +543,11 @@ def render(rep: dict) -> str:
     return "\n".join(out)
 
 
+def ru(name: str) -> str:
+    from .ru_names import ru as _ru
+    return _ru(name)
+
+
 def _esc(t: str) -> str:
     return str(t).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
@@ -564,7 +569,7 @@ def day_text(db, day: str) -> str:
         for r in rs[:15]:
             tag = f" [{r['status']}]" if r["status"] else ""
             out.append(f"{mark.get(r['result'], '•')} " + _esc(
-                f"{r['home']} — {r['away']}: {r['bet']}"
+                f"{ru(r['home'])} — {ru(r['away'])}: {r['bet']}"
                 + (f" @ {r['price']:g}" if r["price"] else "") + tag))
     out.append("<i>Сводка по рынкам — /mybets</i>")
     return "\n".join(out)
