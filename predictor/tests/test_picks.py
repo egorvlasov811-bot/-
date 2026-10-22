@@ -195,3 +195,8 @@ def test_nhl_russian_names():
     assert picks.settle_us("ТБ 6.5", "Миннесота", "Коламбус", 2, 1) == 0.0
     from footy.coupon import team_score
     assert team_score("Коламбус", "Columbus Blue Jackets") >= 0.9
+
+
+def test_settle_us_team_total():
+    assert picks.settle_us("Вегас ИТБ 2.5", "Сент-Луис", "Вегас", 2, 3) == 1.0
+    assert picks.settle_us("Миннесота ИТБ 2.5", "Калгари", "Миннесота", 4, 2) == 0.0

@@ -277,6 +277,15 @@ def settle_us(bet: str, home: str, away: str, hg: int, ag: int) -> Optional[floa
         if max(sh, sa) < 0.6:
             return None
         return "home" if sh >= sa else "away"
+    m = re.match(r"^(.+?)\s+ит([бм])\s*\(?\s*" + NUM + r"\)?$", t, re.I) or \
+        re.match(r"^ит([бм])\s+(.+?)\s+" + NUM + r"$", t, re.I)
+    if m:
+        team, bm, ln = (m.group(1), m.group(2), m.group(3)) if not t.lower().startswith("ит") \
+            else (m.group(2), m.group(1), m.group(3))
+        s = side(team)
+        if s is None:
+            return None
+        return _line_outcome(hg if s == "home" else ag, _f(ln), bm.lower() == "б")
     m = re.match(r"^фора\s+(.+?)\s*([+-]\s*" + NUM + r")$", t, re.I)
     if m:
         s = side(m.group(1))
