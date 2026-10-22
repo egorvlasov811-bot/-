@@ -19,8 +19,9 @@ Walk-forward на ЛЧ 2024/25–2026/27 (414 матчей), log-loss 1X2:
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from . import ratings as rt
 from . import teams as tm
@@ -29,6 +30,10 @@ from . import teams as tm
 COUNTRY_TO_CSV = {
     "England": "E0", "Spain": "SP1", "Germany": "D1", "Italy": "I1",
     "France": "F1", "Netherlands": "N1", "Portugal": "P1",
+    "Belgium": "B1", "Greece": "G1", "Turkey": "T1", "Scotland": "SC0",
+    "Austria": "AUT", "Denmark": "DNK", "Norway": "NOR", "Sweden": "SWE",
+    "Switzerland": "SWZ", "Poland": "POL", "Romania": "ROU", "Finland": "FIN",
+    "Ireland": "IRL", "Republic of Ireland": "IRL",
 }
 
 
@@ -143,6 +148,62 @@ class EuroModel:
             atk *= (dom[0] / norm[0]) ** self.domestic_power
             dfn *= (dom[1] / norm[1]) ** self.domestic_power
         return atk, dfn
+
+    # ------------------------------------------------------------ клубы ЛЕ/ЛК
+    def find_country(self, team: str) -> Optional[str]:
+        """Страна клуба по внутренним CSV (есть в таблице чемпионата)."""
+        for country, csv in COUNTRY_TO_CSV.items():
+            book = self.domestic.get(csv)
+            if book is not None and book.teams and tm.best_match(team, book.teams):
+                return country
+        return None
+
+    def fit_elo(self, elo_of: Callable[[str], Optional[float]], min_games: int = 6) -> None:
+        """Связь ClubElo → атака/оборона по клубам с историей еврокубков:
+        log(atk) и log(def) линейно по Elo. Для клубов без истории и без CSV."""
+        pts = []
+        for t, r in self.book.teams.items():
+            if r.games < min_games:
+                continue
+            e = elo_of(t)
+            if e:
+                pts.append(((e - 1600.0) / 100.0, math.log(r.attack), math.log(r.defense)))
+        self._elo_coef = None
+        if len(pts) < 15:
+            return
+        n = len(pts)
+        mx = sum(p[0] for p in pts) / n
+        var = sum((p[0] - mx) ** 2 for p in pts)
+        if var <= 0:
+            return
+        coef = []
+        for k in (1, 2):
+            my = sum(p[k] for p in pts) / n
+            b = sum((p[0] - mx) * (p[k] - my) for p in pts) / var
+            coef += [my - b * mx, b]
+        self._elo_coef = tuple(coef) + (n,)
+
+    def register(self, team: str, elo: Optional[float] = None) -> Optional[str]:
+        """Клуб без истории еврокубков -> рейтинг-приор в книгу модели.
+        'cl' — уже есть; 'domestic' — страна × внутренняя лига; 'elo' — по
+        ClubElo; None — данных нет (модель по такому клубу не показываем)."""
+        if team in self.book.teams or tm.best_match(team, self.book.teams):
+            return "cl"
+        ctry = self.country.get(team) or self.find_country(team)
+        if ctry:
+            self.country[team] = ctry
+        coef = getattr(self, "_elo_coef", None)
+        if ctry and self._domestic_raw(team) and self._dom_norm.get(ctry):
+            atk, dfn = self._prior(team)
+            src = "domestic"
+        elif elo is not None and coef:
+            x = (elo - 1600.0) / 100.0
+            atk, dfn = math.exp(coef[0] + coef[1] * x), math.exp(coef[2] + coef[3] * x)
+            src = "elo"
+        else:
+            return None
+        self.book.teams[team] = rt.TeamRating(attack=atk, defense=dfn, games=0)
+        return src
 
     def expected_goals(self, home: str, away: str) -> Tuple[float, float]:
         def rating(t: str) -> Tuple[float, float]:

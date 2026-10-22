@@ -241,6 +241,11 @@ class FootyService:
                 domestic[csv] = rt.mix_books(book, self.xg_book(csv), XG_WEIGHT)
         model = euro.EuroModel(matches, country, domestic,
                                ref_date=self.today().isoformat())
+        try:   # клубы ЛЕ/ЛК без истории еврокубков и без CSV — приор по ClubElo
+            ce = self.clubelo()
+            model.fit_elo(ce.elo_any)
+        except Exception:
+            pass
         self.cache.put(key, model)
         return model
 
@@ -511,17 +516,25 @@ class FootyService:
             except Exception as e:
                 notes.append(f"Межлиговый рейтинг недоступен ({e}).")
         if euro_model is not None:
-            prior = euro_model.expected_goals(home, away)
             prior_known = {"home": True, "away": True}
+            src_note = {"domestic": "по внутреннему чемпионату × сила страны",
+                        "elo": "по рейтингу ClubElo"}
+            for side, name in (("home", home), ("away", away)):
+                try:
+                    elo = self.clubelo().elo_any(name)
+                except Exception:
+                    elo = None
+                src = euro_model.register(name, elo)
+                if src is None:
+                    prior_known[side] = False
+                    notes.append(f"{ru(name)}: нет ни в истории еврокубков, ни в данных "
+                                 "лиг, ни в ClubElo — модель по клубу не показываем.")
+                elif src in src_note:
+                    notes.append(f"{ru(name)}: в еврокубках не играл — сила {src_note[src]}.")
+            prior = euro_model.expected_goals(home, away)
             league_ctx = LeagueContext(
                 home_goals=euro_model.book.mu * euro_model.book.home_adv,
                 away_goals=euro_model.book.mu)
-            for side, name in (("home", home), ("away", away)):
-                if not euro_model.country.get(name) and \
-                        not teams.best_match(name, euro_model.country):
-                    prior_known[side] = False
-                    notes.append(f"{name}: нет в истории турнира — сила по "
-                                 "самой слабой стране (консервативно).")
         elif book is not None and book.teams:
             h_key = teams.best_match(home, book.teams)
             a_key = teams.best_match(away, book.teams)
@@ -661,6 +674,12 @@ class FootyService:
             d["elo_1x2"] = elo
         _finalize_1x2(d, p1x2, overs if p1x2 else {}, elo)
         d["team_totals"] = _team_totals(d)
+        try:   # форма по чемпионату (локальные CSV, бесплатно)
+            from .form import team_form
+            d["recent_form"] = {s: team_form(n, directory=self.hist_dir)
+                                for s, n in (("home", home), ("away", away))}
+        except Exception:
+            d["recent_form"] = {}
         if with_odds and self.ru_books is not None:
             try:   # Пари/Фонбет — бесплатно, без кредитов
                 d["ru_odds"] = self.ru_books.prices(home, away, kickoff, lg.code)
@@ -964,7 +983,9 @@ def format_text(d: dict) -> str:
     lines += ["", f"📊 <b>Исход</b>: П1 <b>{_pct(p['home'])}</b> · X <b>{_pct(p['draw'])}</b> · "
                   f"П2 <b>{_pct(p['away'])}</b>"]
     src = []
-    if d.get("basis") == "market" and d.get("model_1x2"):
+    known = (d.get("sources") or {}).get("ratings_known") or {}
+    if d.get("basis") == "market" and d.get("model_1x2") and \
+            (not known or (known.get("home") and known.get("away"))):
         m = d["model_1x2"]
         src.append(f"модель {m['home'] * 100:.0f}·{m['draw'] * 100:.0f}·{m['away'] * 100:.0f}")
     if d.get("elo_1x2"):
@@ -975,6 +996,13 @@ def format_text(d: dict) -> str:
     lines += [f"🥅 <b>Голы</b> ≈ {d['lambda']['home']:.1f} : {d['lambda']['away']:.1f}",
               f"ТБ1.5 {_pct(t['1.5']['over'])} · ТБ2.5 {_pct(t['2.5']['over'])} · "
               f"ТБ3.5 {_pct(t['3.5']['over'])} · ОЗ да {_pct(d['btts']['yes'])}"]
+    for side, name in (("home", h), ("away", a)):
+        f = (d.get("recent_form") or {}).get(side)
+        if f:
+            last = ", ".join(f"{x['gf']}:{x['ga']} {'д' if x['home'] else 'г'} {ru(x['opp'])}"
+                             for x in f["last"][:5])
+            lines.append(f"📈 {_esc(name)}: <b>{f['marks']}</b> · голы {f['gf10']:.1f}:{f['ga10']:.1f} "
+                         f"за {f['n10']} · <i>{_esc(last)}</i>")
     tt = d.get("team_totals") or {}
     if tt:
         lines.append(f"Забьёт: {_esc(h)} {_pct(tt['home']['0.5'])} (2+ {_pct(tt['home']['1.5'])}) · "

@@ -203,6 +203,15 @@ def overview(d: dict) -> List[str]:
         g.append(f"ждём {lam['home']:.1f} : {lam['away']:.1f}")
     if g:
         out.append("⚽ " + " · ".join(g))
+    fm = d.get("recent_form") or {}
+    parts = []
+    for side in ("home", "away"):
+        f = fm.get(side)
+        if f:
+            parts.append(f"{st.esc(ru(d[side]))} {f['marks']} "
+                         f"(голы {f['gf10']:.1f}:{f['ga10']:.1f} за {f['n10']})")
+    if parts:
+        out.append("📈 Форма в чемпионате: " + " · ".join(parts))
     for tip in (d.get("tips") or [])[:2]:
         out.append(f"👥 Каперы: {tip['for']} за «{st.esc(tip['label'])}»"
                    + (f", {tip['against']} против" if tip.get("against") else ""))
