@@ -530,7 +530,7 @@ class FootyService:
                     notes.append(f"{ru(name)}: нет ни в истории еврокубков, ни в данных "
                                  "лиг, ни в ClubElo — модель по клубу не показываем.")
                 elif src in src_note:
-                    notes.append(f"{ru(name)}: в еврокубках не играл — сила {src_note[src]}.")
+                    notes.append(f"{ru(name)}: нет в истории ЛЧ — сила {src_note[src]}.")
             prior = euro_model.expected_goals(home, away)
             league_ctx = LeagueContext(
                 home_goals=euro_model.book.mu * euro_model.book.home_adv,
