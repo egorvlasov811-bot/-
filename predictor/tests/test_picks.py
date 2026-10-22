@@ -12,7 +12,7 @@ class FakeRes:
         self.fb, self.stats, self.us = fb or {}, stats or {}, us or {}
         self.stat_calls = 0
 
-    def football_day(self, day):
+    def football_any(self, day):
         return self.fb.get(day, [])
 
     def football_stats(self, fid):
@@ -156,3 +156,28 @@ def test_moneypuck_gsax(tmp_path):
     # (5 + 0.5·(−4)) / (360 + 0.5·2400) мин × 60
     assert g["gsax60"] == pytest.approx(3 / 1560 * 60, abs=0.01)
     assert mp.goalie("L. Ullmark") is not None and mp.goalie("Nobody Here") is None
+
+
+def test_espn_soccer_fallback(tmp_path):
+    from footy.data.results import Results
+
+    class NoApi:
+        def _api(self, path, params):
+            return None
+    sb = {"events": [{"id": "9", "date": "2026-10-20T19:00Z", "status": {"type": {"completed": True}},
+                      "competitions": [{"competitors": [
+                          {"homeAway": "home", "score": "2", "team": {"displayName": "Fenerbahce"}},
+                          {"homeAway": "away", "score": "2", "team": {"displayName": "Slavia Prague"}}]}]}]}
+    summ = {"boxscore": {"teams": [
+        {"statistics": [{"name": "yellowCards", "displayValue": "3"}, {"name": "redCards", "displayValue": "0"},
+                        {"name": "wonCorners", "displayValue": "3"}]},
+        {"statistics": [{"name": "yellowCards", "displayValue": "1"}, {"name": "wonCorners", "displayValue": "5"}]}]}}
+
+    def get(url, params):
+        if "summary" in url:
+            return summ
+        return sb if "uefa.champions/" in url else {"events": []}
+    r = Results(str(tmp_path), api=NoApi(), get=get, today=lambda: date(2026, 10, 22))
+    day = r.football_any("2026-10-20")
+    assert len(day) == 1 and day[0]["hg"] == 2 and day[0]["status"] == "FT"
+    assert r.football_stats(day[0]["id"]) == {"yc": 4, "rc": 0, "corners": 8}

@@ -299,7 +299,7 @@ def _find_football(res, home: str, away: str, kickoff: str, exact: bool):
     from .data.results import FINISHED, candidate_days
     best, best_s = None, 0.0
     for day in candidate_days(kickoff, 0 if exact else 1):
-        for f in res.football_day(day):
+        for f in res.football_any(day):
             sh, sa = team_score(home, f["home"]), team_score(away, f["away"])
             s = (sh + sa) / 2 if min(sh, sa) >= 0.6 and max(sh, sa) >= 0.8 else 0.0
             if s > best_s:
