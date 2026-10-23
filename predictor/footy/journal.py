@@ -148,6 +148,26 @@ def _save_snapshot(db, d: dict, f, now: datetime) -> None:
                         b["book_odds"], b["model_prob"], b["ev"]))
 
 
+SNAPSHOT_EVERY_MIN = 60
+
+
+def snapshot_once(d: dict, f, db: Optional[sqlite3.Connection] = None,
+                  now: Optional[datetime] = None) -> bool:
+    """Снимок по разбору матча, если за последний час его не было.
+    Выключить: FOOTY_JOURNAL_AUTO='' (тесты так и делают)."""
+    if not os.environ.get("FOOTY_JOURNAL_AUTO", "1"):
+        return False
+    now = now or _utcnow()
+    db = db or connect()
+    last = db.execute("SELECT MAX(taken_at) FROM snapshots WHERE fixture_id=?",
+                      (f.id,)).fetchone()[0]
+    if last and _parse(last) > now - timedelta(minutes=SNAPSHOT_EVERY_MIN):
+        return False
+    _save_snapshot(db, d, f, now)
+    db.commit()
+    return True
+
+
 # ------------------------------------------------------------------ результаты
 def update_results(service, db: sqlite3.Connection, now: Optional[datetime] = None,
                    hist_dir: str = history.DEFAULT_DIR) -> int:
@@ -170,9 +190,14 @@ def update_results(service, db: sqlite3.Connection, now: Optional[datetime] = No
                 competition=comp, date_from=d0.isoformat(), date_to=d1.isoformat())
         except Exception as e:
             print(f"{comp}: результаты недоступны ({e})")
-            continue
+            ms = []
         score = {m.get("id"): m for m in ms
                  if m.get("status") == "FINISHED" and m.get("hg") is not None}
+        for r in rows:   # ЛЕ/ЛК и др.: счёт по названиям (API-Football / ESPN)
+            if r["fixture_id"] not in score:
+                m = _score_by_names(r)
+                if m:
+                    score[r["fixture_id"]] = m
         csv_rows = _closing_rows(comp, hist_dir)
         for r in rows:
             m = score.get(r["fixture_id"])
@@ -190,6 +215,22 @@ def update_results(service, db: sqlite3.Connection, now: Optional[datetime] = No
             done += 1
     db.commit()
     return done
+
+
+_RESULTS = None
+
+
+def _score_by_names(r) -> Optional[dict]:
+    global _RESULTS
+    from .picks import _find_football
+    try:
+        if _RESULTS is None:
+            from .data.results import Results
+            _RESULTS = Results()
+        f = _find_football(_RESULTS, r["home"], r["away"], r["kickoff"], True)
+    except Exception:
+        return None
+    return {"hg": f["hg"], "ag": f["ag"]} if f else None
 
 
 def _closing_rows(comp: str, hist_dir: str) -> List[dict]:

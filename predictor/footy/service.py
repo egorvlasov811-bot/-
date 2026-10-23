@@ -744,6 +744,12 @@ class FootyService:
                          away_id=fx.away_id, kickoff=fx.utc, with_odds=with_odds,
                          with_btts=with_btts, with_props=with_props)
         d["fixture_id"] = fx.id
+        if with_odds and d.get("basis") == "market":
+            try:   # снимок в журнал при любом разборе (не чаще раза в час) — бесплатно
+                from . import journal
+                journal.snapshot_once(d, fx)
+            except Exception as e:
+                print(f"journal: {e}")
         return d
 
 
