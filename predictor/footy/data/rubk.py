@@ -51,6 +51,14 @@ TEAM2 = [(1854, 1871), (1873, 1874), (1880, 1881), (1883, 1884), (1886, 1887),
          (1893, 1894), (1896, 1897), (1899, 1900)]
 SUB_KINDS = {400100: "corners", 400200: "cards"}
 FOOTBALL = 1
+HOCKEY, BASKETBALL = 2, 3
+# НХЛ/НБА (сверено с The Odds API 23.10.2026). В хоккее у Пари исход, тоталы и
+# форы — ОСНОВНОЕ время; победа с ОТ и буллитами — отдельно (7035/7036).
+F_ML = {HOCKEY: (7035, 7036), BASKETBALL: (921, 923)}
+# форы: (Ф1 с линией pt, Ф2 со своей линией pt)
+HANDICAPS = [(910, 912), (927, 928), (989, 991), (1569, 1572), (1672, 1675), (1677, 1678),
+             (1680, 1681), (1683, 1684), (1686, 1687), (1689, 1690), (1692, 1718)]
+US_LEAGUE = {HOCKEY: "НХЛ", BASKETBALL: "НБА"}
 
 
 def _get(url: str) -> bytes:
@@ -96,6 +104,59 @@ def parse_factors(factors: List[dict]) -> dict:
         x = _pairs(fs, pairs)
         if x:
             out[key] = x
+    return out
+
+
+def parse_us_factors(factors: List[dict], sport: int) -> dict:
+    """НХЛ/НБА: {'ml': {home, away}, 'totals': {ln: {over, under}},
+    'spreads': {'home': {pt: кэф}, 'away': {pt: кэф}}}.
+    НХЛ: только то, что совпадает с итоговым счётом (с ОТ): победа с ОТ,
+    форы ±1.5 (разница 2+ — только в основное время), тоталы, где ничья за
+    60 минут невозможна на границе (L − 0.5 нечётное: 3.5, 5.5, 7.5)."""
+    fs = {f["f"]: f for f in factors if f.get("v")}
+    out: dict = {}
+    h, a = F_ML[sport]
+    if h in fs and a in fs:
+        out["ml"] = {"home": fs[h]["v"], "away": fs[a]["v"]}
+    tot = _pairs(fs, TOTALS)
+    if sport == HOCKEY:
+        tot = {ln: v for ln, v in tot.items() if float(ln) % 1 == 0.5 and int(float(ln)) % 2 == 1}
+    if tot:
+        out["totals"] = tot
+    sp: dict = {}
+    for f1, f2 in HANDICAPS:
+        for f, side in ((f1, "home"), (f2, "away")):
+            if f in fs and _line(fs[f].get("pt")) is not None:
+                pt = f"{float(fs[f]['pt']):g}"
+                if sport == HOCKEY and abs(abs(float(pt)) - 1.5) > 1e-9:
+                    continue
+                sp.setdefault(side, {})[pt] = fs[f]["v"]
+    if sp:
+        out["spreads"] = sp
+    return out
+
+
+def parse_us(data: dict) -> Dict[str, List["RuEvent"]]:
+    """{'hockey': [...], 'basketball': [...]} — матчи НХЛ/НБА (не кибер)."""
+    sports = {s["id"]: s for s in data.get("sports", [])}
+    factors = {c["e"]: c.get("factors", []) for c in data.get("customFactors", [])}
+    blocked = {b["eventId"] for b in data.get("eventBlocks", []) if b.get("state") == "blocked"}
+    out: Dict[str, List[RuEvent]] = {"hockey": [], "basketball": []}
+    for e in data.get("events", []):
+        if e.get("level") != 1 or e.get("place") != "line" or e["id"] in blocked:
+            continue
+        s = sports.get(e.get("sportId")) or {}
+        root = s.get("parentId")
+        if root not in US_LEAGUE or not (s.get("name") or "").startswith(US_LEAGUE[root] + "."):
+            continue
+        if not e.get("team1") or not e.get("team2") or e.get("kind") != 1:
+            continue
+        odds = parse_us_factors(factors.get(e["id"], []), root)
+        if odds:
+            out["hockey" if root == HOCKEY else "basketball"].append(
+                RuEvent(e["team1"], e["team2"],
+                        datetime.fromtimestamp(e.get("startTime", 0), timezone.utc),
+                        s.get("name", ""), odds))
     return out
 
 
@@ -183,6 +244,14 @@ class RuBooks:
                     data = json.loads(self.get(
                         f"{host}/events/list?lang=ru&version=0&scopeMarket={scope}"))
                     evs = parse_line(data)
+                    try:   # НХЛ/НБА — из того же ответа, без лишнего запроса
+                        us = parse_us(data)
+                        os.makedirs(self.dir, exist_ok=True)
+                        for sport, xs in us.items():
+                            _dump(os.path.join(self.dir, f"{book}_{sport}.json"), xs)
+                        self._mem[f"{book}_us"] = (now, us)
+                    except Exception:
+                        pass
                     break
                 except Exception:
                     continue
@@ -193,6 +262,41 @@ class RuBooks:
                 evs = _load(path)
         self._mem[book] = (now, evs or [])
         return evs or []
+
+    def us_events(self, book: str, sport: str) -> List[RuEvent]:
+        """Матчи НХЛ/НБА конторы (обновляются вместе с футбольной линией)."""
+        if book == "marathon":
+            return []
+        self.events(book)
+        hit = self._mem.get(f"{book}_us")
+        if hit and self.clock() - hit[0] < self.ttl:
+            return hit[1].get(sport, [])
+        return _load(os.path.join(self.dir, f"{book}_{sport}.json")) or []
+
+    def us_prices(self, sport: str, home: str, away: str, start: str) -> Dict[str, dict]:
+        """{контора: кэфы} по матчу НХЛ/НБА (англ. полные названия команд)."""
+        from ..coupon import team_score
+        from ..ru_names import ru
+        try:
+            ko = datetime.fromisoformat(start.replace("Z", "+00:00"))
+        except (ValueError, AttributeError):
+            return {}
+
+        def score(a: str, b: str) -> float:
+            return max(team_score(a, b), team_score(a, ru(b)))
+        out = {}
+        for book in self.books:
+            best, best_s = None, 0.0
+            for e in self.us_events(book, sport):
+                if abs((e.start - ko).total_seconds()) > 3 * 3600:
+                    continue
+                sh, sa = score(e.home, home), score(e.away, away)
+                s = (sh + sa) / 2 if min(sh, sa) >= 0.5 else 0.0
+                if s > best_s:
+                    best, best_s = e, s
+            if best is not None and best_s >= 0.6:
+                out[book] = best.odds
+        return out
 
     def find(self, book: str, home: str, away: str, kickoff: str) -> Optional[RuEvent]:
         """Матч конторы для нашего (англ. названия) по времени ±3 ч и названиям."""

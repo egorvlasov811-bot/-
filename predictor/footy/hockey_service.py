@@ -37,6 +37,8 @@ class HBet:
     avg: Optional[float]
     model: Optional[float]
     key: tuple
+    ru: Optional[float] = None       # кэф Пари/Фонбета
+    ru_book: str = ""
 
     @property
     def ev(self) -> Optional[float]:
@@ -232,6 +234,11 @@ class HockeyService:
         if priced:
             v.likely = max(priced, key=lambda b: b.prob)
         v.per_book = e.per_book  # type: ignore[attr-defined]
+        try:   # кэфы Пари/Фонбета (бесплатно)
+            from . import us_ru
+            us_ru.attach(v, "hockey")
+        except Exception as e:
+            print(f"ru: {e}")
         try:   # бумажная ставка footy (без кредитов)
             from . import paper
             paper.record_us("hockey", v)
@@ -304,6 +311,11 @@ def render(v: HView) -> str:
         return f" ({_esc(bb[0])})" if bb else ""
 
     lines += ["", st.DIV] + bet_verdict(v, where) + [st.DIV]
+    from .us_ru import lines as ru_lines
+    rl = ru_lines(v)
+    if rl:
+        lines += rl + ["<i>в хоккее у Пари тоталы и форы — основное время; беру только "
+                       "совпадающие с итогом линии (±1.5, 5.5, 7.5) и победу с ОТ</i>"]
     for w in v.warnings:
         lines.append(f"⚠️ {_esc(w)}")
     from .ru_names import ru

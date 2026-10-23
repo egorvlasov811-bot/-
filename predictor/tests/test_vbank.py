@@ -72,14 +72,65 @@ def test_reanalysis_refreshes_price(tmp_path, monkeypatch):
     assert db.execute("SELECT price FROM vbank_cands").fetchone()[0] == 1.80
 
 
-def test_us_uses_average_price(tmp_path, monkeypatch):
+def test_us_uses_ru_price(tmp_path, monkeypatch):
     from types import SimpleNamespace
     monkeypatch.setenv("FOOTY_BANK", "1")
     db = vbank.connect(str(tmp_path / "b.db"))
     g = SimpleNamespace(home="Colorado Avalanche", away="Tampa Bay Lightning",
                         start="2099-10-24T01:00:00Z")
-    good = SimpleNamespace(label="ТБ 6.5", prob=0.55, best=2.15, avg=1.95)    # avg: +7%
-    thin = SimpleNamespace(label="ТМ 6.5", prob=0.50, best=2.10, avg=1.85)    # avg: −7.5%
-    assert vbank.record_us("hockey", SimpleNamespace(game=g, bets=[good, thin]), db) == 1
+    good = SimpleNamespace(label="ТБ 5.5", prob=0.55, best=2.15, avg=1.85, ru=1.95,
+                           ru_book="pari")                                     # Пари: +7%
+    thin = SimpleNamespace(label="ТМ 5.5", prob=0.50, best=2.10, avg=1.85, ru=1.85,
+                           ru_book="pari")                                     # −7.5%
+    none = SimpleNamespace(label="ТБ 6.5", prob=0.55, best=2.3, avg=2.2, ru=None, ru_book="")
+    assert vbank.record_us("hockey", SimpleNamespace(game=g, bets=[good, thin, none]), db) == 1
     r = db.execute("SELECT sport, bet, price FROM picks WHERE source='bank'").fetchone()
-    assert (r["sport"], r["bet"], r["price"]) == ("hockey", "ТБ 6.5", 1.95)
+    assert (r["sport"], r["bet"], r["price"]) == ("hockey", "ТБ 5.5", 1.95)
+
+
+def test_pari_us_parsing():
+    from footy.data.rubk import parse_us
+    data = {"sports": [{"id": 2}, {"id": 3}, {"id": 11781, "parentId": 2, "name": "НХЛ. Регулярный сезон"},
+                       {"id": 12071, "parentId": 3, "name": "НБА. Регулярный сезон"},
+                       {"id": 99, "parentId": 2, "name": "NHL 27. Esports"}],
+            "events": [{"id": 1, "level": 1, "place": "line", "sportId": 11781, "kind": 1,
+                        "team1": "Колорадо", "team2": "Тампа-Бэй", "startTime": 1792803600},
+                       {"id": 2, "level": 1, "place": "line", "sportId": 12071, "kind": 1,
+                        "team1": "Милуоки", "team2": "Чикаго", "startTime": 1792785600},
+                       {"id": 3, "level": 1, "place": "line", "sportId": 99, "kind": 1,
+                        "team1": "A", "team2": "B", "startTime": 1792785600}],
+            "customFactors": [
+                {"e": 1, "factors": [{"f": 7035, "v": 1.8}, {"f": 7036, "v": 2.0},
+                                     {"f": 921, "v": 2.3}, {"f": 923, "v": 2.6},
+                                     {"f": 930, "v": 2.25, "pt": "6.5"}, {"f": 931, "v": 1.65, "pt": "6.5"},
+                                     {"f": 1736, "v": 1.6, "pt": "5.5"}, {"f": 1737, "v": 2.25, "pt": "5.5"},
+                                     {"f": 1569, "v": 2.8, "pt": "-1.5"}, {"f": 1572, "v": 1.4, "pt": "+1.5"},
+                                     {"f": 989, "v": 3.6, "pt": "-2"}]},
+                {"e": 2, "factors": [{"f": 921, "v": 1.85}, {"f": 923, "v": 1.95},
+                                     {"f": 930, "v": 1.87, "pt": "238.5"}, {"f": 931, "v": 1.93, "pt": "238.5"},
+                                     {"f": 1677, "v": 2.0, "pt": "-2.5"}, {"f": 1678, "v": 1.72, "pt": "+2.5"}]},
+                {"e": 3, "factors": [{"f": 921, "v": 1.5}, {"f": 923, "v": 2.5}]}]}
+    us = parse_us(data)
+    h, = us["hockey"]
+    assert h.odds["ml"] == {"home": 1.8, "away": 2.0}             # победа с ОТ, не 1X2 осн. времени
+    assert "6.5" not in h.odds["totals"] and h.odds["totals"]["5.5"]["over"] == 1.6
+    assert h.odds["spreads"] == {"home": {"-1.5": 2.8}, "away": {"1.5": 1.4}}
+    b, = us["basketball"]
+    assert b.odds["ml"]["home"] == 1.85 and b.odds["spreads"]["away"]["2.5"] == 1.72
+
+
+def test_us_ru_attach():
+    from types import SimpleNamespace
+    from footy import us_ru
+
+    class RB:
+        def us_prices(self, *a):
+            return {"pari": {"ml": {"home": 1.9}, "totals": {"5.5": {"over": 1.7}},
+                             "spreads": {"away": {"1.5": 1.45}}}}
+    bets = [SimpleNamespace(label="Победа A (с ОТ)", prob=0.55, key=("ml", "home"), ru=None, ru_book=""),
+            SimpleNamespace(label="ТБ 5.5", prob=0.57, key=("totals", "over", "5.5"), ru=None, ru_book=""),
+            SimpleNamespace(label="Фора B +1.5", prob=0.68, key=("spreads", "away", "1.5"), ru=None, ru_book="")]
+    v = SimpleNamespace(game=SimpleNamespace(home="A", away="B", start="2026-10-24T01:00:00Z"), bets=bets)
+    assert us_ru.attach(v, "hockey", RB()) == 3
+    assert [b.ru for b in bets] == [1.9, 1.7, 1.45]
+    assert "✅ Победа A (с ОТ) — Пари 1.90" in "\n".join(us_ru.lines(v))

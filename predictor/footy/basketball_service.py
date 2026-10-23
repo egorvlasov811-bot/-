@@ -262,6 +262,11 @@ class BasketballService:
         priced = [b for b in v.bets if b.best]
         if priced:
             v.likely = max(priced, key=lambda b: b.prob)
+        try:   # кэфы Пари/Фонбета (бесплатно)
+            from . import us_ru
+            us_ru.attach(v, "basketball")
+        except Exception as e:
+            print(f"ru: {e}")
         try:   # бумажная ставка footy (без кредитов)
             from . import paper
             paper.record_us("basketball", v)
@@ -315,6 +320,8 @@ def render(v: BView) -> str:
     if extra:
         lines += [""] + extra
     lines += ["", st.DIV] + bet_verdict(v) + [st.DIV]
+    from .us_ru import lines as ru_lines
+    lines += ru_lines(v)
     for w in v.warnings:
         lines.append(f"⚠️ {_esc(w)}")
     lines.append("<i>💡 Линия в NBA точнее модели — советую только когда цена выше честной. "

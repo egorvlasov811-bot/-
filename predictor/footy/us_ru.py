@@ -1,0 +1,62 @@
+"""Кэфы Пари/Фонбета для НХЛ/НБА в разборе матча (бесплатно, без кредитов).
+
+Честная вероятность — по линии Pinnacle (The Odds API), цена — российской
+конторы: ставка в плюсе, только если её кэф не ниже «брать от».
+"""
+
+from __future__ import annotations
+
+from typing import List, Optional
+
+RU_NAMES = {"pari": "Пари", "fonbet": "Фонбет"}
+
+
+def _price(odds: dict, key: tuple) -> Optional[float]:
+    if not key:
+        return None
+    if key[0] == "ml":
+        return (odds.get("ml") or {}).get(key[1])
+    if key[0] == "totals":
+        return ((odds.get("totals") or {}).get(f"{float(key[2]):g}") or {}).get(key[1])
+    if key[0] == "spreads":
+        return ((odds.get("spreads") or {}).get(key[1]) or {}).get(f"{float(key[2]):g}")
+    return None
+
+
+def attach(v, sport: str, rubooks=None) -> int:
+    """Проставляет b.ru / b.ru_book; возвращает число исходов с кэфом конторы."""
+    import os
+    if rubooks is None:
+        if not os.environ.get("FOOTY_RU_BOOKS", "pari,fonbet"):
+            return 0
+        from .data.rubk import RuBooks
+        rubooks = RuBooks(books=["pari", "fonbet"])
+    g = v.game
+    prices = rubooks.us_prices(sport, g.home, g.away, g.start)
+    n = 0
+    for b in v.bets:
+        best = None
+        for book, odds in prices.items():
+            x = _price(odds, b.key)
+            if x and (best is None or x > best[1]):
+                best = (book, x)
+        if best:
+            b.ru_book, b.ru = best
+            n += 1
+    return n
+
+
+def lines(v) -> List[str]:
+    from . import style as st
+    from .value import min_price
+    bets = [b for b in v.bets if b.ru and 0.45 <= b.prob <= 0.9]
+    if not bets:
+        return []
+    bets.sort(key=lambda b: -(b.prob * b.ru))
+    out = ["🇷🇺 <b>Пари/Фонбет против честной цены</b>"]
+    for b in bets[:3]:
+        need = min_price(b.prob)
+        ok = b.ru >= need
+        out.append(f"{'✅' if ok else '•'} {st.esc(b.label)} — {RU_NAMES.get(b.ru_book, b.ru_book)} "
+                   f"{b.ru:.2f}, брать от {need:.2f} ({(b.prob * b.ru - 1) * 100:+.0f}%)")
+    return out

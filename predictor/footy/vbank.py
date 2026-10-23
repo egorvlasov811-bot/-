@@ -151,8 +151,8 @@ def record_football(d: dict, db=None) -> int:
 
 
 def record_us(sport: str, v, db=None) -> int:
-    """НХЛ/НБА: кэфов Пари нет — берём СРЕДНИЙ кэф контор из The Odds API
-    (лучший — у зарубежных контор, недоступных в РФ; средний ближе к Пари)."""
+    """НХЛ/НБА: кэф Пари/Фонбета (us_ru.attach). Средний кэф зарубежных контор
+    не годится: он всегда ниже честной линии на их маржу — плюса там не бывает."""
     if not enabled():
         return 0
     from . import picks
@@ -162,7 +162,8 @@ def record_us(sport: str, v, db=None) -> int:
     seg = learn(db)
     g = v.game
     for b in v.bets:
-        if not b.avg or not (P_LO <= b.prob <= P_HI):
+        price = getattr(b, "ru", None)
+        if not price or not (P_LO <= b.prob <= P_HI):
             continue
         grp = picks.group_of(b.label)
         pa = adjust(b.prob, grp, seg, sport)
@@ -171,7 +172,7 @@ def record_us(sport: str, v, db=None) -> int:
                    "ON CONFLICT(day, home, away, bet) DO UPDATE SET prob=excluded.prob, "
                    "padj=excluded.padj, price=excluded.price, ev=excluded.ev WHERE used=0",
                    (g.start[:10], g.start, sport.upper(), g.home, g.away, b.label, grp, sport,
-                    b.prob, pa, b.avg, "avg", pa * b.avg - 1))
+                    b.prob, pa, price, b.ru_book, pa * price - 1))
     db.commit()
     return decide(db)
 
