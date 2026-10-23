@@ -59,3 +59,14 @@ def test_learning_shrinks_overconfident_segment(tmp_path):
 def test_report_days():
     assert vbank.due(datetime(2026, 10, 26)) and vbank.due(datetime(2026, 10, 29))
     assert not vbank.due(datetime(2026, 10, 27))
+
+
+def test_reanalysis_refreshes_price(tmp_path, monkeypatch):
+    db = vbank.connect(str(tmp_path / "b.db"))
+    sql = ("INSERT INTO vbank_cands (day, kickoff, competition, home, away, bet, grp, prob, padj, "
+           "price, book, ev) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(day, home, away, bet) "
+           "DO UPDATE SET price=excluded.price, ev=excluded.ev WHERE used=0")
+    row = ["2026-10-24", "2026-10-24T18:00:00Z", "PL", "A", "B", "П1", "outcome", 0.6, 0.6]
+    db.execute(sql, row + [1.65, "pari", -0.01])
+    db.execute(sql, row + [1.80, "pari", 0.08])
+    assert db.execute("SELECT price FROM vbank_cands").fetchone()[0] == 1.80

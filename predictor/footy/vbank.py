@@ -126,8 +126,13 @@ def record_football(d: dict, db=None) -> int:
         bet = bet_name(r["label"], r.get("side"))
         grp = picks.group_of(bet)
         pa = adjust(r["prob"], grp, seg)
-        db.execute("INSERT OR IGNORE INTO vbank_cands (day, kickoff, competition, home, away, bet, "
-                   "grp, prob, padj, price, book, ev) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        # повторный разбор (например, за час до матча) обновляет шанс и кэф,
+        # пока ставки по кандидату нет — банк видит свежую цену
+        db.execute("INSERT INTO vbank_cands (day, kickoff, competition, home, away, bet, "
+                   "grp, prob, padj, price, book, ev) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) "
+                   "ON CONFLICT(day, home, away, bet) DO UPDATE SET prob=excluded.prob, "
+                   "padj=excluded.padj, price=excluded.price, book=excluded.book, "
+                   "ev=excluded.ev WHERE used=0",
                    (ko[:10], ko, d.get("competition", ""), d["home"], d["away"], bet, grp,
                     r["prob"], pa, b[1], b[0], pa * b[1] - 1))
     db.commit()
