@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS results (
 
 
 def connect(path: str = DEFAULT_DB) -> sqlite3.Connection:
-    db = sqlite3.connect(path)
+    db = sqlite3.connect(path, timeout=30)
     db.row_factory = sqlite3.Row
     db.executescript(SCHEMA)
     cols = {r[1] for r in db.execute("PRAGMA table_info(snapshots)")}
