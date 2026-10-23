@@ -262,6 +262,7 @@ class BasketballService:
         priced = [b for b in v.bets if b.best]
         if priced:
             v.likely = max(priced, key=lambda b: b.prob)
+        v.per_book = getattr(e, "per_book", {}) or {}  # type: ignore[attr-defined]
         try:   # кэфы Пари/Фонбета (бесплатно)
             from . import us_ru
             us_ru.attach(v, "basketball")

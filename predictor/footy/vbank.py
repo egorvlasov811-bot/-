@@ -156,6 +156,7 @@ def record_us(sport: str, v, db=None) -> int:
     if not enabled():
         return 0
     from . import picks
+    from .us_ru import sharp as us_sharp
     db = db or connect()
     db.executescript(SCHEMA)
     _migrate(db)
@@ -163,7 +164,7 @@ def record_us(sport: str, v, db=None) -> int:
     g = v.game
     for b in v.bets:
         price = getattr(b, "ru", None)
-        if not price or not (P_LO <= b.prob <= P_HI):
+        if not price or not (P_LO <= b.prob <= P_HI) or not us_sharp(v, b):
             continue
         grp = picks.group_of(b.label)
         pa = adjust(b.prob, grp, seg, sport)

@@ -23,6 +23,13 @@ def _price(odds: dict, key: tuple) -> Optional[float]:
     return None
 
 
+def sharp(v, b) -> bool:
+    """Честная цена исхода — от Pinnacle? Линии, которых у Pinnacle нет, движок
+    берёт средним по конторам (иногда это одна контора) — на них не ставим."""
+    pin = (getattr(v, "per_book", None) or {}).get("pinnacle") or {}
+    return _price(pin, b.key) is not None
+
+
 def attach(v, sport: str, rubooks=None) -> int:
     """Проставляет b.ru / b.ru_book; возвращает число исходов с кэфом конторы."""
     import os
@@ -49,7 +56,7 @@ def attach(v, sport: str, rubooks=None) -> int:
 def lines(v) -> List[str]:
     from . import style as st
     from .value import min_price
-    bets = [b for b in v.bets if b.ru and 0.45 <= b.prob <= 0.9]
+    bets = [b for b in v.bets if b.ru and 0.45 <= b.prob <= 0.9 and sharp(v, b)]
     if not bets:
         return []
     bets.sort(key=lambda b: -(b.prob * b.ru))

@@ -83,7 +83,15 @@ def test_us_uses_ru_price(tmp_path, monkeypatch):
     thin = SimpleNamespace(label="ТМ 5.5", prob=0.50, best=2.10, avg=1.85, ru=1.85,
                            ru_book="pari")                                     # −7.5%
     none = SimpleNamespace(label="ТБ 6.5", prob=0.55, best=2.3, avg=2.2, ru=None, ru_book="")
-    assert vbank.record_us("hockey", SimpleNamespace(game=g, bets=[good, thin, none]), db) == 1
+    for b, k in ((good, ("totals", "over", "5.5")), (thin, ("totals", "under", "5.5")),
+                 (none, ("totals", "over", "6.5"))):
+        b.key = k
+    pin = {"pinnacle": {"totals": {"5.5": {"over": 1.8, "under": 2.0}}}}
+    v = SimpleNamespace(game=g, bets=[good, thin, none], per_book=pin)
+    assert vbank.record_us("hockey", v, db) == 1
+    off = SimpleNamespace(label="ТБ 7.5", prob=0.55, ru=2.5, ru_book="pari", key=("totals", "over", "7.5"))
+    assert vbank.record_us("hockey", SimpleNamespace(game=SimpleNamespace(
+        home="X", away="Y", start="2099-10-24T01:00:00Z"), bets=[off], per_book=pin), db) == 0
     r = db.execute("SELECT sport, bet, price FROM picks WHERE source='bank'").fetchone()
     assert (r["sport"], r["bet"], r["price"]) == ("hockey", "ТБ 5.5", 1.95)
 
@@ -130,7 +138,9 @@ def test_us_ru_attach():
     bets = [SimpleNamespace(label="Победа A (с ОТ)", prob=0.55, key=("ml", "home"), ru=None, ru_book=""),
             SimpleNamespace(label="ТБ 5.5", prob=0.57, key=("totals", "over", "5.5"), ru=None, ru_book=""),
             SimpleNamespace(label="Фора B +1.5", prob=0.68, key=("spreads", "away", "1.5"), ru=None, ru_book="")]
-    v = SimpleNamespace(game=SimpleNamespace(home="A", away="B", start="2026-10-24T01:00:00Z"), bets=bets)
+    pin = {"ml": {"home": 1.8}, "totals": {"5.5": {"over": 1.8}}, "spreads": {"away": {"1.5": 1.5}}}
+    v = SimpleNamespace(game=SimpleNamespace(home="A", away="B", start="2026-10-24T01:00:00Z"),
+                        bets=bets, per_book={"pinnacle": pin})
     assert us_ru.attach(v, "hockey", RB()) == 3
     assert [b.ru for b in bets] == [1.9, 1.7, 1.45]
     assert "✅ Победа A (с ОТ) — Пари 1.90" in "\n".join(us_ru.lines(v))
