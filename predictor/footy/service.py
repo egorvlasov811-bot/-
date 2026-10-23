@@ -214,9 +214,11 @@ class FootyService:
             return None
         matches = bt.load_history(files)
         ref = self.today().isoformat()
+        from .tune import params as league_params
+        hl, pg, _ = league_params(lg.code)    # по лиге, если на её истории точнее
         book = rt.fit_ratings(matches, ref_date=ref,
-                              half_life_days=HALF_LIFE_DAYS,
-                              prior_games=PRIOR_GAMES,
+                              half_life_days=hl,
+                              prior_games=pg,
                               prior_means=rt.newcomer_means(matches, ref),
                               normalize=True)
         book.active = rt.active_teams(matches)  # type: ignore[attr-defined]
@@ -593,7 +595,8 @@ class FootyService:
             if hf is None and af is None:
                 raise RuntimeError("Нет данных ни по рейтингу, ни по форме")
 
-        ctx = MatchContext(use_xg=False)
+        from .tune import params as league_params
+        ctx = MatchContext(use_xg=False, rho=league_params(lg.code)[2])
         if prior is not None:
             ctx.prior_weight = 1.0
         hf = hf or TeamForm(home, [])

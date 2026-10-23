@@ -363,6 +363,12 @@ def cmd_picks(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_tune(args: argparse.Namespace) -> int:
+    from . import tune
+    print(tune.render(tune.tune_all()))
+    return 0
+
+
 def cmd_weights(args: argparse.Namespace) -> int:
     from . import journal, weights
     db = journal.connect(args.db or journal.DEFAULT_DB)
@@ -947,6 +953,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--days", type=int, default=None, help="отчёт за последние N дней")
     sp.add_argument("--db", default=None, help="путь к SQLite (деф. footy.db)")
     sp.set_defaults(func=cmd_picks)
+
+    sp = sub.add_parser("tune", parents=[common],
+                        help="подбор настроек модели по каждой лиге на её истории (walk-forward)")
+    sp.set_defaults(func=cmd_tune)
 
     sp = sub.add_parser("weights", parents=[common],
                         help="веса оценки footy (линия/модель/Elo) по журналу")
