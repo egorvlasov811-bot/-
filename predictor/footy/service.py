@@ -694,6 +694,11 @@ class FootyService:
                 paper.record_football(d)
             except Exception as e:
                 print(f"paper: {e}")
+            try:   # виртуальный банк 5 000 → 100 000: ставки на выбор бота
+                from . import vbank
+                vbank.record_football(d)
+            except Exception as e:
+                print(f"vbank: {e}")
         return d
 
     def express(self, competitions: Sequence[str], hours: float = 48.0,

@@ -1,0 +1,273 @@
+"""Виртуальный банк footy: 5 000 → 100 000 без денег, ставки на выбор бота.
+
+Как ставит (на каждом разборе матча с линией российских контор — карточка,
+сборка дня, дайджест; лишних кредитов не тратит):
+  1. кандидаты — исходы с кэфом Пари/Фонбета/Марафона и шансом 45–90%;
+  2. шанс правится по ОБУЧЕНИЮ: в каждом сегменте «рынок × шанс» сравнивается,
+     сколько ставок зашло и сколько обещали (все рассчитанные советы, бумажные
+     и банковские ставки), со сглаживанием к 1 (PRIOR ожидаемых заходов);
+  3. одинар — если ожидание по исправленному шансу ≥ MIN_EV; экспресс 2–3
+     ног из разных матчей — только из ног с плюсовым ожиданием и если всё
+     вместе даёт ≥ EXPRESS_EV (у экспресса маржа перемножается);
+  4. сумма — четверть Келли от свободного банка, не больше MAX_SHARE банка.
+Ставки — купоны source='bank' в общем архиве: рассчитываются тем же
+picks.grade, банк = старт + выигрыши − ставки. Один матч — одна ставка в день.
+
+Отчёт (render) — 2 раза в неделю в утреннем дайджесте (пн и чт) и по /bank.
+Выключить: FOOTY_BANK='' (тесты так и делают).
+"""
+
+from __future__ import annotations
+
+import html
+import os
+from datetime import datetime, timedelta, timezone
+from typing import Dict, List, Optional, Tuple
+
+START = 5000.0
+TARGET = 100000.0
+KELLY = 0.25
+MAX_SHARE = 0.05
+MIN_STAKE = 50.0
+MIN_EV = 0.03
+EXPRESS_EV = 0.06
+PRIOR = 15.0                 # сглаживание обучения: столько «ожидаемых» заходов
+P_LO, P_HI = 0.45, 0.90
+REPORT_DAYS = (0, 3)         # пн, чт
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS vbank_cands (
+  day TEXT, kickoff TEXT, competition TEXT, home TEXT, away TEXT, bet TEXT, grp TEXT,
+  prob REAL, padj REAL, price REAL, book TEXT, ev REAL, used INTEGER DEFAULT 0,
+  PRIMARY KEY (day, home, away, bet)
+);
+CREATE TABLE IF NOT EXISTS vbank_reports (ts TEXT, bank REAL);
+"""
+
+
+def enabled() -> bool:
+    return bool(os.environ.get("FOOTY_BANK", "1"))
+
+
+def connect(path: Optional[str] = None):
+    from . import picks
+    db = picks.connect(path)
+    db.executescript(SCHEMA)
+    return db
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+# ------------------------------------------------------------------ обучение
+def bucket(p: float) -> str:
+    return "<55" if p < 0.55 else "55-70" if p < 0.70 else "70+"
+
+
+def learn(db) -> Dict[Tuple[str, str], dict]:
+    """{(рынок, корзина шанса): {n, won, exp, k}} — k = во сколько раз реальный
+    заход отличается от обещанного (сглажено к 1)."""
+    rows = db.execute("SELECT grp, prob, result FROM picks WHERE source IN "
+                      "('footy','paper','bank') AND prob IS NOT NULL AND result IN (0, 1)"
+                      ).fetchall()
+    seg: Dict[Tuple[str, str], dict] = {}
+    for r in rows:
+        s = seg.setdefault((r["grp"], bucket(r["prob"])), {"n": 0, "won": 0.0, "exp": 0.0})
+        s["n"] += 1
+        s["won"] += r["result"]
+        s["exp"] += r["prob"]
+    for s in seg.values():
+        s["k"] = (s["won"] + PRIOR) / (s["exp"] + PRIOR)
+    return seg
+
+
+def adjust(p: float, grp: str, seg: dict) -> float:
+    s = seg.get((grp, bucket(p)))
+    return min(0.97, p * s["k"]) if s else p
+
+
+# ------------------------------------------------------------------ банк
+def state(db) -> dict:
+    cs = db.execute("SELECT * FROM coupons WHERE source='bank'").fetchall()
+    settled = [c for c in cs if c["result"] is not None]
+    pending = [c for c in cs if c["result"] is None]
+    bank = START + sum((c["payout"] or 0) - c["stake"] for c in settled)
+    locked = sum(c["stake"] for c in pending)
+    return {"bank": bank, "free": bank - locked, "locked": locked,
+            "settled": settled, "pending": pending}
+
+
+def stake_for(p: float, price: float, free: float, bank: float) -> float:
+    k = (p * price - 1) / (price - 1) if price > 1 else 0.0
+    s = min(KELLY * k * bank, MAX_SHARE * bank, free)
+    return float(int(s // 10 * 10)) if s >= MIN_STAKE else 0.0
+
+
+# ------------------------------------------------------------------ кандидаты и ставки
+def record_football(d: dict, db=None) -> int:
+    """Кандидаты из разбора матча + решение по ставкам. Возвращает число новых ставок."""
+    if not enabled() or not d.get("kickoff"):
+        return 0
+    from . import picks
+    from .cards import card_picks, bet_name, _ru_best
+    from .service import _agrees
+    db = db or connect()
+    db.executescript(SCHEMA)
+    cp = card_picks(d)
+    if not cp["has_ru"]:
+        return 0
+    seg = learn(db)
+    ko = d["kickoff"]
+    for r in cp["rows"]:
+        b = _ru_best(r)
+        if not b or not (P_LO <= r["prob"] <= P_HI) or not _agrees(r):
+            continue
+        bet = bet_name(r["label"], r.get("side"))
+        grp = picks.group_of(bet)
+        pa = adjust(r["prob"], grp, seg)
+        db.execute("INSERT OR IGNORE INTO vbank_cands (day, kickoff, competition, home, away, bet, "
+                   "grp, prob, padj, price, book, ev) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                   (ko[:10], ko, d.get("competition", ""), d["home"], d["away"], bet, grp,
+                    r["prob"], pa, b[1], b[0], pa * b[1] - 1))
+    db.commit()
+    return decide(db)
+
+
+def _has_bet(db, home: str, away: str, day: str) -> bool:
+    return db.execute("SELECT 1 FROM picks WHERE source='bank' AND home=? AND away=? "
+                      "AND substr(kickoff,1,10)=?", (home, away, day)).fetchone() is not None
+
+
+def _place(db, legs: List[dict], stake: float, kind: str) -> int:
+    from . import picks
+    price = 1.0
+    for l in legs:
+        price *= l["price"]
+    cur = db.execute("INSERT INTO coupons (created_at, source, stake, price, note) "
+                     "VALUES (?,?,?,?,?)", (picks._now(), "bank", stake, round(price, 3), kind))
+    cid = cur.lastrowid
+    for l in legs:
+        picks.add_pick(db, source="bank", coupon_id=cid, home=l["home"], away=l["away"],
+                       kickoff=l["kickoff"], competition=l["competition"], bet=l["bet"],
+                       prob=l["padj"], price=l["price"], book=l["book"], status=kind.upper())
+        db.execute("UPDATE vbank_cands SET used=1 WHERE day=? AND home=? AND away=?",
+                   (l["day"], l["home"], l["away"]))
+    db.commit()
+    return cid
+
+
+def decide(db, now: Optional[datetime] = None) -> int:
+    """Одинары с ожиданием ≥ MIN_EV, затем экспресс из оставшихся плюсовых ног."""
+    now = now or _now()
+    st = state(db)
+    if st["bank"] < MIN_STAKE:
+        return 0
+    cands = [dict(r) for r in db.execute(
+        "SELECT * FROM vbank_cands WHERE used=0 AND kickoff > ?",
+        (now.isoformat(),)).fetchall()]
+    cands = [c for c in cands if not _has_bet(db, c["home"], c["away"], c["day"])]
+    best: Dict[tuple, dict] = {}            # лучший кандидат на матч
+    for c in cands:
+        k = (c["day"], c["home"], c["away"])
+        if c["ev"] > 0 and (k not in best or c["ev"] > best[k]["ev"]):
+            best[k] = c
+    n = 0
+    free = st["free"]
+    rest = []
+    for c in sorted(best.values(), key=lambda c: -c["ev"]):
+        if c["ev"] >= MIN_EV:
+            s = stake_for(c["padj"], c["price"], free, st["bank"])
+            if s:
+                _place(db, [c], s, "single")
+                free -= s
+                n += 1
+                continue
+        rest.append(c)
+    # экспресс: 2–3 плюсовые ноги из разных матчей одного дня
+    by_day: Dict[str, List[dict]] = {}
+    for c in rest:
+        by_day.setdefault(c["day"], []).append(c)
+    for day, cs in by_day.items():
+        cs.sort(key=lambda c: -c["ev"])
+        legs = cs[:3]
+        if len(legs) < 2:
+            continue
+        p = price = 1.0
+        for l in legs:
+            p *= l["padj"]
+            price *= l["price"]
+        if p * price - 1 >= EXPRESS_EV:
+            s = stake_for(p, price, free, st["bank"])
+            if s:
+                _place(db, legs, s, "express")
+                free -= s
+                n += 1
+    return n
+
+
+# ------------------------------------------------------------------ отчёт
+def due(now: datetime) -> bool:
+    return now.weekday() in REPORT_DAYS
+
+
+def render(db, now: Optional[datetime] = None) -> str:
+    from .ru_names import ru
+    now = now or _now()
+    st = state(db)
+    last = db.execute("SELECT bank, ts FROM vbank_reports ORDER BY ts DESC LIMIT 1").fetchone()
+    settled = st["settled"]
+    won = [c for c in settled if (c["result"] or 0) >= 1]
+    staked = sum(c["stake"] for c in settled)
+    ret = sum(c["payout"] or 0 for c in settled)
+    out = ["🏦 <b>Виртуальный банк footy</b> (без денег)",
+           f"Банк: <b>{st['bank']:.0f}₽</b> из цели {TARGET:.0f}₽ (старт {START:.0f}₽)"
+           + (f" · с прошлого отчёта {st['bank'] - last['bank']:+.0f}₽" if last else ""),
+           f"В игре: {len(st['pending'])} ставок на {st['locked']:.0f}₽"]
+    if settled:
+        out.append(f"Рассчитано {len(settled)}: зашло {len(won)}, поставлено {staked:.0f}₽, "
+                   f"вернулось {ret:.0f}₽, ROI {(ret - staked) / staked * 100:+.1f}%")
+        for kind, name in (("single", "одинары"), ("express", "экспрессы")):
+            ks = [c for c in settled if c["note"] == kind]
+            if ks:
+                s = sum(c["stake"] for c in ks)
+                r = sum(c["payout"] or 0 for c in ks)
+                out.append(f"  {name}: {sum(1 for c in ks if (c['result'] or 0) >= 1)} из {len(ks)}, "
+                           f"{r - s:+.0f}₽")
+    else:
+        out.append("Рассчитанных ставок пока нет.")
+    # последние ставки
+    recent = db.execute(
+        "SELECT c.id, c.stake, c.price, c.result, c.note, group_concat(p.home || ' — ' || p.away "
+        "|| ': ' || p.bet, ' + ') AS legs FROM coupons c JOIN picks p ON p.coupon_id=c.id "
+        "WHERE c.source='bank' GROUP BY c.id ORDER BY c.id DESC LIMIT 8").fetchall()
+    if recent:
+        out += ["", "Последние ставки:"]
+        for c in recent:
+            mark = "⏳" if c["result"] is None else "✅" if c["result"] >= 1 else \
+                "↩️" if c["result"] > 0 else "❌"
+            legs = c["legs"]
+            for name in set(x for part in legs.split(" + ") for x in part.split(":")[0].split(" — ")):
+                legs = legs.replace(name, ru(name))
+            out.append(f"{mark} {c['stake']:.0f}₽ × {c['price']:.2f} — {html.escape(legs)}")
+    # чему научился
+    seg = learn(db)
+    from .picks import GROUP_RU
+    notes = sorted(((k, s) for k, s in seg.items() if s["n"] >= 8 and abs(s["k"] - 1) >= 0.05),
+                   key=lambda x: abs(x[1]["k"] - 1), reverse=True)[:6]
+    out += ["", "Чему научился (заход против обещанного → поправка шанса):"]
+    if notes:
+        for (g, b), s in notes:
+            out.append(f"  {GROUP_RU.get(g, g)}, шанс {b}%: зашло {s['won']:.0f} из {s['n']}, "
+                       f"ждал {s['exp']:.1f} → шансы ×{s['k']:.2f}")
+    else:
+        out.append("  пока мало рассчитанных ставок для выводов (нужно 8+ в сегменте)")
+    out.append(f"<i>Правила: одинар от +{MIN_EV * 100:.0f}% ожидания, экспресс 2–3 ноги от "
+               f"+{EXPRESS_EV * 100:.0f}%, сумма — ¼ Келли, не больше {MAX_SHARE * 100:.0f}% банка.</i>")
+    return "\n".join(out)
+
+
+def mark_reported(db, now: Optional[datetime] = None) -> None:
+    db.execute("INSERT INTO vbank_reports VALUES (?, ?)",
+               ((now or _now()).isoformat(timespec="seconds"), state(db)["bank"]))
+    db.commit()

@@ -469,6 +469,17 @@ def run(service, db: sqlite3.Connection, send, recipients: Sequence[int],
                      "экспрессы), /tips (каперы), /express. Линию букмекеров тяну "
                      "только по запросу, чтобы беречь лимит The Odds API.")
     parts[0] = "☀️ Доброе утро!\n\n" + parts[0]
+    bank_msg = None
+    try:   # виртуальный банк: отчёт отдельным сообщением по пн и чт
+        from . import vbank
+        if vbank.enabled() and vbank.due(now.astimezone(MSK)):
+            db.executescript(vbank.SCHEMA)
+            bank_msg = vbank.render(db, now)
+            vbank.mark_reported(db, now)
+    except Exception as e:
+        print(f"vbank: {e}")
+    if bank_msg:
+        parts.append(bank_msg)
     for chat in recipients:
         for part in parts:  # отдельными сообщениями: лимит Telegram 4096 символов
             try:

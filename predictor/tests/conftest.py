@@ -7,3 +7,4 @@ def _no_ru_books(monkeypatch):
     monkeypatch.setenv("FOOTY_RU_BOOKS", "")
     monkeypatch.setenv("FOOTY_MONEYPUCK", "")
     monkeypatch.setenv("FOOTY_PAPER", "")
+    monkeypatch.setenv("FOOTY_BANK", "")

@@ -41,6 +41,7 @@ HELP = ("⚽ <b>footy</b> — статистический разбор матч
         "(<code>Ливерпуль - Вильярреал: Ливерпуль не проиграет и обе забьют 1.90</code>) — "
         "посчитаю шанс, честный кэф и стоит ли брать (одинар, комбо, экспресс).\n"
         "/bet — записать свою ставку (одинар или экспресс), бот сам проверит итог.\n"
+        "/bank — виртуальный банк footy: 5 000 → 100 000 без денег, ставки на выбор бота.\n"
         "/mybets — архив: как заходят мои советы и твои ставки, по рынкам.\n"
         "/moves — куда двигалась линия Пари с утра.\n"
         "/books — где ставить: какие конторы дают цену ближе к честной.\n"
@@ -230,6 +231,13 @@ class Bot:
                                                                      "итог проверю сам по счёту"))
             self.send(chat, f"📒 Записал купон №{cid}:\n{st_esc(legs)}\n<i>{', '.join(tail)}</i>"
                       + (("\n⚠️ " + st_esc("; ".join(c.errors))) if c.errors else ""))
+            return
+        if low.startswith(("/bank", "/банк")):
+            from . import vbank
+            db = vbank.connect()
+            from . import picks as pk
+            pk.grade(db)
+            self.send(chat, vbank.render(db))
             return
         if low.startswith(("/mybets", "/archive", "/архив")):
             from . import picks
