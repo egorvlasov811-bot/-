@@ -41,3 +41,26 @@ def test_hockey_combo_settle():
     assert settle_us("Детройт не проиграет и ТБ 5.5", "Ванкувер", "Детройт", 2, 5) == 1.0
     assert settle_us("Нью-Джерси не проиграет и ТБ 6.5", "Нью-Джерси", "Анахайм", 4, 1) == 0.0
     assert settle_us("Анахайм не проиграет", "Нью-Джерси", "Анахайм", 3, 2) is None
+
+
+def test_marathon_combo_prices_and_value():
+    d = _d()
+    d["ru_odds"] = {"marathon": {"combos": {"П1 и ТБ 1.5": 9.0, "П1 и ТМ 3.5": 1.2}}}
+    cs = {c["bet"]: c for c in combos.candidates(d)}
+    assert cs["П1 и ТБ 1.5"]["price"] == 9.0 and cs["П1 и ТБ 1.5"]["book"] == "marathon"
+    assert "П1 и ТМ 3.5" in cs                          # из линии конторы, не из шаблонов
+    v = combos.value(d)
+    assert [c["bet"] for c in v] == ["П1 и ТБ 1.5"]
+    assert combos.suggest(d)[0]["bet"] == "П1 и ТБ 1.5"   # комбо с перевесом — первым
+    assert "✅" in "\n".join(combos.lines(d, combos.suggest(d)))
+
+
+def test_parse_marathon_combo_rows():
+    from footy.data.rubk import parse_marathon_combos
+    row = ('<tr data-mutable-id="x"><td class="text-align-left"data-mutable-id="-1_rowLabel"\n>\n'
+           '<span>Байер 04 (победа) + тотал больше 2.5</span></td><td data-sel=\'{"epr":"2.06"}\'>'
+           '<span data-selection-key="1@FirstTeamWinAndTotalOver1.yes">2.06</span></td></tr>'
+           '<tr data-mutable-id="y"><td class="text-align-left"data-mutable-id="-2_rowLabel"\n>\n'
+           '<span>Обе забьют + Байер 04 (победа)</span></td><td data-sel=\'{"epr":"2.52"}\'>'
+           '<span data-selection-key="1@Both_Teams_To_Score___First_Team_To_Win.yes">2.52</span></td></tr>')
+    assert parse_marathon_combos(row) == {"П1 и ТБ 2.5": 2.06, "П1 и обе забьют": 2.52}

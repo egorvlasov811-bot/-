@@ -408,7 +408,56 @@ def parse_marathon(page: str) -> dict:
             out[k] = {ln: v for ln, v in out[k].items() if len(v) == 2}
     if len(out.get("1x2", {})) < 3:
         out.pop("1x2", None)
+    try:
+        out["combos"] = parse_marathon_combos(page)
+    except Exception:
+        pass
     return {k: v for k, v in out.items() if v}
+
+
+# комбо Марафона: рынок -> (исход, второе условие); линия тотала — из подписи строки
+_MAR_COMBO = {
+    "FirstTeamWinAndTotal": "П1", "SecondTeamWinAndTotal": "П2", "DrawAndTotal": "X",
+    "FirstTeamWinOrDrawAndTotal": "1X", "SecondTeamWinOrDrawAndTotal": "X2",
+    "FirstOrSecondTeamWinAndTotal": "12", "BothTeamToScoreAndTotal": "обе забьют",
+}
+_MAR_BTTS = {"First_Team_To_Win": "П1", "Second_Team_To_Win": "П2", "Draw": "X",
+             "First_Team_To_Win_Or_Draw": "1X", "Second_Team_To_Win_Or_Draw": "X2",
+             "First_Team_To_Win_Or_Second_Team_To_Win": "12"}
+_MAR_COMBO_KEY = re.compile(
+    r'data-selection-key="\d+@(?:(\w+?AndTotal)(Over|Under)\d*|Both_Teams_To_Score___(\w+?))\.yes"')
+
+
+def parse_marathon_combos(page: str) -> Dict[str, float]:
+    """{«П1 и ТБ 2.5»: 2.06, «1X и обе забьют»: 2.4, …} — коды как в combos.py.
+    Линия тотала берётся из подписи строки («… + тотал больше 2.5»): номер в
+    ключе Марафона (Over0/Over1…) — лишь порядковый."""
+    import html as _html
+    out: Dict[str, float] = {}
+    for m in _MAR_COMBO_KEY.finditer(page):
+        k = page.rfind("<tr", 0, m.start())
+        if k < 0:
+            continue
+        row = page[k:m.end()]
+        lab = re.search(r"rowLabel\"?\s*>\s*<span>([^<]+)</span>", row)
+        p = _MAR_PRICE.search(_html.unescape(row[row.rfind("data-sel='"):]))
+        if not p:
+            continue
+        price = float(p.group(1))
+        if m.group(1):
+            first = _MAR_COMBO.get(m.group(1))
+            ln = re.search(r"тотал (?:больше|меньше) (\d+(?:\.\d+)?)", _html.unescape(lab.group(1))) \
+                if lab else None
+            if not first or not ln or float(ln.group(1)) % 1 != 0.5:
+                continue
+            code = f"{first} и {'ТБ' if m.group(2) == 'Over' else 'ТМ'} {float(ln.group(1)):g}"
+        else:
+            first = _MAR_BTTS.get(m.group(3))
+            if not first:
+                continue
+            code = f"{first} и обе забьют"
+        out.setdefault(code, price)
+    return out
 
 
 def _dump(path: str, evs: List[RuEvent]) -> None:

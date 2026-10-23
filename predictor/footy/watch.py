@@ -33,6 +33,9 @@ def fresh_price(rubooks, row) -> Optional[tuple]:
         from .us_ru import _price
         odds = rubooks.us_prices(ref["sp"], row["home"], row["away"], row["kickoff"])
         xs = [(b, _price(o, tuple(ref["key"]))) for b, o in odds.items()]
+    elif ref.get("k") == "combo":
+        o = rubooks.marathon(row["home"], row["away"], row["competition"] or "") or {}
+        xs = [("marathon", (o.get("combos") or {}).get(ref["code"]))]
     else:
         return None
     xs = [x for x in xs if x[1]]
@@ -70,7 +73,7 @@ def scan(db, rubooks, now: Optional[datetime] = None) -> List[dict]:
 def render(hits: Sequence[dict]) -> str:
     from . import style as st
     from .ru_names import ru
-    names = {"pari": "Пари", "fonbet": "Фонбет"}
+    names = {"pari": "Пари", "fonbet": "Фонбет", "marathon": "Марафон"}
     out = ["📈 <b>Кэф дорос до честного</b>"]
     for h in hits:
         out.append(f"• {st.esc(ru(h['home']))} — {st.esc(ru(h['away']))} "

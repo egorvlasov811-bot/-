@@ -151,6 +151,18 @@ def record_football(d: dict, db=None) -> int:
                    "ev=excluded.ev, ref=excluded.ref, ts=excluded.ts WHERE used=0",
                    (ko[:10], ko, d.get("competition", ""), d["home"], d["away"], bet, grp,
                     r["prob"], pa, b[1], b[0], pa * b[1] - 1, ref, picks._now()))
+    for c in cp.get("combos_all") or []:      # комбо с кэфом Марафона
+        if not c.get("price") or not (P_LO <= c["prob"] <= P_HI):
+            continue
+        pa = adjust(c["prob"], "combo", seg)
+        ref = json.dumps({"k": "combo", "code": c["bet"]}, ensure_ascii=False)
+        db.execute("INSERT INTO vbank_cands (day, kickoff, competition, home, away, bet, "
+                   "grp, prob, padj, price, book, ev, ref, ts) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                   "ON CONFLICT(day, home, away, bet) DO UPDATE SET prob=excluded.prob, "
+                   "padj=excluded.padj, price=excluded.price, book=excluded.book, "
+                   "ev=excluded.ev, ref=excluded.ref, ts=excluded.ts WHERE used=0",
+                   (ko[:10], ko, d.get("competition", ""), d["home"], d["away"], c["bet"], "combo",
+                    c["prob"], pa, c["price"], c["book"], pa * c["price"] - 1, ref, picks._now()))
     db.commit()
     return decide(db)
 

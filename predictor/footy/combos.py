@@ -41,6 +41,17 @@ def candidates(d: dict) -> List[dict]:
     items = list(NEUTRAL)
     for side, c, dc in (("home", "П1", "1X"), ("away", "П2", "X2")):
         items += [(code.format(c=c, dc=dc), label.format(s=ru(d[side]))) for code, label in SIDE]
+    # остальные комбо, которые есть в линии конторы (ТМ, ничья, другие линии)
+    known = {c for c, _ in items}
+    words = {"П1": f"{ru(d['home'])} победит", "П2": f"{ru(d['away'])} победит",
+             "1X": f"{ru(d['home'])} не проиграет", "X2": f"{ru(d['away'])} не проиграет",
+             "12": "Без ничьей", "X": "Ничья", "обе забьют": "Обе забьют"}
+    for odds in (d.get("ru_odds") or {}).values():
+        for code in odds.get("combos") or {}:
+            if code not in known:
+                known.add(code)
+                head, tail = code.split(" и ", 1)
+                items.append((code, f"{words.get(head, head)} и {tail}"))
     for code, label in items:
         try:
             legs = parse_bet(code, d)
@@ -48,10 +59,31 @@ def candidates(d: dict) -> List[dict]:
         except (CouponError, KeyError, ValueError):
             continue
         p = pr.win
+        book, price = ru_price(d, code)
         out.append({"bet": code, "label": label, "prob": p, "singles": pr.singles,
                     "lo": max(0.0, p - SPREAD), "hi": min(1.0, p + SPREAD),
-                    "need": min_price(p), "status": "COMBO", "price": None, "book": ""})
+                    "need": min_price(p), "status": "COMBO", "price": price, "book": book})
     return out
+
+
+def ru_price(d: dict, code: str):
+    """Лучший кэф комбо у российских контор (пока — Марафон, у него рынки
+    подписаны словами; коды комбо Пари без справочника не расшифровать)."""
+    best = ("", None)
+    for book, odds in (d.get("ru_odds") or {}).items():
+        x = (odds.get("combos") or {}).get(code)
+        if x and (best[1] is None or x > best[1]):
+            best = (book, x)
+    return best
+
+
+def value(d: dict, min_prob: float = 0.5) -> List[dict]:
+    """Комбо, где кэф конторы не ниже «брать от» (шанс от min_prob)."""
+    if not d.get("lambda") or not d.get("1x2"):
+        return []
+    cs = [c for c in candidates(d) if c["price"] and c["prob"] >= min_prob
+          and c["price"] >= c["need"]]
+    return sorted(cs, key=lambda c: -(c["prob"] * c["price"]))
 
 
 def suggest(d: dict, top: int = TOP) -> List[dict]:
@@ -64,6 +96,9 @@ def suggest(d: dict, top: int = TOP) -> List[dict]:
           and min(c["singles"] or [1.0]) - c["prob"] >= 0.05]
     cs.sort(key=lambda c: -c["prob"])
     out, base = [], set()
+    for c in value(d)[:1]:        # комбо с ценой выше честной — первым
+        out.append(c)
+        base.add(c["bet"].split(" и ")[0])
     for c in cs:
         b = c["bet"].split(" и ")[0]
         if b in base:
@@ -79,10 +114,14 @@ def lines(d: dict, combos: List[dict]) -> List[str]:
     from . import style as st
     if not combos:
         return []
+    names = {"marathon": "Марафон", "pari": "Пари", "fonbet": "Фонбет"}
     out = ["🧩 <b>Комбо в одном матче</b> <i>(вместо экспресса)</i>"]
     for c in combos:
-        out.append(f"• <b>{st.esc(c['label'])}</b> — шанс {c['lo'] * 100:.0f}–{c['hi'] * 100:.0f}% · "
-                   f"брать от {c['need']:.2f}")
-    out.append("<i>кэф комбо сверяй в Пари («Результат + тотал», «Обе забьют + исход»): "
+        ok = c.get("price") and c["price"] >= c["need"]
+        where = (f" · {names.get(c['book'], c['book'])} {c['price']:.2f}"
+                 f" ({(c['prob'] * c['price'] - 1) * 100:+.0f}%)") if c.get("price") else ""
+        out.append(f"{'✅' if ok else '•'} <b>{st.esc(c['label'])}</b> — шанс "
+                   f"{c['lo'] * 100:.0f}–{c['hi'] * 100:.0f}% · брать от {c['need']:.2f}{where}")
+    out.append("<i>кэф комбо в Пари сверяй сам («Результат + тотал», «Обе забьют + исход»): "
                "ниже порога — не брать, у комбо маржа обычно выше</i>")
     return out

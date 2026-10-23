@@ -164,7 +164,7 @@ def card_picks(d: dict) -> dict:
     likely_c = [r for r in rows if not is_prop(r) and 0.6 <= r["prob"] <= 0.88]
     likely = max(likely_c, key=lambda r: r["prob"]) if likely_c else None
     return {"rows": rows, "has_ru": has_ru, "price": price, "cheap": cheap, "recommended": rec,
-            "likely": likely, "combos": _combos(d),
+            "likely": likely, "combos": _combos(d), "combos_all": _combos_all(d),
             "picks": [item(r, "VALUE") for r in good] + [item(r, "LEAN") for r in picked]}
 
 
@@ -176,6 +176,14 @@ def _combos(d: dict) -> list:
     try:
         return suggest(d)
     except Exception:       # комбо — дополнение, карточка без него всё равно нужна
+        return []
+
+
+def _combos_all(d: dict) -> list:
+    from .combos import candidates
+    try:
+        return candidates(d) if d.get("lambda") and d.get("1x2") else []
+    except Exception:
         return []
 # хвосты карточек (ЖК ТМ 2.5 по 2.6–3.2) — линия там достроена, а не дана
 # Pinnacle; 22.10 такие «VALUE» с шансом < 45% зашли 2 из 7. Только от 50%.
