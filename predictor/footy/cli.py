@@ -363,6 +363,13 @@ def cmd_picks(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_weights(args: argparse.Namespace) -> int:
+    from . import journal, weights
+    db = journal.connect(args.db or journal.DEFAULT_DB)
+    print(weights.render(weights.save(db) if args.save else weights.fit(db)))
+    return 0
+
+
 def cmd_watch(args: argparse.Namespace) -> int:
     """Сигнал «Пари отстала» (таймер каждые 20 минут, без The Odds API)."""
     _load_dotenv()
@@ -940,6 +947,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--days", type=int, default=None, help="отчёт за последние N дней")
     sp.add_argument("--db", default=None, help="путь к SQLite (деф. footy.db)")
     sp.set_defaults(func=cmd_picks)
+
+    sp = sub.add_parser("weights", parents=[common],
+                        help="веса оценки footy (линия/модель/Elo) по журналу")
+    sp.add_argument("--save", action="store_true", help="записать hist/weights.json")
+    sp.add_argument("--db", default=None)
+    sp.set_defaults(func=cmd_weights)
 
     sp = sub.add_parser("watch", parents=[common],
                         help="сигнал: кэф Пари дорос до честного по разобранным матчам (бесплатно)")

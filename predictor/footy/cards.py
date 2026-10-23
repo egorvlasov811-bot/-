@@ -191,11 +191,14 @@ PROP_MIN_PROB = 0.50
 
 
 def consensus(r: dict) -> float:
-    """Оценка footy: линия с небольшим весом Elo и модели (на истории линия
-    точнее всех, поэтому вторые мнения лишь чуть сдвигают её)."""
-    xs = [(x, 0.1) for x in (r.get("elo"), r.get("model")) if x is not None]
-    w = 1.0 - sum(v for _, v in xs)
-    return w * r["prob"] + sum(x * v for x, v in xs)
+    """Оценка footy: линия с весом Elo и модели (веса — по журналу, weights.py;
+    пока данных мало, вторые мнения лишь чуть сдвигают линию)."""
+    from .weights import current
+    w = current()       # подбираются по журналу (weights.py), исходно 0.8/0.1/0.1
+    xs = [(x, w[k]) for k, x in (("elo", r.get("elo")), ("model", r.get("model"))) if x is not None]
+    wl = w["line"]
+    tot = wl + sum(v for _, v in xs)
+    return (wl * r["prob"] + sum(x * v for x, v in xs)) / tot
 
 
 def overview(d: dict) -> List[str]:

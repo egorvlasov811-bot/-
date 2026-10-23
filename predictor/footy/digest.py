@@ -434,6 +434,11 @@ def run(service, db: sqlite3.Connection, send, recipients: Sequence[int],
     if with_odds:
         journal.record(service, db, competitions, window_hours=36)
     journal.update_results(service, db)
+    try:   # веса оценки footy по журналу (бесплатно)
+        from . import weights
+        weights.save(db)
+    except Exception as e:
+        print(f"weights: {e}")
     today = now.astimezone(MSK).date()
     parts = []
     prev = results_text(db, (today - timedelta(days=1)).isoformat())

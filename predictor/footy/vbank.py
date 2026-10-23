@@ -123,7 +123,7 @@ def record_football(d: dict, db=None) -> int:
     if not enabled() or not d.get("kickoff"):
         return 0
     from . import picks
-    from .cards import card_picks, bet_name, _ru_best
+    from .cards import card_picks, bet_name, _ru_best, consensus
     from .service import _agrees
     db = db or connect()
     db.executescript(SCHEMA)
@@ -139,7 +139,7 @@ def record_football(d: dict, db=None) -> int:
             continue
         bet = bet_name(r["label"], r.get("side"))
         grp = picks.group_of(bet)
-        pa = adjust(r["prob"], grp, seg)
+        pa = adjust(consensus(r), grp, seg)     # оценка footy (веса по журналу) + обучение
         # повторный разбор (например, за час до матча) обновляет шанс и кэф,
         # пока ставки по кандидату нет — банк видит свежую цену
         ref = json.dumps({"k": "fb", "g": r["group"], "l": r["label"], "s": r.get("side")},
