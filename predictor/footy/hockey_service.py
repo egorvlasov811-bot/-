@@ -237,6 +237,11 @@ class HockeyService:
             paper.record_us("hockey", v)
         except Exception as e:
             print(f"paper: {e}")
+        try:   # виртуальный банк
+            from . import vbank
+            vbank.record_us("hockey", v)
+        except Exception as e:
+            print(f"vbank: {e}")
         return v
 
 

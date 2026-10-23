@@ -38,6 +38,7 @@ REPORT_DAYS = (0, 3)         # пн, чт
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS vbank_cands (
   day TEXT, kickoff TEXT, competition TEXT, home TEXT, away TEXT, bet TEXT, grp TEXT,
+  sport TEXT DEFAULT 'football',
   prob REAL, padj REAL, price REAL, book TEXT, ev REAL, used INTEGER DEFAULT 0,
   PRIMARY KEY (day, home, away, bet)
 );
@@ -53,7 +54,15 @@ def connect(path: Optional[str] = None):
     from . import picks
     db = picks.connect(path)
     db.executescript(SCHEMA)
+    _migrate(db)
     return db
+
+
+def _migrate(db) -> None:
+    cols = {r[1] for r in db.execute("PRAGMA table_info(vbank_cands)")}
+    if "sport" not in cols:
+        db.execute("ALTER TABLE vbank_cands ADD COLUMN sport TEXT DEFAULT 'football'")
+        db.commit()
 
 
 def _now() -> datetime:
@@ -66,14 +75,15 @@ def bucket(p: float) -> str:
 
 
 def learn(db) -> Dict[Tuple[str, str], dict]:
-    """{(рынок, корзина шанса): {n, won, exp, k}} — k = во сколько раз реальный
+    """{(спорт, рынок, корзина шанса): {n, won, exp, k}} — k = во сколько раз реальный
     заход отличается от обещанного (сглажено к 1)."""
-    rows = db.execute("SELECT grp, prob, result FROM picks WHERE source IN "
+    rows = db.execute("SELECT sport, grp, prob, result FROM picks WHERE source IN "
                       "('footy','paper','bank') AND prob IS NOT NULL AND result IN (0, 1)"
                       ).fetchall()
     seg: Dict[Tuple[str, str], dict] = {}
     for r in rows:
-        s = seg.setdefault((r["grp"], bucket(r["prob"])), {"n": 0, "won": 0.0, "exp": 0.0})
+        s = seg.setdefault((r["sport"] or "football", r["grp"], bucket(r["prob"])),
+                           {"n": 0, "won": 0.0, "exp": 0.0})
         s["n"] += 1
         s["won"] += r["result"]
         s["exp"] += r["prob"]
@@ -82,8 +92,8 @@ def learn(db) -> Dict[Tuple[str, str], dict]:
     return seg
 
 
-def adjust(p: float, grp: str, seg: dict) -> float:
-    s = seg.get((grp, bucket(p)))
+def adjust(p: float, grp: str, seg: dict, sport: str = "football") -> float:
+    s = seg.get((sport, grp, bucket(p)))
     return min(0.97, p * s["k"]) if s else p
 
 
@@ -114,6 +124,7 @@ def record_football(d: dict, db=None) -> int:
     from .service import _agrees
     db = db or connect()
     db.executescript(SCHEMA)
+    _migrate(db)
     cp = card_picks(d)
     if not cp["has_ru"]:
         return 0
@@ -139,6 +150,32 @@ def record_football(d: dict, db=None) -> int:
     return decide(db)
 
 
+def record_us(sport: str, v, db=None) -> int:
+    """НХЛ/НБА: кэфов Пари нет — берём СРЕДНИЙ кэф контор из The Odds API
+    (лучший — у зарубежных контор, недоступных в РФ; средний ближе к Пари)."""
+    if not enabled():
+        return 0
+    from . import picks
+    db = db or connect()
+    db.executescript(SCHEMA)
+    _migrate(db)
+    seg = learn(db)
+    g = v.game
+    for b in v.bets:
+        if not b.avg or not (P_LO <= b.prob <= P_HI):
+            continue
+        grp = picks.group_of(b.label)
+        pa = adjust(b.prob, grp, seg, sport)
+        db.execute("INSERT INTO vbank_cands (day, kickoff, competition, home, away, bet, grp, "
+                   "sport, prob, padj, price, book, ev) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                   "ON CONFLICT(day, home, away, bet) DO UPDATE SET prob=excluded.prob, "
+                   "padj=excluded.padj, price=excluded.price, ev=excluded.ev WHERE used=0",
+                   (g.start[:10], g.start, sport.upper(), g.home, g.away, b.label, grp, sport,
+                    b.prob, pa, b.avg, "avg", pa * b.avg - 1))
+    db.commit()
+    return decide(db)
+
+
 def _has_bet(db, home: str, away: str, day: str) -> bool:
     return db.execute("SELECT 1 FROM picks WHERE source='bank' AND home=? AND away=? "
                       "AND substr(kickoff,1,10)=?", (home, away, day)).fetchone() is not None
@@ -153,7 +190,8 @@ def _place(db, legs: List[dict], stake: float, kind: str) -> int:
                      "VALUES (?,?,?,?,?)", (picks._now(), "bank", stake, round(price, 3), kind))
     cid = cur.lastrowid
     for l in legs:
-        picks.add_pick(db, source="bank", coupon_id=cid, home=l["home"], away=l["away"],
+        picks.add_pick(db, source="bank", coupon_id=cid, sport=l.get("sport") or "football",
+                       home=l["home"], away=l["away"],
                        kickoff=l["kickoff"], competition=l["competition"], bet=l["bet"],
                        prob=l["padj"], price=l["price"], book=l["book"], status=kind.upper())
         db.execute("UPDATE vbank_cands SET used=1 WHERE day=? AND home=? AND away=?",

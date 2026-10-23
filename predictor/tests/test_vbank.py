@@ -50,7 +50,7 @@ def test_learning_shrinks_overconfident_segment(tmp_path):
                        bet="Ж/К ТМ (3.5)", prob=0.6, status="TOP")
     db.execute("UPDATE picks SET result = CASE WHEN id % 3 = 0 THEN 1 ELSE 0 END")
     seg = vbank.learn(db)
-    k = seg[("cards", "55-70")]["k"]
+    k = seg[("football", "cards", "55-70")]["k"]
     assert k < 0.8
     assert vbank.adjust(0.6, "cards", seg) < 0.5
     assert vbank.adjust(0.6, "goals", seg) == 0.6      # нет данных — без поправки
@@ -70,3 +70,16 @@ def test_reanalysis_refreshes_price(tmp_path, monkeypatch):
     db.execute(sql, row + [1.65, "pari", -0.01])
     db.execute(sql, row + [1.80, "pari", 0.08])
     assert db.execute("SELECT price FROM vbank_cands").fetchone()[0] == 1.80
+
+
+def test_us_uses_average_price(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setenv("FOOTY_BANK", "1")
+    db = vbank.connect(str(tmp_path / "b.db"))
+    g = SimpleNamespace(home="Colorado Avalanche", away="Tampa Bay Lightning",
+                        start="2099-10-24T01:00:00Z")
+    good = SimpleNamespace(label="ТБ 6.5", prob=0.55, best=2.15, avg=1.95)    # avg: +7%
+    thin = SimpleNamespace(label="ТМ 6.5", prob=0.50, best=2.10, avg=1.85)    # avg: −7.5%
+    assert vbank.record_us("hockey", SimpleNamespace(game=g, bets=[good, thin]), db) == 1
+    r = db.execute("SELECT sport, bet, price FROM picks WHERE source='bank'").fetchone()
+    assert (r["sport"], r["bet"], r["price"]) == ("hockey", "ТБ 6.5", 1.95)
