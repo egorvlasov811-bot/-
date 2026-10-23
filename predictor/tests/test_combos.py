@@ -64,3 +64,19 @@ def test_parse_marathon_combo_rows():
            '<span>Обе забьют + Байер 04 (победа)</span></td><td data-sel=\'{"epr":"2.52"}\'>'
            '<span data-selection-key="1@Both_Teams_To_Score___First_Team_To_Win.yes">2.52</span></td></tr>')
     assert parse_marathon_combos(row) == {"П1 и ТБ 2.5": 2.06, "П1 и обе забьют": 2.52}
+
+
+def test_rotation_blocks_bets_on_rotated_side():
+    from footy.cards import card_picks, favors
+    from tests.test_props import _d as full
+    d = full()
+    d["1x2"] = {"home": 0.62, "draw": 0.22, "away": 0.16}
+    d["double_chance"] = {"1X": 0.84, "12": 0.78, "X2": 0.38}
+    base = card_picks(d)
+    assert any(favors(r) == "home" for r in base["rows"])
+    d["lineups"] = {"confirmed": True, "home": {"rotation": True}, "away": {"rotation": False}}
+    cp = card_picks(d)
+    assert cp["rotated"] == {"home"}
+    assert not any(favors(r) == "home" for r in cp["rows"])
+    assert any(favors(r) == "home" for r in cp["blocked"])
+    assert all(not c["bet"].startswith(("П1", "1X")) for c in cp["combos_all"])

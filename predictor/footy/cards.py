@@ -102,6 +102,31 @@ def pct_range(r: dict) -> str:
     return f"{lo * 100:.0f}–{hi * 100:.0f}%"
 
 
+def rotated(d: dict) -> set:
+    """Стороны с ротацией в подтверждённом составе (lineups, за ~час до матча)."""
+    lu = d.get("lineups") or {}
+    if not lu.get("confirmed"):
+        return set()
+    return {s for s in ("home", "away") if (lu.get(s) or {}).get("rotation")}
+
+
+def favors(r: dict) -> Optional[str]:
+    """За какую команду ставка: П1/1X/ИТБ хозяев — 'home', П2/X2/ИТБ гостей — 'away'."""
+    g, lab = r.get("group"), r.get("label", "")
+    if g == "1x2":
+        return "home" if lab.startswith("П1") else "away" if lab.startswith("П2") else None
+    if g == "dc":
+        return {"1X": "home", "X2": "away"}.get(lab)
+    if g == "team" and lab.startswith("ИТБ"):
+        return r.get("side")
+    return None
+
+
+def combo_favors(code: str) -> Optional[str]:
+    head = code.split(" и ")[0]
+    return {"П1": "home", "1X": "home", "П2": "away", "X2": "away"}.get(head)
+
+
 def card_picks(d: dict) -> dict:
     """Что советует карточка матча: VALUE (кэф не ниже порога), LEAN (склоняюсь,
     нужен кэф от …), иначе PASS. Есть линия Пари/Фонбета/Марафона — VALUE
@@ -110,6 +135,10 @@ def card_picks(d: dict) -> dict:
     from .alerts import MIN_EV, MIN_PROB
     rows = market_rows(d)
     has_ru = any(r.get("ru") for r in rows)
+    # ротация у команды (состав за час до матча) — ставки за неё не советуем
+    rot = rotated(d)
+    blocked = [r for r in rows if favors(r) in rot] if rot else []
+    rows = [r for r in rows if favors(r) not in rot] if rot else rows
 
     def price(r):
         if has_ru:
@@ -164,7 +193,9 @@ def card_picks(d: dict) -> dict:
     likely_c = [r for r in rows if not is_prop(r) and 0.6 <= r["prob"] <= 0.88]
     likely = max(likely_c, key=lambda r: r["prob"]) if likely_c else None
     return {"rows": rows, "has_ru": has_ru, "price": price, "cheap": cheap, "recommended": rec,
-            "likely": likely, "combos": _combos(d), "combos_all": _combos_all(d),
+            "likely": likely, "combos": [c for c in _combos(d) if combo_favors(c["bet"]) not in rot],
+            "combos_all": [c for c in _combos_all(d) if combo_favors(c["bet"]) not in rot],
+            "blocked": blocked, "rotated": rot,
             "picks": [item(r, "VALUE") for r in good] + [item(r, "LEAN") for r in picked]}
 
 
@@ -327,6 +358,11 @@ def match_card(d: dict) -> str:
     rot = [ru(d[s]) for s in ("home", "away") if (lu.get(s) or {}).get("rotation")]
     if rot:
         lines.append(f"🔄 Ротация: {st.esc(', '.join(rot))}")
+        bl = sorted(cp.get("blocked") or [], key=lambda r: -r["prob"])[:2]
+        if bl:
+            lines.append("❌ Не брать: " + ", ".join(st.esc(bet_name(r["label"], r.get("side")))
+                                                    for r in bl)
+                         + " — в старте нет основы, линия могла не успеть")
     legend = ("(+N%/−N%) — сколько ставка даёт или теряет в среднем по этому кэфу · "
               "VALUE — кэф выше честного" + (" в российской конторе" if has_ru else "")
               + " · LEAN — склоняюсь, бери, если дадут не ниже порога · PASS — пропуск")
