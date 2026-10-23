@@ -363,6 +363,12 @@ def cmd_picks(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_elo(args: argparse.Namespace) -> int:
+    from . import own_elo
+    print(own_elo.render(own_elo.tune_all()))
+    return 0
+
+
 def cmd_tune(args: argparse.Namespace) -> int:
     from . import tune
     print(tune.render(tune.tune_all()))
@@ -953,6 +959,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--days", type=int, default=None, help="отчёт за последние N дней")
     sp.add_argument("--db", default=None, help="путь к SQLite (деф. footy.db)")
     sp.set_defaults(func=cmd_picks)
+
+    sp = sub.add_parser("elo", parents=[common],
+                        help="свой Elo для лиг вне Европы: подбор и проверка на истории")
+    sp.set_defaults(func=cmd_elo)
 
     sp = sub.add_parser("tune", parents=[common],
                         help="подбор настроек модели по каждой лиге на её истории (walk-forward)")

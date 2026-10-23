@@ -35,6 +35,12 @@ SPORT_KEYS = {
     "FL1": "soccer_france_ligue_one", "F1": "soccer_france_ligue_one",
     "DED": "soccer_netherlands_eredivisie", "N1": "soccer_netherlands_eredivisie",
     "PPL": "soccer_portugal_primeira_liga", "P1": "soccer_portugal_primeira_liga",
+    "BSA": "soccer_brazil_campeonato", "BRA": "soccer_brazil_campeonato",
+    "ARG": "soccer_argentina_primera_division",
+    "MLS": "soccer_usa_mls", "USA": "soccer_usa_mls",
+    "LMX": "soccer_mexico_ligamx", "MEX": "soccer_mexico_ligamx",
+    "J1": "soccer_japan_j_league", "JPN": "soccer_japan_j_league",
+    "CSL": "soccer_china_superleague", "CHN": "soccer_china_superleague",
 }
 
 

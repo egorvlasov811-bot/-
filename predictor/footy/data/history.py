@@ -35,6 +35,14 @@ LEAGUES: Dict[str, League] = {l.code: l for l in [
     League("FL1", "F1", "Франция — Лига 1"),
     League("DED", "N1", "Нидерланды — Эредивизи"),
     League("PPL", "P1", "Португалия — Примейра"),
+    # вне Европы: календарь и линия — The Odds API, история — football-data.co.uk
+    # /new/*.csv, сила — модель по истории + свой Elo (own_elo.py)
+    League("BSA", "BRA", "Бразилия — Серия А"),
+    League("ARG", "ARG", "Аргентина — Примера"),
+    League("MLS", "USA", "США — MLS"),
+    League("LMX", "MEX", "Мексика — Лига MX"),
+    League("J1", "JPN", "Япония — Джей-лига"),
+    League("CSL", "CHN", "Китай — Суперлига"),
 ]}
 
 # внутренние лиги для еврокубков (рейтинг и форма клубов ЛЕ/ЛК); в меню
@@ -55,7 +63,8 @@ EXTRA: Dict[str, League] = {l.code: l for l in [
     League("IRL", "IRL", "Ирландия — Премьер-дивизион"),
 ]}
 # «новый» формат football-data.co.uk: все сезоны лиги в одном файле /new/XXX.csv
-NEW_FORMAT = {"AUT", "DNK", "NOR", "SWE", "SWZ", "POL", "ROU", "FIN", "IRL"}
+NEW_FORMAT = {"AUT", "DNK", "NOR", "SWE", "SWZ", "POL", "ROU", "FIN", "IRL",
+              "BRA", "ARG", "USA", "MEX", "JPN", "CHN"}
 NEW_URL = "https://www.football-data.co.uk/new/{}.csv"
 
 _BY_CSV = {l.csv: l for l in list(LEAGUES.values()) + list(EXTRA.values()) if l.csv}

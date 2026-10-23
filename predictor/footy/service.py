@@ -37,6 +37,8 @@ EXPRESS_COMPS = ("CL", "PL", "PD", "BL1", "SA", "FL1")
 # турниров нет в бесплатном football-data.org — календарь берём из линии
 # The Odds API (2 кредита на запрос, кэш 30 мин), силу команд — из модели ЛЧ
 ODDS_ONLY = ("EL", "ECL")
+# вне Европы: в football-data.org (бесплатно) их нет — календарь тоже из линии
+WORLD = ("BSA", "ARG", "MLS", "LMX", "J1", "CSL")
 # где искать матч из купона: сначала бесплатные календари, еврокубки — потом
 COUPON_COMPS = EXPRESS_COMPS + ("ELC", "DED", "PPL") + ODDS_ONLY
 
@@ -124,7 +126,7 @@ class FootyService:
         hit = self.cache.get(key, 600)
         if hit is not None:
             return hit  # type: ignore[return-value]
-        if competition in ODDS_ONLY:
+        if competition in ODDS_ONLY or competition in WORLD:
             out = self._odds_fixtures(competition, days)
             self.cache.put(key, out)
             return out
@@ -262,8 +264,16 @@ class FootyService:
 
     def _elo_1x2(self, code: str, home: str, away: str, total: float,
                  euro_model=None) -> Optional[dict]:
-        """Второе мнение ClubElo (в итог не входит — проверяется журналом)."""
+        """Второе мнение ClubElo (в итог не входит — проверяется журналом);
+        лиги вне Европы — свой Elo (own_elo.py), ClubElo их не считает."""
+        from . import own_elo
         from .data import clubelo
+        lg = history.league(code)
+        if lg.csv in own_elo.LEAGUES:
+            try:
+                return own_elo.elo_1x2(lg.csv, home, away, total, self.hist_dir)
+            except Exception:
+                return None
         try:
             ce = self.clubelo()
             def cc(name):
