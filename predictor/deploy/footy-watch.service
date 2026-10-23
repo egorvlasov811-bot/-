@@ -1,0 +1,9 @@
+[Unit]
+Description=footy watch: Pari price reached fair for analysed matches (no Odds API credits)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=footy
+WorkingDirectory=/opt/footy/app
+ExecStart=/opt/footy/venv/bin/python -m footy watch

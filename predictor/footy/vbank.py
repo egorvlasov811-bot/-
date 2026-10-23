@@ -20,6 +20,7 @@ picks.grade, банк = старт + выигрыши − ставки. Один
 from __future__ import annotations
 
 import html
+import json
 import os
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
@@ -60,9 +61,11 @@ def connect(path: Optional[str] = None):
 
 def _migrate(db) -> None:
     cols = {r[1] for r in db.execute("PRAGMA table_info(vbank_cands)")}
-    if "sport" not in cols:
-        db.execute("ALTER TABLE vbank_cands ADD COLUMN sport TEXT DEFAULT 'football'")
-        db.commit()
+    for c, t in (("sport", "TEXT DEFAULT 'football'"), ("ref", "TEXT"), ("ts", "TEXT"),
+                 ("alerted", "REAL")):
+        if c not in cols:   # ref — как найти этот исход в линии конторы (для watch)
+            db.execute(f"ALTER TABLE vbank_cands ADD COLUMN {c} {t}")
+    db.commit()
 
 
 def _now() -> datetime:
@@ -139,13 +142,15 @@ def record_football(d: dict, db=None) -> int:
         pa = adjust(r["prob"], grp, seg)
         # повторный разбор (например, за час до матча) обновляет шанс и кэф,
         # пока ставки по кандидату нет — банк видит свежую цену
+        ref = json.dumps({"k": "fb", "g": r["group"], "l": r["label"], "s": r.get("side")},
+                         ensure_ascii=False)
         db.execute("INSERT INTO vbank_cands (day, kickoff, competition, home, away, bet, "
-                   "grp, prob, padj, price, book, ev) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) "
+                   "grp, prob, padj, price, book, ev, ref, ts) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
                    "ON CONFLICT(day, home, away, bet) DO UPDATE SET prob=excluded.prob, "
                    "padj=excluded.padj, price=excluded.price, book=excluded.book, "
-                   "ev=excluded.ev WHERE used=0",
+                   "ev=excluded.ev, ref=excluded.ref, ts=excluded.ts WHERE used=0",
                    (ko[:10], ko, d.get("competition", ""), d["home"], d["away"], bet, grp,
-                    r["prob"], pa, b[1], b[0], pa * b[1] - 1))
+                    r["prob"], pa, b[1], b[0], pa * b[1] - 1, ref, picks._now()))
     db.commit()
     return decide(db)
 
@@ -168,12 +173,15 @@ def record_us(sport: str, v, db=None) -> int:
             continue
         grp = picks.group_of(b.label)
         pa = adjust(b.prob, grp, seg, sport)
+        ref = json.dumps({"k": "us", "sp": sport, "key": list(b.key)})
         db.execute("INSERT INTO vbank_cands (day, kickoff, competition, home, away, bet, grp, "
-                   "sport, prob, padj, price, book, ev) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                   "sport, prob, padj, price, book, ev, ref, ts) "
+                   "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
                    "ON CONFLICT(day, home, away, bet) DO UPDATE SET prob=excluded.prob, "
-                   "padj=excluded.padj, price=excluded.price, ev=excluded.ev WHERE used=0",
+                   "padj=excluded.padj, price=excluded.price, ev=excluded.ev, "
+                   "ref=excluded.ref, ts=excluded.ts WHERE used=0",
                    (g.start[:10], g.start, sport.upper(), g.home, g.away, b.label, grp, sport,
-                    b.prob, pa, price, b.ru_book, pa * price - 1))
+                    b.prob, pa, price, b.ru_book, pa * price - 1, ref, picks._now()))
     db.commit()
     return decide(db)
 

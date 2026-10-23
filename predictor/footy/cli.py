@@ -363,6 +363,31 @@ def cmd_picks(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_watch(args: argparse.Namespace) -> int:
+    """Сигнал «Пари отстала» (таймер каждые 20 минут, без The Odds API)."""
+    _load_dotenv()
+    from . import vbank, watch
+    from .data.rubk import RuBooks
+    db = vbank.connect(args.db)
+    ids = [int(x) for x in os.environ.get("TELEGRAM_ALLOWED_IDS", "")
+           .replace(" ", "").split(",") if x]
+    if args.dry_run or not ids:
+        out = []
+        send, ids = (lambda chat, text: out.append(text)), [0]
+    else:
+        from .tgbot import _http_api
+        api = _http_api(os.environ["TELEGRAM_BOT_TOKEN"])
+        send = lambda chat, text: api("sendMessage", {
+            "chat_id": chat, "text": text, "parse_mode": "HTML",
+            "disable_web_page_preview": True})
+        out = None
+    n = watch.run(db, RuBooks(), send, ids)
+    if out:
+        print("\n\n".join(out))
+    print(f"сигналов: {n}")
+    return 0
+
+
 def cmd_moves(args: argparse.Namespace) -> int:
     _load_dotenv()
     from .data.rubk import RuBooks
@@ -915,6 +940,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--days", type=int, default=None, help="отчёт за последние N дней")
     sp.add_argument("--db", default=None, help="путь к SQLite (деф. footy.db)")
     sp.set_defaults(func=cmd_picks)
+
+    sp = sub.add_parser("watch", parents=[common],
+                        help="сигнал: кэф Пари дорос до честного по разобранным матчам (бесплатно)")
+    sp.add_argument("--dry-run", dest="dry_run", action="store_true")
+    sp.add_argument("--db", default=None)
+    sp.set_defaults(func=cmd_watch)
 
     sp = sub.add_parser("moves", parents=[common],
                         help="снимок линии Пари и движение кэфов с первого снимка (бесплатно)")
