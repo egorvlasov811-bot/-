@@ -41,6 +41,7 @@ HELP = ("⚽ <b>footy</b> — статистический разбор матч
         "(<code>Ливерпуль - Вильярреал: Ливерпуль не проиграет и обе забьют 1.90</code>) — "
         "посчитаю шанс, честный кэф и стоит ли брать (одинар, комбо, экспресс).\n"
         "/bet — записать свою ставку (одинар или экспресс), бот сам проверит итог.\n"
+        "/tip — прогноз капера (вручную): бот покажет его в карточке и посчитает, как капер заходит.\n"
         "/bank — виртуальный банк footy: 5 000 → 100 000 без денег, ставки на выбор бота.\n"
         "/mybets — архив: как заходят мои советы и твои ставки, по рынкам.\n"
         "/moves — куда двигалась линия Пари с утра.\n"
@@ -232,6 +233,16 @@ class Bot:
             self.send(chat, f"📒 Записал купон №{cid}:\n{st_esc(legs)}\n<i>{', '.join(tail)}</i>"
                       + (("\n⚠️ " + st_esc("; ".join(c.errors))) if c.errors else ""))
             return
+        if low.startswith(("/tip", "/кап")):
+            from . import manual_tips as mt, picks
+            body = re.sub(r"^\s*/(tip|кап)\w*(@\w+)?\s*", "", text, flags=re.I)
+            if not body.strip():
+                self.send(chat, st_esc(mt.HELP))
+                return
+            prof, n, errs = mt.record(picks.connect(), body)
+            self.send(chat, f"📝 Записал прогнозов капера {st_esc(prof)}: {n}. Итог проверю сам по счёту."
+                      + (("\n⚠️ " + st_esc("; ".join(errs))) if errs else ""))
+            return
         if low.startswith(("/bank", "/банк")):
             from . import vbank
             db = vbank.connect()
@@ -246,9 +257,9 @@ class Bot:
                 picks.grade(db)
             except Exception as e:
                 print(f"picks grade: {e}")
-            from . import paper
+            from . import paper, manual_tips
             text = picks.render(picks.report(db)) + "\n\n" + \
-                paper.render(db) + "\n\n" + \
+                paper.render(db) + "\n\n" + manual_tips.report(db) + "\n\n" + \
                 picks.render_cards(picks.cards_calibration(db))
             self.send(chat, "<pre>" + st_esc(text) + "</pre>")
             return
@@ -363,6 +374,12 @@ class Bot:
                 d["tips"] = self.service.tips_for(d["home"], d["away"])
             except Exception as e:
                 print(f"tips: {e}")
+        try:   # прогнозы каперов, присланные вручную (/tip)
+            from . import manual_tips, picks as _pk
+            d["manual_tips"] = manual_tips.for_match(_pk.connect(), d["home"], d["away"],
+                                                     d.get("kickoff", ""))
+        except Exception as e:
+            print(f"manual tips: {e}")
         try:   # архив советов: проверим по итогу матча
             from . import picks
             cp = card_picks(d)

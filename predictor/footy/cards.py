@@ -305,6 +305,9 @@ def overview(d: dict) -> List[str]:
                          f"(голы {f['gf10']:.1f}:{f['ga10']:.1f} за {f['n10']})")
     if parts:
         out.append("📈 Форма в чемпионате: " + " · ".join(parts))
+    for t in (d.get("manual_tips") or [])[:3]:
+        out.append(f"📝 Капер {st.esc(t['profile'])}: {st.esc(t['bet'])}"
+                   + (f" {t['price']:g}" if t.get("price") else ""))
     for tip in (d.get("tips") or [])[:2]:
         out.append(f"👥 Каперы: {tip['for']} за «{st.esc(tip['label'])}»"
                    + (f", {tip['against']} против" if tip.get("against") else ""))

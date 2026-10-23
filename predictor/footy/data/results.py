@@ -26,7 +26,7 @@ ESPN_SOCCER = "https://site.api.espn.com/apis/site/v2/sports/soccer/{}/{}"
 # лиги ESPN для футбола, когда API-Football не отдаёт дату (бесплатно — только ±1 день)
 ESPN_LEAGUES = ("uefa.champions", "uefa.europa", "uefa.europa.conf", "eng.1", "eng.2",
                 "esp.1", "ger.1", "ita.1", "fra.1", "ned.1", "por.1", "tur.1", "rus.1",
-                "sco.1", "bel.1")
+                "sco.1", "bel.1", "bra.1", "arg.1", "usa.1", "mex.1", "jpn.1", "chn.1")
 
 
 def _default_get(url: str, params: dict) -> dict:
