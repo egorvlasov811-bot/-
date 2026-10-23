@@ -9,3 +9,4 @@ def _no_ru_books(monkeypatch):
     monkeypatch.setenv("FOOTY_PAPER", "")
     monkeypatch.setenv("FOOTY_BANK", "")
     monkeypatch.setenv("FOOTY_JOURNAL_AUTO", "")
+    monkeypatch.setenv("FOOTY_HIST_ADJ", "")

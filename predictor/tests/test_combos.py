@@ -80,3 +80,14 @@ def test_rotation_blocks_bets_on_rotated_side():
     assert not any(favors(r) == "home" for r in cp["rows"])
     assert any(favors(r) == "home" for r in cp["blocked"])
     assert all(not c["bet"].startswith(("П1", "1X")) for c in cp["combos_all"])
+
+
+def test_hist_prob_from_segments(monkeypatch):
+    from footy import cards
+    monkeypatch.setattr(cards, "_segments", lambda: {
+        ("football", "cards", "55-70"): {"n": 40, "won": 16, "exp": 24, "k": 0.7},
+        ("football", "goals", "55-70"): {"n": 10, "won": 9, "exp": 6, "k": 1.3}})
+    r = {"label": "ТМ 3.5 карт.", "prob": 0.6, "group": "cards"}
+    p, n = cards.hist_prob(r)
+    assert abs(p - 0.42) < 1e-9 and n == 40
+    assert cards.hist_prob({"label": "ТБ 2.5", "prob": 0.6, "group": "goals"}) is None  # мало ставок

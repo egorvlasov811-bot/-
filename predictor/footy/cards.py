@@ -127,6 +127,43 @@ def combo_favors(code: str) -> Optional[str]:
     return {"П1": "home", "1X": "home", "П2": "away", "X2": "away"}.get(head)
 
 
+HIST_MIN_N = 30          # столько рассчитанных ставок в сегменте, чтобы ему верить
+_HIST = {"t": 0.0, "seg": {}}
+
+
+def _segments() -> dict:
+    """Сегменты обучения банка (рынок × шанс), кэш 10 минут."""
+    import os
+    import time
+    if not os.environ.get("FOOTY_HIST_ADJ", "1"):
+        return {}
+    if time.time() - _HIST["t"] > 600:
+        try:
+            from . import picks, vbank
+            _HIST["seg"] = vbank.learn(picks.connect())
+        except Exception:
+            _HIST["seg"] = {}
+        _HIST["t"] = time.time()
+    return _HIST["seg"]
+
+
+def hist_prob(r: dict) -> Optional[tuple]:
+    """(шанс с поправкой по нашей истории, n) — если в сегменте 30+ ставок и
+    поправка заметная (от 3%), иначе None."""
+    from .picks import group_of
+    from .vbank import bucket
+    s = _segments().get(("football", group_of(bet_name(r["label"], r.get("side"))),
+                         bucket(r["prob"])))
+    if not s or s["n"] < HIST_MIN_N or abs(s["k"] - 1) < 0.03:
+        return None
+    return min(0.97, r["prob"] * s["k"]), s["n"]
+
+
+def _hist_txt(r: dict) -> str:
+    h = hist_prob(r)
+    return f" · по нашей истории {h[0] * 100:.0f}% ({h[1]} ставок)" if h else ""
+
+
 def card_picks(d: dict) -> dict:
     """Что советует карточка матча: VALUE (кэф не ниже порога), LEAN (склоняюсь,
     нужен кэф от …), иначе PASS. Есть линия Пари/Фонбета/Марафона — VALUE
@@ -153,7 +190,9 @@ def card_picks(d: dict) -> dict:
     # перевес побольше и не больше одной ставки; основные рынки — первыми
     good = [r for r in rows if price(r) and r["prob"] >= MIN_PROB and _agrees(r)
             and r["prob"] * price(r) - 1 >= (PROP_MIN_EV if is_prop(r) else MIN_EV)
-            and (not is_prop(r) or r["prob"] >= PROP_MIN_PROB)]
+            and (not is_prop(r) or r["prob"] >= PROP_MIN_PROB)
+            # по нашей истории в этом сегменте ставка в минусе — не VALUE
+            and (hist_prob(r) is None or hist_prob(r)[0] * price(r) >= 1.0)]
     good.sort(key=lambda r: (is_prop(r), -(r["prob"] * price(r))))
     props_ok = [r for r in good if is_prop(r)][:1]
     good = ([r for r in good if not is_prop(r)] + props_ok)[:3 if has_ru else 2]
@@ -299,7 +338,7 @@ def match_card(d: dict) -> str:
         loss = f" ({(r['prob'] * x - 1) * 100:+.0f}%)" if x and not ok else ""
         return [f"{icon} <b>{title}: {st.esc(bet_name(r['label'], r.get('side')))}</b>"
                 + (" ✅" if ok else ""),
-                f"<i>шанс {pct_range(r)} · оценка footy {consensus(r) * 100:.0f}% · "
+                f"<i>шанс {pct_range(r)} · оценка footy {consensus(r) * 100:.0f}%{_hist_txt(r)} · "
                 f"брать от {min_price(r['prob']):.2f}{where}{loss}</i>"]
     rec, likely = cp.get("recommended"), cp.get("likely")
     if likely is not None or rec is not None:
@@ -321,7 +360,8 @@ def match_card(d: dict) -> str:
             b, x = _ru_best(r)
             lines.append(f"✅ <b>VALUE · {name} {_price(x)}</b> <i>{RU_NAMES.get(b, b)}</i>"
                          + _move(r, b))
-            lines.append(f"<i>шанс {pct_range(r)} · брать от {mp:.2f} · {_ru_line(r, mp)}</i>")
+            lines.append(f"<i>шанс {pct_range(r)}{_hist_txt(r)} · брать от {mp:.2f} · "
+                         f"{_ru_line(r, mp)}</i>")
         else:
             lines.append(f"✅ <b>VALUE · {name} {_price(r['best'])}</b>")
             lines.append(f"<i>шанс {pct_range(r)} · брать от {mp:.2f}</i>")
@@ -331,7 +371,7 @@ def match_card(d: dict) -> str:
         tail = _ru_line(r, mp) if r.get("ru") else "сверь кэф в своей конторе"
         if r.get("ru"):
             tail += " — ниже порога, ждём" if max(r["ru"].values()) < mp else ""
-        lines.append(f"<i>шанс {pct_range(r)} · {tail}</i>")
+        lines.append(f"<i>шанс {pct_range(r)}{_hist_txt(r)} · {tail}</i>")
     if not good and not picked:
         lines.append("❌ <b>PASS</b>")
         lines.append("<i>перевеса нет ни в одном исходе</i>")
