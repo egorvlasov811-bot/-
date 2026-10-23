@@ -265,9 +265,16 @@ def settle_football(bet: str, home: str, away: str, st: dict) -> Optional[float]
 
 
 def settle_us(bet: str, home: str, away: str, hg: int, ag: int) -> Optional[float]:
-    """НХЛ/НБА: «Победа X (с ОТ)», «Фора X +1.5», «ТБ 5.5», П1/П2."""
+    """НХЛ/НБА: «Победа X (с ОТ)», «Фора X +1.5», «ТБ 5.5», П1/П2,
+    «X не проиграет», комбо через «и» («Детройт не проиграет и ТБ 5.5»)."""
     from .coupon import team_score
     t = bet.strip()
+    parts = re.split(r"\s+и\s+|\s+\+\s+", t)
+    if len(parts) > 1:
+        rs = [settle_us(x, home, away, hg, ag) for x in parts]
+        if 0.0 in rs:
+            return 0.0
+        return None if None in rs else min(rs)
     m = re.match(r"^(ТБ|ТМ)\s*\(?\s*" + NUM, t, re.I)
     if m:
         return _line_outcome(hg + ag, _f(m.group(2)), m.group(1).upper() == "ТБ")
@@ -294,6 +301,13 @@ def settle_us(bet: str, home: str, away: str, hg: int, ag: int) -> Optional[floa
         h = _f(m.group(2).replace(" ", ""))
         diff = hg - ag if s == "home" else ag - hg
         return _line_outcome(diff, -h, True)
+    m = re.match(r"^(.+?)\s+не проиграет$", t, re.I)
+    if m:   # двойной шанс в основное время: по итоговому счёту ясно не всегда
+        s = side(m.group(1))
+        if s is None:
+            return None
+        diff = hg - ag if s == "home" else ag - hg
+        return 1.0 if diff > 0 else 0.0 if diff < -1 else None   # −1 мог быть ОТ
     m = re.match(r"^(?:победа|п)\s*(.+?)(?:\s*\(с ОТ\))?$", t, re.I)
     if m:
         s = {"1": "home", "2": "away"}.get(m.group(1).strip()) or side(m.group(1))
@@ -458,7 +472,8 @@ def report(db, days: Optional[int] = None, since: Optional[str] = None) -> dict:
     out: Dict[str, dict] = {"since": since}
     for src in ("footy", "user"):
         rows = db.execute("SELECT * FROM picks WHERE source=?" + cond, [src, *args]).fetchall()
-        singles = rows if src == "footy" else \
+        # комбо карточки считаем отдельно (COMBO), в «всего» — только одинары
+        singles = [r for r in rows if r["status"] != "COMBO"] if src == "footy" else \
             [r for r in rows if r["coupon_id"] is None or
              db.execute("SELECT COUNT(*) FROM picks WHERE coupon_id=?", (r["coupon_id"],)).fetchone()[0] == 1]
         by = {}
@@ -470,7 +485,10 @@ def report(db, days: Optional[int] = None, since: Optional[str] = None) -> dict:
               "pending": sum(1 for r in rows if r["result"] is None)}
         if src == "footy":
             st["by_status"] = {s: _stats([r for r in rows if r["status"] == s])
-                               for s in ("VALUE", "LEAN")}
+                               for s in ("VALUE", "LEAN", "COMBO")}
+            st["by_prob"] = {k: _stats([r for r in singles if r["prob"] is not None and f(r["prob"])])
+                             for k, f in (("от 55%", lambda p: p >= 0.55),
+                                          ("ниже 55%", lambda p: p < 0.55))}
         out[src] = st
     cs = db.execute("SELECT c.*, (SELECT COUNT(*) FROM picks p WHERE p.coupon_id=c.id) AS legs, "
                     "(SELECT MIN(substr(kickoff,1,10)) FROM picks p WHERE p.coupon_id=c.id) AS day "
@@ -511,9 +529,12 @@ def render(rep: dict) -> str:
     out = ["📒 Архив прогнозов" + (f" с {rep['since']}" if rep.get("since") else "")]
     f = rep["footy"]
     out += ["", "Советы footy (одинары):", "  " + _line("всего", f["all"])]
-    for s in ("VALUE", "LEAN"):
+    for s in ("VALUE", "LEAN", "COMBO"):
         if f["by_status"][s].get("n"):
             out.append("  " + _line(s, f["by_status"][s]))
+    for k, s in (f.get("by_prob") or {}).items():
+        if s.get("n"):
+            out.append("  " + _line(f"шанс {k}", s))
     for g, s in f["by_group"].items():
         out.append("  " + _line(GROUP_RU[g], s))
     if f["all"].get("brier") is not None:

@@ -355,7 +355,8 @@ class Bot:
                 print(f"tips: {e}")
         try:   # архив советов: проверим по итогу матча
             from . import picks
-            picks.record_card(picks.connect(), d, card_picks(d)["picks"])
+            cp = card_picks(d)
+            picks.record_card(picks.connect(), d, cp["picks"] + cp["combos"])
         except Exception as e:
             print(f"picks: {e}")
         self.send(chat, match_card(d),

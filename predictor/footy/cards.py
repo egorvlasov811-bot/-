@@ -123,7 +123,8 @@ def card_picks(d: dict) -> dict:
     # карточки/угловые — слабый рынок с поправкой на правила подсчёта: им нужен
     # перевес побольше и не больше одной ставки; основные рынки — первыми
     good = [r for r in rows if price(r) and r["prob"] >= MIN_PROB and _agrees(r)
-            and r["prob"] * price(r) - 1 >= (PROP_MIN_EV if is_prop(r) else MIN_EV)]
+            and r["prob"] * price(r) - 1 >= (PROP_MIN_EV if is_prop(r) else MIN_EV)
+            and (not is_prop(r) or r["prob"] >= PROP_MIN_PROB)]
     good.sort(key=lambda r: (is_prop(r), -(r["prob"] * price(r))))
     props_ok = [r for r in good if is_prop(r)][:1]
     good = ([r for r in good if not is_prop(r)] + props_ok)[:3 if has_ru else 2]
@@ -163,11 +164,22 @@ def card_picks(d: dict) -> dict:
     likely_c = [r for r in rows if not is_prop(r) and 0.6 <= r["prob"] <= 0.88]
     likely = max(likely_c, key=lambda r: r["prob"]) if likely_c else None
     return {"rows": rows, "has_ru": has_ru, "price": price, "cheap": cheap, "recommended": rec,
-            "likely": likely,
+            "likely": likely, "combos": _combos(d),
             "picks": [item(r, "VALUE") for r in good] + [item(r, "LEAN") for r in picked]}
 
 
 PROP_MIN_EV = 0.05
+
+
+def _combos(d: dict) -> list:
+    from .combos import suggest
+    try:
+        return suggest(d)
+    except Exception:       # комбо — дополнение, карточка без него всё равно нужна
+        return []
+# хвосты карточек (ЖК ТМ 2.5 по 2.6–3.2) — линия там достроена, а не дана
+# Pinnacle; 22.10 такие «VALUE» с шансом < 45% зашли 2 из 7. Только от 50%.
+PROP_MIN_PROB = 0.50
 
 
 def consensus(r: dict) -> float:
@@ -254,6 +266,10 @@ def match_card(d: dict) -> str:
         lines += outcome_lines("🎯", "Самый вероятный", likely)
     if rec is not None and (likely is None or rec["label"] != likely["label"]):
         lines += outcome_lines("💡", "Ближе всего к честной цене", rec)
+    from .combos import lines as combo_lines
+    cl = combo_lines(d, cp.get("combos") or [])
+    if cl:
+        lines += [""] + cl
     if good or picked:
         lines.append("")
     for p in good:
