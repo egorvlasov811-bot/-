@@ -43,3 +43,15 @@ def test_no_alert_after_kickoff(tmp_path):
     db = _db(tmp_path)
     late = datetime(2026, 10, 23, 18, 50, tzinfo=timezone.utc)
     assert watch.scan(db, RB(2.0), late) == []
+
+
+def test_drift_raises_bar_when_pari_moved_against(tmp_path):
+    db = _db(tmp_path)
+    ref = {"k": "fb", "g": "1x2", "l": "П1 Алавес", "s": "home"}
+    q0 = watch.implied({"1x2": {"home": 1.70, "draw": 3.5, "away": 5.0}}, ref)
+    db.execute("UPDATE vbank_cands SET q0=?, qbook='pari'", (q0,))
+    db.commit()
+    # Пари подняла П1 до 1.76, потому что рынок ушёл против хозяев: с поправкой порог выше
+    assert watch.scan(db, RB(1.76), NOW) == []
+    hits = watch.scan(db, RB(1.95), NOW)
+    assert hits and hits[0]["drift"] < 0 and hits[0]["need"] > 1.75

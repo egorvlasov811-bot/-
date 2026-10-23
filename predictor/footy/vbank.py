@@ -62,7 +62,7 @@ def connect(path: Optional[str] = None):
 def _migrate(db) -> None:
     cols = {r[1] for r in db.execute("PRAGMA table_info(vbank_cands)")}
     for c, t in (("sport", "TEXT DEFAULT 'football'"), ("ref", "TEXT"), ("ts", "TEXT"),
-                 ("alerted", "REAL")):
+                 ("alerted", "REAL"), ("q0", "REAL"), ("qbook", "TEXT")):
         if c not in cols:   # ref — как найти этот исход в линии конторы (для watch)
             db.execute(f"ALTER TABLE vbank_cands ADD COLUMN {c} {t}")
     db.commit()
@@ -142,15 +142,18 @@ def record_football(d: dict, db=None) -> int:
         pa = adjust(consensus(r), grp, seg)     # оценка footy (веса по журналу) + обучение
         # повторный разбор (например, за час до матча) обновляет шанс и кэф,
         # пока ставки по кандидату нет — банк видит свежую цену
-        ref = json.dumps({"k": "fb", "g": r["group"], "l": r["label"], "s": r.get("side")},
-                         ensure_ascii=False)
+        refd = {"k": "fb", "g": r["group"], "l": r["label"], "s": r.get("side")}
+        ref = json.dumps(refd, ensure_ascii=False)
+        q0, qb = _q0(d.get("ru_odds") or {}, refd)
         db.execute("INSERT INTO vbank_cands (day, kickoff, competition, home, away, bet, "
-                   "grp, prob, padj, price, book, ev, ref, ts) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                   "grp, prob, padj, price, book, ev, ref, ts, q0, qbook) "
+                   "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
                    "ON CONFLICT(day, home, away, bet) DO UPDATE SET prob=excluded.prob, "
                    "padj=excluded.padj, price=excluded.price, book=excluded.book, "
-                   "ev=excluded.ev, ref=excluded.ref, ts=excluded.ts WHERE used=0",
+                   "ev=excluded.ev, ref=excluded.ref, ts=excluded.ts, q0=excluded.q0, "
+                   "qbook=excluded.qbook WHERE used=0",
                    (ko[:10], ko, d.get("competition", ""), d["home"], d["away"], bet, grp,
-                    r["prob"], pa, b[1], b[0], pa * b[1] - 1, ref, picks._now()))
+                    consensus(r), pa, b[1], b[0], pa * b[1] - 1, ref, picks._now(), q0, qb))
     for c in cp.get("combos_all") or []:      # комбо с кэфом Марафона
         if not c.get("price") or not (P_LO <= c["prob"] <= P_HI):
             continue
@@ -185,17 +188,31 @@ def record_us(sport: str, v, db=None) -> int:
             continue
         grp = picks.group_of(b.label)
         pa = adjust(b.prob, grp, seg, sport)
-        ref = json.dumps({"k": "us", "sp": sport, "key": list(b.key)})
+        refd = {"k": "us", "sp": sport, "key": list(b.key)}
+        ref = json.dumps(refd)
+        q0, qb = _q0(getattr(v, "ru_odds", None) or {}, refd)
         db.execute("INSERT INTO vbank_cands (day, kickoff, competition, home, away, bet, grp, "
-                   "sport, prob, padj, price, book, ev, ref, ts) "
-                   "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                   "sport, prob, padj, price, book, ev, ref, ts, q0, qbook) "
+                   "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
                    "ON CONFLICT(day, home, away, bet) DO UPDATE SET prob=excluded.prob, "
                    "padj=excluded.padj, price=excluded.price, ev=excluded.ev, "
-                   "ref=excluded.ref, ts=excluded.ts WHERE used=0",
+                   "ref=excluded.ref, ts=excluded.ts, q0=excluded.q0, qbook=excluded.qbook "
+                   "WHERE used=0",
                    (g.start[:10], g.start, sport.upper(), g.home, g.away, b.label, grp, sport,
-                    b.prob, pa, price, b.ru_book, pa * price - 1, ref, picks._now()))
+                    b.prob, pa, price, b.ru_book, pa * price - 1, ref, picks._now(), q0, qb))
     db.commit()
     return decide(db)
+
+
+def _q0(ru_odds: dict, ref: dict):
+    """Вероятность исхода по линии Пари (иначе Фонбета) на момент разбора."""
+    from .watch import implied
+    for book in ("pari", "fonbet"):
+        if book in ru_odds:
+            q = implied(ru_odds[book], ref)
+            if q is not None:
+                return q, book
+    return None, None
 
 
 def _has_bet(db, home: str, away: str, day: str) -> bool:

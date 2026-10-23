@@ -40,6 +40,7 @@ def attach(v, sport: str, rubooks=None) -> int:
         rubooks = RuBooks(books=["pari", "fonbet"])
     g = v.game
     prices = rubooks.us_prices(sport, g.home, g.away, g.start)
+    v.ru_odds = prices      # для поправки на движение линии (watch)
     n = 0
     for b in v.bets:
         best = None

@@ -22,6 +22,53 @@ MIN_LEFT_MIN = 15
 REALERT_STEP = 0.05          # повторный сигнал, если кэф вырос ещё на 0.05
 
 
+DRIFT_K = 0.8     # доля движения линии Пари, на которую сдвигаем честный шанс
+
+
+def _pair(a, b) -> Optional[float]:
+    return (1 / a) / (1 / a + 1 / b) if a and b else None
+
+
+def implied(odds: dict, ref: dict) -> Optional[float]:
+    """Вероятность исхода по линии конторы без маржи (для поправки на движение)."""
+    k = ref.get("k")
+    if k == "fb":
+        from .data.rubk import price_for
+        g, lab, side = ref["g"], ref["l"], ref.get("s")
+        if g in ("1x2", "dc"):
+            x = odds.get("1x2") or {}
+            if not all(x.get(t) for t in ("home", "draw", "away")):
+                return None
+            tot = sum(1 / x[t] for t in ("home", "draw", "away"))
+            q = {t: (1 / x[t]) / tot for t in ("home", "draw", "away")}
+            if g == "1x2":
+                return q["draw"] if lab == "Ничья" else q["home"] if lab.startswith("П1") else q["away"]
+            return {"1X": q["home"] + q["draw"], "12": q["home"] + q["away"],
+                    "X2": q["draw"] + q["away"]}.get(lab)
+        if g == "btts":
+            other = lab.replace("да", "нет") if lab.endswith("да") else lab.replace("нет", "да")
+        elif lab.startswith(("ТБ", "ИТБ")):
+            other = lab.replace("ТБ", "ТМ", 1)
+        elif lab.startswith(("ТМ", "ИТМ")):
+            other = lab.replace("ТМ", "ТБ", 1)
+        else:
+            return None
+        return _pair(price_for(odds, g, lab, side), price_for(odds, g, other, side))
+    if k == "us":
+        from .us_ru import _price
+        key = tuple(ref["key"])
+        if key[0] == "ml":
+            comp = ("ml", "away" if key[1] == "home" else "home")
+        elif key[0] == "totals":
+            comp = ("totals", "under" if key[1] == "over" else "over", key[2])
+        elif key[0] == "spreads":
+            comp = ("spreads", "away" if key[1] == "home" else "home", f"{-float(key[2]):g}")
+        else:
+            return None
+        return _pair(_price(odds, key), _price(odds, comp))
+    return None
+
+
 def fresh_price(rubooks, row) -> Optional[tuple]:
     """(контора, кэф) по исходу кандидата из свежей линии."""
     ref = json.loads(row["ref"] or "{}")
@@ -39,7 +86,12 @@ def fresh_price(rubooks, row) -> Optional[tuple]:
     else:
         return None
     xs = [x for x in xs if x[1]]
-    return max(xs, key=lambda x: x[1]) if xs else None
+    if not xs:
+        return None
+    book, x = max(xs, key=lambda x: x[1])
+    qb = row["qbook"] if "qbook" in row.keys() else None
+    q = implied(odds.get(qb) or {}, ref) if ref.get("k") in ("fb", "us") and qb else None
+    return book, x, q
 
 
 def scan(db, rubooks, now: Optional[datetime] = None) -> List[dict]:
@@ -59,13 +111,18 @@ def scan(db, rubooks, now: Optional[datetime] = None) -> List[dict]:
             continue
         if not fp:
             continue
-        book, x = fp
-        db.execute("UPDATE vbank_cands SET price=?, book=?, ev=padj*?-1 WHERE rowid=? AND used=0",
-                   (x, book, x, r["rowid"]))
-        need = min_price(r["prob"])
+        book, x, q = fp
+        # линия Пари сдвинулась с разбора — сдвигаем и честный шанс (рынок
+        # двигается вместе; без этого «кэф вырос» часто = рынок ушёл против)
+        drift = DRIFT_K * (q - r["q0"]) if q is not None and r["q0"] is not None else 0.0
+        p = min(0.97, max(0.03, r["prob"] + drift))
+        db.execute("UPDATE vbank_cands SET price=?, book=?, ev=(padj+?)*?-1 WHERE rowid=? AND used=0",
+                   (x, book, drift, x, r["rowid"]))
+        need = min_price(p)
         if x >= need and (r["alerted"] is None or x >= r["alerted"] + REALERT_STEP):
             db.execute("UPDATE vbank_cands SET alerted=? WHERE rowid=?", (x, r["rowid"]))
-            hits.append({**dict(r), "now": x, "book": book, "need": need, "was": r["price"]})
+            hits.append({**dict(r), "prob": p, "drift": drift, "now": x, "book": book,
+                         "need": need, "was": r["price"]})
     db.commit()
     return hits
 
@@ -80,7 +137,9 @@ def render(hits: Sequence[dict]) -> str:
                    f"({st.msk(h['kickoff'])} МСК): <b>{st.esc(h['bet'])}</b> — "
                    f"{names.get(h['book'], h['book'])} <b>{h['now']:.2f}</b>"
                    + (f" (было {h['was']:.2f})" if h.get("was") and h["was"] != h["now"] else "")
-                   + f", брать от {h['need']:.2f}, шанс {h['prob'] * 100:.0f}%")
+                   + f", брать от {h['need']:.2f}, шанс {h['prob'] * 100:.0f}%"
+                   + (f" (с поправкой на линию {h['drift'] * 100:+.0f} п.п.)"
+                      if abs(h.get("drift") or 0) >= 0.005 else ""))
     out.append(f"<i>шанс посчитан при разборе (последний: {hits[-1]['ts'][11:16] if hits[-1].get('ts') else '?'} UTC). "
                "Открой матч в боте перед ставкой — он обновит линию Pinnacle: "
                "контора могла поднять кэф, потому что рынок ушёл в другую сторону.</i>")
