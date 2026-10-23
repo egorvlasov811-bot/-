@@ -338,6 +338,9 @@ def cmd_picks(args: argparse.Namespace) -> int:
         print(f"Рассчитано: {picks.grade(db)}")
     elif args.action == "cards":
         print(picks.render_cards(picks.cards_calibration(db)))
+    elif args.action == "paper":
+        from . import paper
+        print(paper.render(paper.connect(args.db)))
     elif args.action == "user":
         text = args.text if args.text else sys.stdin.read()
         cid, c = picks.record_user(db, text)
@@ -902,7 +905,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("picks", parents=[common],
                         help="архив советов и ставок: report / grade / cards / user / add")
-    sp.add_argument("action", choices=["report", "grade", "cards", "user", "add"])
+    sp.add_argument("action", choices=["report", "grade", "cards", "user", "add", "paper"])
     sp.add_argument("--text", default=None, help="ставка: «Команда - Команда: ставка кэф»")
     sp.add_argument("--prob", type=float, default=None)
     sp.add_argument("--kickoff", default="", help="ISO-время или дата матча")

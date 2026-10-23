@@ -470,10 +470,10 @@ def report(db, days: Optional[int] = None, since: Optional[str] = None) -> dict:
         since = since or (datetime.now(timezone.utc) - timedelta(days=days)).date().isoformat()
         cond, args = " AND substr(kickoff,1,10) >= ?", [since]
     out: Dict[str, dict] = {"since": since}
-    for src in ("footy", "user"):
+    for src in ("footy", "paper", "user"):
         rows = db.execute("SELECT * FROM picks WHERE source=?" + cond, [src, *args]).fetchall()
         # комбо карточки считаем отдельно (COMBO), в «всего» — только одинары
-        singles = [r for r in rows if r["status"] != "COMBO"] if src == "footy" else \
+        singles = [r for r in rows if r["status"] != "COMBO"] if src != "user" else \
             [r for r in rows if r["coupon_id"] is None or
              db.execute("SELECT COUNT(*) FROM picks WHERE coupon_id=?", (r["coupon_id"],)).fetchone()[0] == 1]
         by = {}
@@ -483,9 +483,9 @@ def report(db, days: Optional[int] = None, since: Optional[str] = None) -> dict:
                 by[g] = s
         st = {"all": _stats(singles), "legs": _stats(rows), "by_group": by,
               "pending": sum(1 for r in rows if r["result"] is None)}
-        if src == "footy":
+        if src != "user":
             st["by_status"] = {s: _stats([r for r in rows if r["status"] == s])
-                               for s in ("VALUE", "LEAN", "COMBO")}
+                               for s in ("VALUE", "LEAN", "COMBO", "TOP", "PRICE")}
             st["by_prob"] = {k: _stats([r for r in singles if r["prob"] is not None and f(r["prob"])])
                              for k, f in (("от 55%", lambda p: p >= 0.55),
                                           ("ниже 55%", lambda p: p < 0.55))}

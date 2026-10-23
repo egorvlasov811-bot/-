@@ -238,7 +238,9 @@ class Bot:
                 picks.grade(db)
             except Exception as e:
                 print(f"picks grade: {e}")
+            from . import paper
             text = picks.render(picks.report(db)) + "\n\n" + \
+                paper.render(db) + "\n\n" + \
                 picks.render_cards(picks.cards_calibration(db))
             self.send(chat, "<pre>" + st_esc(text) + "</pre>")
             return

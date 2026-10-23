@@ -262,6 +262,11 @@ class BasketballService:
         priced = [b for b in v.bets if b.best]
         if priced:
             v.likely = max(priced, key=lambda b: b.prob)
+        try:   # бумажная ставка footy (без кредитов)
+            from . import paper
+            paper.record_us("basketball", v)
+        except Exception as e:
+            print(f"paper: {e}")
         return v
 
 

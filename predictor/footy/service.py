@@ -688,6 +688,12 @@ class FootyService:
                 notes.append(f"Линии Пари/Фонбета недоступны ({type(e).__name__}).")
         d["verdict"] = _verdict(d)
         self.cache.put(key, d)
+        if with_odds and d.get("basis") == "market":
+            try:   # бумажная ставка footy по каждому разобранному матчу (без кредитов)
+                from . import paper
+                paper.record_football(d)
+            except Exception as e:
+                print(f"paper: {e}")
         return d
 
     def express(self, competitions: Sequence[str], hours: float = 48.0,

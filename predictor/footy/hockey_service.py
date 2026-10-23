@@ -232,6 +232,11 @@ class HockeyService:
         if priced:
             v.likely = max(priced, key=lambda b: b.prob)
         v.per_book = e.per_book  # type: ignore[attr-defined]
+        try:   # бумажная ставка footy (без кредитов)
+            from . import paper
+            paper.record_us("hockey", v)
+        except Exception as e:
+            print(f"paper: {e}")
         return v
 
 
