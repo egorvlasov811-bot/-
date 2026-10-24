@@ -407,6 +407,25 @@ def cmd_watch(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_backup(args: argparse.Namespace) -> int:
+    """Зашифрованная версионная копия базы + проверка восстановлением."""
+    _load_dotenv()
+    from . import backup
+    from .journal import DEFAULT_DB
+    if args.verify:
+        res = backup.verify(args.verify, os.environ.get("FOOTY_BACKUP_KEY", ""), args.db)
+        print(backup.render(res))
+        return 0 if res.get("ok") else 1
+    ids = [int(x) for x in os.environ.get("TELEGRAM_ALLOWED_IDS", "")
+           .replace(" ", "").split(",") if x]
+    notify = None
+    if ids and os.environ.get("TELEGRAM_BOT_TOKEN"):
+        from .tgbot import _http_api
+        api = _http_api(os.environ["TELEGRAM_BOT_TOKEN"])
+        notify = lambda text: api("sendMessage", {"chat_id": ids[0], "text": text})
+    return backup.run(args.db or DEFAULT_DB, args.dir or backup.DIR, notify)
+
+
 def cmd_moves(args: argparse.Namespace) -> int:
     _load_dotenv()
     from .data.rubk import RuBooks
@@ -979,6 +998,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--dry-run", dest="dry_run", action="store_true")
     sp.add_argument("--db", default=None)
     sp.set_defaults(func=cmd_watch)
+
+    sp = sub.add_parser("backup", parents=[common],
+                        help="зашифрованная копия footy.db с проверкой восстановлением")
+    sp.add_argument("--db", default=None)
+    sp.add_argument("--dir", default=None, help="куда класть копии (деф. /opt/footy/backups)")
+    sp.add_argument("--verify", default=None, help="только проверить готовую копию")
+    sp.set_defaults(func=cmd_backup)
 
     sp = sub.add_parser("moves", parents=[common],
                         help="снимок линии Пари и движение кэфов с первого снимка (бесплатно)")

@@ -11,7 +11,7 @@ ssh "$HOST" 'set -e
     apt-get update -qq && DEBIAN_FRONTEND=noninteractive \
       apt-get install -y -qq rsync python3-venv >/dev/null; }
   id footy >/dev/null 2>&1 || useradd --system --home /opt/footy --shell /usr/sbin/nologin footy
-  mkdir -p /opt/footy/app'
+  mkdir -p /opt/footy/app /opt/footy/backups'
 
 rsync -az --delete \
   --exclude '.venv' --exclude '__pycache__' --exclude '.pytest_cache' \
@@ -49,6 +49,9 @@ ssh "$HOST" 'set -e
   systemctl enable -q --now footy-watch.timer
   # НХЛ: один снимок линии перед играми (~3 кредита в день, разрешено 24.10)
   systemctl enable -q --now footy-nhl.timer
+  # бэкап базы: шифрованные версии + проверка восстановлением (Mac забирает сам)
+  chmod 700 /opt/footy/backups
+  systemctl enable -q --now footy-backup.timer
   sleep 2
   systemctl --no-pager --lines=0 status footy-bot footy-web | grep -E "●|Active"'
 echo "Готово. Веб: ssh -L 8050:127.0.0.1:8050 $HOST  ->  http://127.0.0.1:8050"

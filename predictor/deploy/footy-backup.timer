@@ -1,0 +1,9 @@
+[Unit]
+Description=footy backup daily 05:30 UTC (before the morning digest)
+
+[Timer]
+OnCalendar=*-*-* 05:30:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target
