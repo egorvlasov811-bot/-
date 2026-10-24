@@ -85,9 +85,11 @@ def record(db: sqlite3.Connection, v, now: Optional[datetime] = None) -> Optiona
         db.execute("INSERT INTO nhl_lines (snapshot_id, game_id, market, side, point, fair, "
                    "best, ru) VALUES (?,?,?,?,?,?,?,?)",
                    (sid, g.id, *_key(b), b.prob, b.best, getattr(b, "ru", None)))
-    for b, c in v.picks:
+    for b, c in v.picks:      # цена — та, по которой советовали (Пари, иначе зарубежная)
+        pr = getattr(b, "pick_price", None) or b.best
         db.execute("INSERT INTO nhl_picks VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                   (sid, g.id, b.label, *_key(b), b.best, b.prob, b.model, b.ev, c))
+                   (sid, g.id, b.label, *_key(b), pr, b.prob, b.model,
+                    b.prob * pr - 1 if pr else None, c))
     db.commit()
     return sid
 
@@ -205,7 +207,9 @@ def report(db: sqlite3.Connection) -> dict:
             continue
         r = p["price"] - 1 if won else -1.0
         pnl.append(r)
-        c = "средняя" if (p["confidence"] or "").startswith("средняя") else "низкая"
+        cf0 = p["confidence"] or ""
+        c = "средняя" if cf0.startswith("средняя") else "можно (маржа)" if \
+            cf0.startswith("можно") else "низкая"
         by_conf.setdefault(c, []).append(r)
         cf = _closing(db, p["game_id"], p["start"], p["taken_at"],
                       (p["market"], p["side"], p["point"]))

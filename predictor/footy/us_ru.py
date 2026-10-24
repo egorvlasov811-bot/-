@@ -72,6 +72,43 @@ def attach(v, sport: str, rubooks=None) -> int:
     return n
 
 
+PLAYABLE_EV = -0.02      # 🟡 «можно»: Пари ниже честного не больше чем на 2% (её маржа)
+PLAYABLE_PROB = 0.55
+
+
+def repick(v, conf_of, min_ev: float = 0.01, min_prob: float = 0.35,
+           slack: float = 0.03) -> bool:
+    """Совет по кэфу Пари/Фонбета — там, где ставит пользователь. Зарубежные
+    цены (coolbet и т.п.) остаются справкой в v.foreign_picks.
+      ✅ кэф конторы даёт ≥ min_ev к честному шансу (Pinnacle / подогнанная модель);
+      🟡 шанс ≥ 55%, кэф ниже честного не больше чем на 2% — играбельно, если
+         всё равно ставишь (маржа Пари), только одинаром.
+    Модель не должна быть против (≥ шанс − slack). False — линии Пари нет."""
+    if not any(getattr(b, "ru", None) for b in v.bets):
+        return False
+    v.foreign_picks = list(v.picks)
+    good, ok = [], []
+    for b in v.bets:
+        if not b.ru or not sharp(v, b):
+            continue
+        if b.model is not None and b.model < b.prob - slack:
+            continue
+        ev = b.prob * b.ru - 1
+        b.pick_price, b.pick_book = b.ru, b.ru_book
+        if ev >= min_ev and b.prob >= min_prob:
+            good.append((b, conf_of(b, ev)))
+        elif ev >= PLAYABLE_EV and PLAYABLE_PROB <= b.prob <= 0.9:
+            ok.append((b, "можно (маржа Пари)"))
+    good.sort(key=lambda x: -(x[0].prob * x[0].ru))
+    ok.sort(key=lambda x: -(x[0].prob * x[0].ru))
+    v.picks = good[:2] + ([] if good else ok[:2])
+    priced = [b for b in v.bets if b.ru and sharp(v, b) and 0.5 <= b.prob <= 0.9]
+    if priced:
+        v.likely = max(priced, key=lambda b: b.prob)
+        v.likely.pick_price, v.likely.pick_book = v.likely.ru, v.likely.ru_book
+    return True
+
+
 def lines(v) -> List[str]:
     from . import style as st
     from .value import min_price

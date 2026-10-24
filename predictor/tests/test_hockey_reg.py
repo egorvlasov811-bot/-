@@ -120,3 +120,26 @@ def test_fit_integer_total_line_excludes_push():
     assert abs(hk.over_ratio(mat, 6.0, with_ot=True) - 0.48) < 1e-3
     assert hk.over_line(mat, 6.0, with_ot=True) < 0.45     # без возврата шанс ниже
     assert 5.0 < lh + la < 6.5
+
+
+def test_repick_uses_pari_price_and_playable_tier():
+    from types import SimpleNamespace as NS
+    from footy import us_ru
+    from footy.hockey_service import HBet, bet_verdict
+    pin = {"pinnacle": {"totals": {"6.5": {"over": 2.1, "under": 1.8}},
+                        "ml": {"home": 1.75, "away": 2.2}}}
+    foreign = HBet("ТБ 6.5", 0.48, 2.15, 2.0, 0.5, ("totals", "over", "6.5"))   # coolbet
+    ml = HBet("Победа A (с ОТ)", 0.55, 1.85, 1.8, 0.56, ("ml", "home"))
+    ml.ru, ml.ru_book = 1.80, "pari"                      # −1% — «можно»
+    reg = HBet("ТБ 5 (осн. время)", 0.68, None, None, 0.66, ("regtot", "over", "5"))
+    reg.ru, reg.ru_book = 1.40, "pari"                    # −4.8% — нет
+    v = NS(bets=[foreign, ml, reg], picks=[(foreign, "средняя")], per_book=pin,
+           fitted=True, likely=None)
+    assert us_ru.repick(v, lambda b, ev: "средняя")
+    assert [(b.label, c) for b, c in v.picks] == [("Победа A (с ОТ)", "можно (маржа Пари)")]
+    text = "\n".join(bet_verdict(v))
+    assert "МОЖНО: Победа A (с ОТ) @ 1.80</b> (Пари)" in text
+    assert "у зарубежных контор: ТБ 6.5 @ 2.15" in text
+    ml.ru = 1.95                                          # +7% — советую по Пари
+    us_ru.repick(v, lambda b, ev: "средняя")
+    assert v.picks[0][0] is ml and v.picks[0][1] == "средняя"

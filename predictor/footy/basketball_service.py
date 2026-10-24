@@ -266,6 +266,13 @@ class BasketballService:
         try:   # кэфы Пари/Фонбета (бесплатно)
             from . import us_ru
             us_ru.attach(v, "basketball")
+
+            def conf_of(b, ev):
+                c = "средняя" if ev >= 0.02 else "низкая"
+                if doubt:
+                    c = f"низкая (под вопросом: {', '.join(a.name for a in doubt[:2])})"
+                return c
+            us_ru.repick(v, conf_of)
         except Exception as e:
             print(f"ru: {e}")
         try:   # бумажная ставка footy (без кредитов)

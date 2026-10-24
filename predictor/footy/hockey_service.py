@@ -267,6 +267,15 @@ class HockeyService:
         try:   # кэфы Пари/Фонбета (бесплатно)
             from . import us_ru
             us_ru.attach(v, "hockey")
+
+            def conf_of(b, ev):
+                c = "средняя" if (ev >= 0.02 and b.model is not None) else "низкая"
+                side = b.key[1] if b.key[0] in ("ml", "spreads", "reg1x2", "regdc", "regsp",
+                                                  "team") else None
+                side = side if side in ("home", "away") else None
+                doubt = self._goalie_doubt(b, side, v)
+                return f"низкая ({doubt})" if doubt else c
+            us_ru.repick(v, conf_of)
         except Exception as e:
             print(f"ru: {e}")
         try:   # бумажная ставка footy (без кредитов)
@@ -297,21 +306,40 @@ def bet_verdict(v, where=lambda b: "") -> List[str]:
     out = []
     if not v.bets:
         return ["❌ <b>ПРОПУСК</b> — линии нет, на одну модель не ставлю"]
+    names = {"pari": "Пари", "fonbet": "Фонбет"}
+
+    def price(b):
+        return getattr(b, "pick_price", None) or b.best
+
+    def at(b):
+        bk = getattr(b, "pick_book", None)
+        return f" ({names.get(bk, bk)})" if bk else where(b)
     for b, level in v.picks:
-        out.append(f"✅ <b>СОВЕТУЮ: {_esc(b.label)} @ {b.best:.2f}</b>{where(b)}")
+        ev = b.prob * price(b) - 1
+        if level.startswith("можно"):
+            out.append(f"🟡 <b>МОЖНО: {_esc(b.label)} @ {price(b):.2f}</b>{at(b)}")
+            out.append(f"      шанс {_pct(b.prob)} · честно от {min_price(b.prob):.2f} · "
+                       f"{ev * 100:+.0f}% — это маржа конторы; только одинаром")
+            continue
+        out.append(f"✅ <b>СОВЕТУЮ: {_esc(b.label)} @ {price(b):.2f}</b>{at(b)}")
         out.append(f"      шанс {_pct(b.prob)} · брать не ниже {min_price(b.prob):.2f} · "
                    f"{st.conf(level)}")
     if not v.picks:
-        out.append("❌ <b>ПРОПУСК</b> — перевеса нет: цены не выше честных")
+        out.append("❌ <b>ПРОПУСК</b> — перевеса нет: цены ниже честных больше чем на маржу")
     b = v.likely
-    if b and b.best and all(b is not x for x, _ in v.picks):
+    if b and price(b) and all(b is not x for x, _ in v.picks):
         need = min_price(b.prob)
-        if b.best < need:
-            out.append(f"❌ Не брать: {_esc(b.label)} @ {b.best:.2f} — шанс {_pct(b.prob)}, "
-                       f"но кэф занижен (честно от {need:.2f})")
+        if price(b) < need:
+            out.append(f"❌ Не брать: {_esc(b.label)} @ {price(b):.2f}{at(b)} — шанс "
+                       f"{_pct(b.prob)}, но кэф занижен (честно от {need:.2f})")
         else:
-            out.append(f"⚪ {_esc(b.label)} @ {b.best:.2f} — самый вероятный ({_pct(b.prob)}), "
-                       f"брать не ниже {need:.2f}")
+            out.append(f"⚪ {_esc(b.label)} @ {price(b):.2f}{at(b)} — самый вероятный "
+                       f"({_pct(b.prob)}), брать не ниже {need:.2f}")
+    fp = [x for x, _ in getattr(v, "foreign_picks", []) if x.best]
+    if fp:
+        out.append("<i>у зарубежных контор: " + "; ".join(
+            f"{_esc(x.label)} @ {x.best:.2f}{where(x)}" for x in fp)
+            + " — в Пари такой цены/ставки нет</i>")
     return out
 
 
