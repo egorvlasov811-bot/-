@@ -434,6 +434,12 @@ def run(service, db: sqlite3.Connection, send, recipients: Sequence[int],
     if with_odds:
         journal.record(service, db, competitions, window_hours=36)
     journal.update_results(service, db)
+    try:   # итоги NHL для журнала хоккея (API NHL, бесплатно)
+        from . import hockey_journal as hj
+        from .hockey_service import HockeyService
+        hj.update_results(hj.connect(), HockeyService().data)
+    except Exception as e:
+        print(f"nhl results: {e}")
     try:   # веса оценки footy по журналу (бесплатно)
         from . import weights
         weights.save(db)

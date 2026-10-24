@@ -51,6 +51,8 @@ CREATE TABLE IF NOT EXISTS match_stats (
 def connect(path: Optional[str] = None) -> sqlite3.Connection:
     db = sqlite3.connect(path or DEFAULT_DB, timeout=30)   # бот и таймеры пишут параллельно
     db.row_factory = sqlite3.Row
+    from .journal import _wal
+    _wal(db)
     db.executescript(SCHEMA)
     return db
 

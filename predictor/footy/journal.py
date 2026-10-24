@@ -59,9 +59,18 @@ CREATE TABLE IF NOT EXISTS results (
 """
 
 
+def _wal(db: sqlite3.Connection) -> None:
+    """WAL: чтение не блокирует запись (бот, таймеры и дайджест работают с базой разом)."""
+    try:
+        db.execute("PRAGMA journal_mode=WAL")
+    except sqlite3.OperationalError:
+        pass
+
+
 def connect(path: str = DEFAULT_DB) -> sqlite3.Connection:
     db = sqlite3.connect(path, timeout=30)
     db.row_factory = sqlite3.Row
+    _wal(db)
     db.executescript(SCHEMA)
     cols = {r[1] for r in db.execute("PRAGMA table_info(snapshots)")}
     for c in ("e_home", "e_draw", "e_away"):  # ClubElo (добавлено позже)
@@ -213,6 +222,7 @@ def update_results(service, db: sqlite3.Connection, now: Optional[datetime] = No
                         *(close or (None, None, None, None)),
                         src if close else None))
             done += 1
+        db.commit()   # не держать запись открытой, пока качаем следующую лигу
     db.commit()
     return done
 

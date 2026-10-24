@@ -34,7 +34,7 @@ class SnapStore:
     @property
     def db(self) -> sqlite3.Connection:
         if self._db is None:
-            self._db = sqlite3.connect(self.path, check_same_thread=False)
+            self._db = sqlite3.connect(self.path, check_same_thread=False, timeout=30)
             self._db.executescript(SCHEMA)
         return self._db
 

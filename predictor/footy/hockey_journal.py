@@ -104,6 +104,7 @@ def update_results(db: sqlite3.Connection, data, now: Optional[datetime] = None)
                 db.execute("INSERT OR REPLACE INTO nhl_results VALUES (?,?,?,?)",
                            (g.id, g.hg, g.ag, g.last_period))
                 done += 1
+        db.commit()
     db.commit()
     return done
 
