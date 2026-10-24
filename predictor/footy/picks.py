@@ -533,7 +533,7 @@ def report(db, days: Optional[int] = None, since: Optional[str] = None) -> dict:
               "pending": sum(1 for r in rows if r["result"] is None)}
         if src != "user":
             st["by_status"] = {s: _stats([r for r in rows if r["status"] == s])
-                               for s in ("VALUE", "LEAN", "COMBO", "TOP", "PRICE")}
+                               for s in ("VALUE", "PLAY", "LEAN", "COMBO", "TOP", "PRICE")}
             st["by_prob"] = {k: _stats([r for r in singles if r["prob"] is not None and f(r["prob"])])
                              for k, f in (("от 55%", lambda p: p >= 0.55),
                                           ("ниже 55%", lambda p: p < 0.55))}
@@ -577,7 +577,7 @@ def render(rep: dict) -> str:
     out = ["📒 Архив прогнозов" + (f" с {rep['since']}" if rep.get("since") else "")]
     f = rep["footy"]
     out += ["", "Советы footy (одинары):", "  " + _line("всего", f["all"])]
-    for s in ("VALUE", "LEAN", "COMBO"):
+    for s in ("VALUE", "PLAY", "LEAN", "COMBO"):
         if f["by_status"][s].get("n"):
             out.append("  " + _line(s, f["by_status"][s]))
     for k, s in (f.get("by_prob") or {}).items():

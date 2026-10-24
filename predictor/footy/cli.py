@@ -973,7 +973,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--prob", type=float, default=None)
     sp.add_argument("--kickoff", default="", help="ISO-время или дата матча")
     sp.add_argument("--book", default="")
-    sp.add_argument("--status", default="VALUE", choices=["VALUE", "LEAN", "COMBO"])
+    sp.add_argument("--status", default="VALUE", choices=["VALUE", "PLAY", "LEAN", "COMBO"])
     sp.add_argument("--sport", default="football", choices=["football", "hockey", "basketball"])
     sp.add_argument("--days", type=int, default=None, help="отчёт за последние N дней")
     sp.add_argument("--db", default=None, help="путь к SQLite (деф. footy.db)")

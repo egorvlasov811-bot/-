@@ -197,6 +197,18 @@ def card_picks(d: dict) -> dict:
     props_ok = [r for r in good if is_prop(r)][:1]
     good = ([r for r in good if not is_prop(r)] + props_ok)[:3 if has_ru else 2]
     shown = {r["label"] for r in good}
+    # 🟡 МОЖНО: в Пари кэф всегда ниже честного на её маржу — если всё равно
+    # ставишь, вот исходы, где потеря не больше 2% (шанс ≥ 55%, линия и вторые
+    # мнения не спорят, история сегмента не в минусе). Только одинаром.
+    play = []
+    if has_ru:
+        play = [r for r in rows if not is_prop(r) and r["label"] not in shown and price(r)
+                and PLAY_PROB <= r["prob"] <= 0.9 and _agrees(r)
+                and r["prob"] * price(r) - 1 >= PLAY_EV
+                and (hist_prob(r) is None or hist_prob(r)[0] * price(r) >= 1 + PLAY_EV)]
+        play.sort(key=lambda r: -(r["prob"] * price(r)))
+        play = play[:max(0, 3 - len(good))][:2]
+        shown |= {r["label"] for r in play}
 
     def cheap(r):
         x = price(r)
@@ -215,7 +227,7 @@ def card_picks(d: dict) -> dict:
             continue
         per.add(r["group"])
         picked.append(r)
-    picked = picked[:3 - len(good)] if good else picked[:3]
+    picked = picked[:max(0, 3 - len(good) - len(play))]
 
     def item(r, status):
         lo, hi = prob_range(r)
@@ -235,10 +247,13 @@ def card_picks(d: dict) -> dict:
             "likely": likely, "combos": [c for c in _combos(d) if combo_favors(c["bet"]) not in rot],
             "combos_all": [c for c in _combos_all(d) if combo_favors(c["bet"]) not in rot],
             "blocked": blocked, "rotated": rot,
-            "picks": [item(r, "VALUE") for r in good] + [item(r, "LEAN") for r in picked]}
+            "picks": [item(r, "VALUE") for r in good] + [item(r, "PLAY") for r in play]
+            + [item(r, "LEAN") for r in picked]}
 
 
 PROP_MIN_EV = 0.05
+PLAY_EV = -0.02       # 🟡 МОЖНО: потеря не больше маржи Пари
+PLAY_PROB = 0.55
 
 
 def _combos(d: dict) -> list:
@@ -329,7 +344,8 @@ def match_card(d: dict) -> str:
     rows, has_ru, price, cheap = cp["rows"], cp["has_ru"], cp["price"], cp["cheap"]
     good = [p for p in cp["picks"] if p["status"] == "VALUE"]
     picked = [p for p in cp["picks"] if p["status"] == "LEAN"]
-    shown = {p["row"]["label"] for p in good}
+    play = [p for p in cp["picks"] if p["status"] == "PLAY"]
+    shown = {p["row"]["label"] for p in good + play}
 
     lines = ["🟢 <b>Прогноз footy</b>", ""] + header(d) + overview(d)
     def outcome_lines(icon, title, r):
@@ -354,7 +370,7 @@ def match_card(d: dict) -> str:
     cl = combo_lines(d, cp.get("combos") or [])
     if cl:
         lines += [""] + cl
-    if good or picked:
+    if good or picked or play:
         lines.append("")
     for p in good:
         r, mp = p["row"], p["need"]
@@ -368,6 +384,13 @@ def match_card(d: dict) -> str:
         else:
             lines.append(f"✅ <b>VALUE · {name} {_price(r['best'])}</b>")
             lines.append(f"<i>шанс {pct_range(r)} · брать от {mp:.2f}</i>")
+    for p in play:
+        r, mp = p["row"], p["need"]
+        b, x = _ru_best(r)
+        lines.append(f"🟡 <b>МОЖНО · {st.esc(p['bet'])} {_price(x)}</b> <i>{RU_NAMES.get(b, b)}</i>"
+                     + _move(r, b))
+        lines.append(f"<i>шанс {pct_range(r)}{_hist_txt(r)} · честно от {mp:.2f} · "
+                     f"{(r['prob'] * x - 1) * 100:+.0f}% — маржа конторы, только одинаром</i>")
     for p in picked:
         r, mp = p["row"], p["need"]
         lines.append(f"🔎 <b>LEAN · {st.esc(p['bet'])} от {mp:.2f}</b>")
@@ -375,7 +398,7 @@ def match_card(d: dict) -> str:
         if r.get("ru"):
             tail += " — ниже порога, ждём" if max(r["ru"].values()) < mp else ""
         lines.append(f"<i>шанс {pct_range(r)}{_hist_txt(r)} · {tail}</i>")
-    if not good and not picked:
+    if not good and not picked and not play:
         lines.append("❌ <b>PASS</b>")
         lines.append("<i>перевеса нет ни в одном исходе</i>")
         if has_ru:   # чего не хватает: ближе всего к порогу
@@ -408,6 +431,7 @@ def match_card(d: dict) -> str:
                          + " — в старте нет основы, линия могла не успеть")
     legend = ("(+N%/−N%) — сколько ставка даёт или теряет в среднем по этому кэфу · "
               "VALUE — кэф выше честного" + (" в российской конторе" if has_ru else "")
+              + (" · МОЖНО — ниже честного не больше чем на 2% (маржа)" if play else "")
               + " · LEAN — склоняюсь, бери, если дадут не ниже порога · PASS — пропуск")
     lines += ["", f"<i>{legend}</i>"]
     return "\n".join(lines)
