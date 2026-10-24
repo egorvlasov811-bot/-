@@ -56,6 +56,8 @@ class HView:
     likely: Optional[HBet] = None
     goalies: Optional[tuple] = None   # (вратарь хозяев, вратарь гостей)
     b2b: tuple = (False, False)       # играли ли хозяева/гости накануне
+    fitted: bool = False              # рынки осн. времени подогнаны под Pinnacle
+    reg_lams: Optional[tuple] = None  # λ хозяев/гостей за 60 минут по линии
 
 
 class HockeyService:
@@ -166,6 +168,30 @@ class HockeyService:
                 return f"у {gk.name} GSAx {gk.gsax60:+.2f} за 60 мин (MoneyPuck) — ниже ожидаемого"
         return None
 
+    def _reg_bets(self, v: HView, e) -> None:
+        """Рынки ОСНОВНОГО времени (как их считают Пари/Фонбет): λ команд
+        подгоняются под победу с ОТ и главный тотал Pinnacle, остальное — из
+        матрицы счёта 60 минут. Без линии Pinnacle не считаем."""
+        pin = (getattr(e, "per_book", None) or {}).get("pinnacle") or {}
+        ml = pin.get("ml") or {}
+        if not (ml.get("home") and ml.get("away")):
+            return
+        p_ml = remove_margin({"home": ml["home"], "away": ml["away"]})["home"]
+        tot = None
+        for ln, sd in (pin.get("totals") or {}).items():
+            if sd.get("over") and sd.get("under"):
+                po = remove_margin({"over": sd["over"], "under": sd["under"]})["over"]
+                if tot is None or abs(po - 0.5) < abs(tot[1] - 0.5):
+                    tot = (float(ln), po)
+        mdl, m, g = self.model(), v.model, v.game
+        lh, la = hk.fit_to_line(mdl, m["lam_home"], m["lam_away"], p_ml, tot)
+        fair = hk.reg_markets(mdl.matrix(lh, la))
+        own = hk.reg_markets(mdl.matrix(m["lam_home"], m["lam_away"]))
+        v.fitted, v.reg_lams = True, (lh, la)
+        for key, p in fair.items():
+            v.bets.append(HBet(hk.reg_label(key, g.home, g.away), p, None, None,
+                               own.get(key), key))
+
     # ------------------------------------------------------------ разбор
     def analyze(self, g: NhlGame, with_odds: bool = True) -> HView:
         m = self.model().probs(g.home, g.away)
@@ -217,6 +243,10 @@ class HockeyService:
                                    ((best.get("spreads") or {}).get(side) or {}).get(pt),
                                    ((avg.get("spreads") or {}).get(side) or {}).get(pt),
                                    m.get(mkey), ("spreads", side, pt)))
+        try:
+            self._reg_bets(v, e)
+        except Exception as ex:
+            print(f"reg: {ex}")
         for b in v.bets:
             if b.ev is None or b.ev < MIN_EV or b.prob < MIN_PROB:
                 continue
@@ -314,8 +344,8 @@ def render(v: HView) -> str:
     from .us_ru import lines as ru_lines
     rl = ru_lines(v)
     if rl:
-        lines += rl + ["<i>в хоккее у Пари тоталы и форы — основное время; беру только "
-                       "совпадающие с итогом линии (±1.5, 5.5, 7.5) и победу с ОТ</i>"]
+        lines += rl + ["<i>у Пари исход, тоталы, форы и ИТБ — основное время; их честная "
+                       "цена — из модели, подогнанной под победу и тотал Pinnacle</i>"]
     for w in v.warnings:
         lines.append(f"⚠️ {_esc(w)}")
     from .ru_names import ru

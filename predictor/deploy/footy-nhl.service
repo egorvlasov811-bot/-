@@ -1,0 +1,9 @@
+[Unit]
+Description=footy NHL: one pre-game line snapshot (Odds API ~3 credits) -> journal CLV, Pari regulation markets, bank
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=footy
+WorkingDirectory=/opt/footy/app
+ExecStart=/opt/footy/venv/bin/python -m footy nhl-journal run --snapshot --window 8

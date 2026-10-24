@@ -61,8 +61,22 @@ def implied(odds: dict, ref: dict) -> Optional[float]:
             comp = ("ml", "away" if key[1] == "home" else "home")
         elif key[0] == "totals":
             comp = ("totals", "under" if key[1] == "over" else "over", key[2])
-        elif key[0] == "spreads":
-            comp = ("spreads", "away" if key[1] == "home" else "home", f"{-float(key[2]):g}")
+        elif key[0] in ("spreads", "regsp"):
+            comp = (key[0], "away" if key[1] == "home" else "home", f"{-float(key[2]):g}")
+        elif key[0] == "regtot":
+            comp = ("regtot", "under" if key[1] == "over" else "over", key[2])
+        elif key[0] == "team":
+            comp = ("team", key[1], "under" if key[2] == "over" else "over", key[3])
+        elif key[0] in ("reg1x2", "regdc"):     # осн. время: по тройке 1X2
+            x = ((odds.get("reg") or {}).get("1x2")) or {}
+            if not all(x.get(t) for t in ("home", "draw", "away")):
+                return None
+            tot = sum(1 / x[t] for t in ("home", "draw", "away"))
+            q = {t: (1 / x[t]) / tot for t in ("home", "draw", "away")}
+            if key[0] == "reg1x2":
+                return q[key[1]]
+            return {"1X": q["home"] + q["draw"], "12": q["home"] + q["away"],
+                    "X2": q["draw"] + q["away"]}.get(key[1])
         else:
             return None
         return _pair(_price(odds, key), _price(odds, comp))
@@ -112,6 +126,11 @@ def scan(db, rubooks, now: Optional[datetime] = None) -> List[dict]:
         if not fp:
             continue
         book, x, q = fp
+        gk_note = None
+        if (r["sport"] or "") == "hockey":
+            gk_note = _goalies(db, r, now)
+            if gk_note == "cancel":
+                continue
         # линия Пари сдвинулась с разбора — сдвигаем и честный шанс (рынок
         # двигается вместе; без этого «кэф вырос» часто = рынок ушёл против)
         drift = DRIFT_K * (q - r["q0"]) if q is not None and r["q0"] is not None else 0.0
@@ -122,9 +141,44 @@ def scan(db, rubooks, now: Optional[datetime] = None) -> List[dict]:
         if x >= need and (r["alerted"] is None or x >= r["alerted"] + REALERT_STEP):
             db.execute("UPDATE vbank_cands SET alerted=? WHERE rowid=?", (x, r["rowid"]))
             hits.append({**dict(r), "prob": p, "drift": drift, "now": x, "book": book,
-                         "need": need, "was": r["price"]})
+                         "need": need, "was": r["price"], "gk": gk_note})
     db.commit()
     return hits
+
+
+_GK = None
+
+
+def _goalies(db, r, now: datetime) -> Optional[str]:
+    """НХЛ: сверка стартовых вратарей с теми, что были при разборе.
+    Подтвердили другого — кандидат снимается ('cancel'): шанс считался не на того
+    вратаря. Подтвердили тех же — банку можно ставить. Иначе — пометка в сигнале."""
+    global _GK
+    import json
+    try:
+        ref = json.loads(r["ref"] or "{}")
+    except ValueError:
+        return None
+    if ref.get("conf"):
+        return None
+    try:
+        if _GK is None:
+            from .data.goalies import GoalieSource
+            _GK = GoalieSource()
+        ko = datetime.fromisoformat(r["kickoff"].replace("Z", "+00:00"))
+        pair = _GK.for_game(r["home"], r["away"], (ko - timedelta(hours=6)).date())
+    except Exception:
+        pair = None
+    if not pair or not all(g and g.confirmed for g in pair):
+        return "вратари ещё не подтверждены"
+    was = ref.get("gk") or [None, None]
+    if any(w and g.name != w for w, g in zip(was, pair)):
+        db.execute("UPDATE vbank_cands SET used=-1 WHERE rowid=? AND used=0", (r["rowid"],))
+        print(f"watch: {r['home']} — {r['away']}: вратарь не тот, что при разборе — снято")
+        return "cancel"
+    ref["conf"] = True
+    db.execute("UPDATE vbank_cands SET ref=? WHERE rowid=?", (json.dumps(ref), r["rowid"]))
+    return None
 
 
 def render(hits: Sequence[dict]) -> str:
@@ -139,7 +193,8 @@ def render(hits: Sequence[dict]) -> str:
                    + (f" (было {h['was']:.2f})" if h.get("was") and h["was"] != h["now"] else "")
                    + f", брать от {h['need']:.2f}, шанс {h['prob'] * 100:.0f}%"
                    + (f" (с поправкой на линию {h['drift'] * 100:+.0f} п.п.)"
-                      if abs(h.get("drift") or 0) >= 0.005 else ""))
+                      if abs(h.get("drift") or 0) >= 0.005 else "")
+                   + (f" — ⚠️ {h['gk']}" if h.get("gk") else ""))
     out.append(f"<i>шанс посчитан при разборе (последний: {hits[-1]['ts'][11:16] if hits[-1].get('ts') else '?'} UTC). "
                "Открой матч в боте перед ставкой — он обновит линию Pinnacle: "
                "контора могла поднять кэф, потому что рынок ушёл в другую сторону.</i>")
@@ -149,6 +204,11 @@ def render(hits: Sequence[dict]) -> str:
 def run(db, rubooks, send: Callable[[int, str], None], chats: Sequence[int],
         now: Optional[datetime] = None) -> int:
     hits = scan(db, rubooks, now)
+    try:   # НХЛ: банк ставит, когда вратари подтвердились и кэф ещё в плюсе
+        from . import vbank
+        vbank.decide(db, now, sport="hockey")
+    except Exception as e:
+        print(f"vbank: {e}")
     if hits:
         text = render(hits)
         for c in chats:

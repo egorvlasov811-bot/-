@@ -266,11 +266,39 @@ def settle_football(bet: str, home: str, away: str, st: dict) -> Optional[float]
     return res
 
 
-def settle_us(bet: str, home: str, away: str, hg: int, ag: int) -> Optional[float]:
+REG_MARK = "(осн. время)"
+
+
+def settle_us(bet: str, home: str, away: str, hg: int, ag: int,
+              reg: Optional[Tuple[int, int]] = None) -> Optional[float]:
     """НХЛ/НБА: «Победа X (с ОТ)», «Фора X +1.5», «ТБ 5.5», П1/П2,
-    «X не проиграет», комбо через «и» («Детройт не проиграет и ТБ 5.5»)."""
+    «X не проиграет», комбо через «и» («Детройт не проиграет и ТБ 5.5»).
+    Пометка «(осн. время)» — по счёту 60 минут reg (без него — не рассчитать)."""
     from .coupon import team_score
     t = bet.strip()
+    if REG_MARK in t:
+        if reg is None:
+            return None
+        t = t.replace(REG_MARK, "").strip()
+        hg, ag = reg
+        if t.lower() == "ничья":
+            return 1.0 if hg == ag else 0.0
+        if t.lower() == "не будет ничьей":
+            return 1.0 if hg != ag else 0.0
+        m = re.match(r"^(.+?)\s+не проиграет$", t, re.I)
+        if m:
+            sh, sa = team_score(m.group(1), home), team_score(m.group(1), away)
+            if max(sh, sa) < 0.6:
+                return None
+            d = hg - ag if sh >= sa else ag - hg
+            return 1.0 if d >= 0 else 0.0
+        m = re.match(r"^победа\s+(.+)$", t, re.I)
+        if m:
+            sh, sa = team_score(m.group(1), home), team_score(m.group(1), away)
+            if max(sh, sa) < 0.6:
+                return None
+            d = hg - ag if sh >= sa else ag - hg
+            return 1.0 if d > 0 else 0.0
     parts = re.split(r"\s+и\s+|\s+\+\s+", t)
     if len(parts) > 1:
         rs = [settle_us(x, home, away, hg, ag) for x in parts]
@@ -346,6 +374,16 @@ def _find_football(res, home: str, away: str, kickoff: str, exact: bool):
     return best
 
 
+def _reg_score(g: dict) -> Optional[Tuple[int, int]]:
+    """Счёт 60 минут: в ОТ/буллитах у победителя минус решающий «гол»."""
+    if "ot" not in g:
+        return None
+    hg, ag = g["hg"], g["ag"]
+    if g["ot"]:
+        return (hg - 1, ag) if hg > ag else (hg, ag - 1)
+    return hg, ag
+
+
 def _find_us(res, sport: str, home: str, away: str, kickoff: str):
     from .coupon import team_score
     from .data.results import candidate_days
@@ -409,7 +447,15 @@ def grade(db, res=None, now: Optional[datetime] = None) -> int:
                 g = _find_us(res, r["sport"], r["home"], r["away"], ko)
                 if g is None:
                     continue
-                x = settle_us(r["bet"], r["home"], r["away"], g["hg"], g["ag"])
+                reg = _reg_score(g) if r["sport"] == "hockey" else None
+                bet = r["bet"]
+                if r["sport"] == "hockey" and r["source"] == "user" and reg is not None \
+                        and REG_MARK not in bet and "(с ОТ)" not in bet \
+                        and not bet.lower().startswith(("победа", "п1", "п2")):
+                    # у Пари/Фонбета тоталы, форы и исходы НХЛ — основное время
+                    bet = " и ".join(f"{x} {REG_MARK}"
+                                     for x in re.split(r"\s+и\s+|\s+\+\s+", bet))
+                x = settle_us(bet, r["home"], r["away"], g["hg"], g["ag"], reg)
         except Exception:
             continue
         db.execute("UPDATE picks SET result=?, settled_at=? WHERE id=?",

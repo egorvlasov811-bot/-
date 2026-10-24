@@ -189,6 +189,10 @@ def record_us(sport: str, v, db=None) -> int:
         grp = picks.group_of(b.label)
         pa = adjust(b.prob, grp, seg, sport)
         refd = {"k": "us", "sp": sport, "key": list(b.key)}
+        if sport == "hockey":       # вратари на момент разбора (см. goalies_ok)
+            gl = getattr(v, "goalies", None) or (None, None)
+            refd["gk"] = [x.name if x else None for x in gl]
+            refd["conf"] = bool(gl[0] and gl[1] and gl[0].confirmed and gl[1].confirmed)
         ref = json.dumps(refd)
         q0, qb = _q0(getattr(v, "ru_odds", None) or {}, refd)
         db.execute("INSERT INTO vbank_cands (day, kickoff, competition, home, away, bet, grp, "
@@ -239,7 +243,18 @@ def _place(db, legs: List[dict], stake: float, kind: str) -> int:
     return cid
 
 
-def decide(db, now: Optional[datetime] = None) -> int:
+def goalies_ok(c: dict) -> bool:
+    """НХЛ: банк ставит только при подтверждённых стартовых вратарях обеих
+    команд (до подтверждения линия ещё «гуляет» на новостях о вратаре)."""
+    if (c.get("sport") or "football") != "hockey":
+        return True
+    try:
+        return bool(json.loads(c.get("ref") or "{}").get("conf"))
+    except ValueError:
+        return False
+
+
+def decide(db, now: Optional[datetime] = None, sport: Optional[str] = None) -> int:
     """Одинары с ожиданием ≥ MIN_EV, затем экспресс из оставшихся плюсовых ног."""
     now = now or _now()
     st = state(db)
@@ -248,7 +263,8 @@ def decide(db, now: Optional[datetime] = None) -> int:
     cands = [dict(r) for r in db.execute(
         "SELECT * FROM vbank_cands WHERE used=0 AND kickoff > ?",
         (now.isoformat(),)).fetchall()]
-    cands = [c for c in cands if not _has_bet(db, c["home"], c["away"], c["day"])]
+    cands = [c for c in cands if not _has_bet(db, c["home"], c["away"], c["day"])
+             and goalies_ok(c) and (sport is None or (c.get("sport") or "football") == sport)]
     best: Dict[tuple, dict] = {}            # лучший кандидат на матч
     for c in cands:
         k = (c["day"], c["home"], c["away"])

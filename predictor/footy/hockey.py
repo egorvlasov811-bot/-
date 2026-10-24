@@ -35,6 +35,12 @@ class HockeyParams:
     tie_mult: float = 1.4       # Пуассон даёт 16% ничьих за 60 мин, факт — 23%
     ot_home: float = 0.52       # доля побед хозяев в ОТ/буллитах (оценивается)
     max_goals: int = 12
+    # пустые ворота: при −1/−2/−3 вратаря меняют на полевого — доля матчей,
+    # где ведущий забивает ещё (разница k → k+1). Пуассон этого не знает:
+    # без поправки разница «1» у него в 28% матчей, на деле 18%. Подобрано на
+    # сезоне 2024/25, проверено на 2025/26: форы осн. времени 76.5%→72.1% стало
+    # 72.6%→73.1% (прогноз→факт), тоталы и ИТБ не хуже, победа не меняется
+    en_shift: Tuple[float, ...] = (0.385, 0.316, 0.05)
 
 
 @dataclass
@@ -111,6 +117,19 @@ class HockeyModel:
             for i in range(n + 1):
                 for j in range(n + 1):
                     m[i][j] *= (new_tie / tie) if i == j else ((1 - new_tie) / off)
+        for k, e in enumerate(self.p.en_shift, start=1):
+            if e <= 0:
+                continue
+            for i in range(n):            # последняя строка/столбец — край матрицы
+                for j in range(n):
+                    if i - j == k:
+                        mv = m[i][j] * e
+                        m[i][j] -= mv
+                        m[i + 1][j] += mv
+                    elif j - i == k:
+                        mv = m[i][j] * e
+                        m[i][j] -= mv
+                        m[i][j + 1] += mv
         z = sum(map(sum, m))
         return [[v / z for v in row] for row in m]
 
@@ -170,3 +189,132 @@ def walk_forward(games: Sequence, start: str, params: HockeyParams,
         n += 1
     return {"n": n, "logloss": ll / n, "brier": br / n, "tie_pred": tie_pred / n,
             "tie_act": tie_act / n, "over55_logloss": over_ll / n} if n else {"n": 0}
+
+
+# ------------------------------------------------------- основное время по линии
+def fit_to_line(model: "HockeyModel", lh0: float, la0: float, p_ml_home: float,
+                total: Optional[Tuple[float, float]] = None) -> Tuple[float, float]:
+    """λ хозяев/гостей, при которых модель повторяет линию Pinnacle: победу с ОТ
+    и (если есть) вероятность ТБ основной линии (тотал с ОТ). Сила команд —
+    из линии, форма распределения (ничьи, ОТ, Пуассон) — из модели."""
+    mu0 = lh0 + la0
+
+    def ml_home(lh, la):
+        m = model.matrix(lh, la)
+        n = len(m)
+        reg_h = sum(m[i][j] for i in range(n) for j in range(i))
+        tie = sum(m[i][i] for i in range(n))
+        return reg_h + tie * model.p.ot_home
+
+    def share_for(mu):          # доля голов хозяев, при которой П1 с ОТ = линии
+        lo, hi = 0.05, 0.95
+        for _ in range(30):
+            s = (lo + hi) / 2
+            if ml_home(mu * s, mu * (1 - s)) < p_ml_home:
+                lo = s
+            else:
+                hi = s
+        return (lo + hi) / 2
+
+    mu = mu0
+    if total is not None:
+        line, p_over = total
+        lo, hi = 2.0, 12.0
+        for _ in range(30):
+            mu = (lo + hi) / 2
+            s = share_for(mu)
+            if over_ratio(model.matrix(mu * s, mu * (1 - s)), line, with_ot=True) < p_over:
+                lo = mu
+            else:
+                hi = mu
+        mu = (lo + hi) / 2
+    s = share_for(mu)
+    return mu * s, mu * (1 - s)
+
+
+def over_line(m: List[List[float]], line: float, with_ot: bool = False) -> float:
+    n = len(m)
+    return sum(m[i][j] for i in range(n) for j in range(n)
+               if i + j + (1 if with_ot and i == j else 0) > line)
+
+
+def over_ratio(m: List[List[float]], line: float, with_ot: bool = False) -> float:
+    """Шанс ТБ так, как его даёт линия без маржи: для целой линии (6.0) —
+    без возврата, P(>L) / (P(>L) + P(<L))."""
+    n = len(m)
+    w = l = 0.0
+    for i in range(n):
+        for j in range(n):
+            t = i + j + (1 if with_ot and i == j else 0)
+            if t > line:
+                w += m[i][j]
+            elif t < line:
+                l += m[i][j]
+    return w / (w + l) if w + l else 0.0
+
+
+def _wl(m, cond) -> Tuple[float, float]:
+    """(выигрыш, проигрыш) по условию cond(i, j) -> +1/0/-1 (0 — возврат)."""
+    w = l = 0.0
+    n = len(m)
+    for i in range(n):
+        for j in range(n):
+            c = cond(i, j)
+            if c > 0:
+                w += m[i][j]
+            elif c < 0:
+                l += m[i][j]
+    return w, l
+
+
+def reg_markets(m: List[List[float]], totals=(3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5),
+                spreads=(-2.5, -2, -1.5, -1, 0, 1, 1.5, 2, 2.5),
+                team=(1.5, 2, 2.5, 3, 3.5, 4)) -> Dict[tuple, float]:
+    """Честные шансы рынков ОСНОВНОГО времени по матрице счёта 60 минут.
+    Для линий с возвратом (целые) — шанс без учёта возврата: выигрыш/(выигрыш+проигрыш),
+    тогда «брать от» = 1.01/шанс, как у обычной ставки.
+    Ключи: ('reg1x2', side), ('regdc', '1X'|'X2'|'12'), ('regtot', over|under, ln),
+    ('regsp', side, pt), ('team', home|away, over|under, ln)."""
+    sgn = lambda x: (x > 0) - (x < 0)
+    out: Dict[tuple, float] = {}
+
+    def put(key, cond):
+        w, l = _wl(m, cond)
+        if w + l > 1e-9:
+            out[key] = w / (w + l)
+    put(("reg1x2", "home"), lambda i, j: 1 if i > j else -1)
+    put(("reg1x2", "draw"), lambda i, j: 1 if i == j else -1)
+    put(("reg1x2", "away"), lambda i, j: 1 if j > i else -1)
+    put(("regdc", "1X"), lambda i, j: 1 if i >= j else -1)
+    put(("regdc", "X2"), lambda i, j: 1 if j >= i else -1)
+    put(("regdc", "12"), lambda i, j: 1 if i != j else -1)
+    for ln in totals:
+        put(("regtot", "over", f"{ln:g}"), lambda i, j, ln=ln: sgn(i + j - ln))
+        put(("regtot", "under", f"{ln:g}"), lambda i, j, ln=ln: sgn(ln - i - j))
+    for pt in spreads:
+        put(("regsp", "home", f"{pt:g}"), lambda i, j, pt=pt: sgn(i - j + pt))
+        put(("regsp", "away", f"{pt:g}"), lambda i, j, pt=pt: sgn(j - i + pt))
+    for ln in team:
+        put(("team", "home", "over", f"{ln:g}"), lambda i, j, ln=ln: sgn(i - ln))
+        put(("team", "home", "under", f"{ln:g}"), lambda i, j, ln=ln: sgn(ln - i))
+        put(("team", "away", "over", f"{ln:g}"), lambda i, j, ln=ln: sgn(j - ln))
+        put(("team", "away", "under", f"{ln:g}"), lambda i, j, ln=ln: sgn(ln - j))
+    return out
+
+
+def reg_label(key: tuple, home: str, away: str) -> str:
+    """Подпись ставки основного времени (её же понимает picks.settle_us)."""
+    k = key[0]
+    name = lambda s: home if s == "home" else away
+    if k == "reg1x2":
+        return "Ничья (осн. время)" if key[1] == "draw" else f"Победа {name(key[1])} (осн. время)"
+    if k == "regdc":
+        return {"1X": f"{home} не проиграет (осн. время)", "X2": f"{away} не проиграет (осн. время)",
+                "12": "Не будет ничьей (осн. время)"}[key[1]]
+    if k == "regtot":
+        return f"{'ТБ' if key[1] == 'over' else 'ТМ'} {key[2]} (осн. время)"
+    if k == "regsp":
+        return f"Фора {name(key[1])} {float(key[2]):+g} (осн. время)"
+    if k == "team":
+        return f"{name(key[1])} {'ИТБ' if key[2] == 'over' else 'ИТМ'} {key[3]} (осн. время)"
+    return str(key)

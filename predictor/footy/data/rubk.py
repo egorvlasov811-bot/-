@@ -133,7 +133,35 @@ def parse_us_factors(factors: List[dict], sport: int) -> dict:
                 sp.setdefault(side, {})[pt] = fs[f]["v"]
     if sp:
         out["spreads"] = sp
+    if sport == HOCKEY:
+        reg = parse_reg(fs)
+        if reg:
+            out["reg"] = reg
     return out
+
+
+def parse_reg(fs: Dict[int, dict]) -> dict:
+    """НХЛ у Пари/Фонбета: рынки ОСНОВНОГО времени целиком — 1X2, двойной шанс,
+    тоталы (и целые, с возвратом), форы, инд. тоталы (есть только в росписи матча)."""
+    reg: dict = {}
+    x = {k: fs[f]["v"] for f, k in F_1X2.items() if f in fs}
+    if len(x) == 3:
+        reg["1x2"] = x
+    x = {k: fs[f]["v"] for f, k in F_DC.items() if f in fs}
+    if x:
+        reg["dc"] = x
+    for key, pairs in (("totals", TOTALS), ("team1", TEAM1), ("team2", TEAM2)):
+        x = _pairs(fs, pairs)
+        if x:
+            reg[key] = x
+    sp: dict = {}
+    for f1, f2 in HANDICAPS:
+        for f, side in ((f1, "home"), (f2, "away")):
+            if f in fs and _line(fs[f].get("pt")) is not None:
+                sp.setdefault(side, {})[f"{float(fs[f]['pt']):g}"] = fs[f]["v"]
+    if sp:
+        reg["spreads"] = sp
+    return reg
 
 
 def parse_us(data: dict) -> Dict[str, List["RuEvent"]]:
@@ -153,6 +181,7 @@ def parse_us(data: dict) -> Dict[str, List["RuEvent"]]:
             continue
         odds = parse_us_factors(factors.get(e["id"], []), root)
         if odds:
+            odds["eid"] = e["id"]      # для росписи матча (инд. тоталы НХЛ)
             out["hockey" if root == HOCKEY else "basketball"].append(
                 RuEvent(e["team1"], e["team2"],
                         datetime.fromtimestamp(e.get("startTime", 0), timezone.utc),
@@ -296,7 +325,47 @@ class RuBooks:
                     best, best_s = e, s
             if best is not None and best_s >= 0.6:
                 out[book] = best.odds
+                if sport == "hockey" and best.odds.get("eid"):
+                    try:   # инд. тоталы есть только в росписи матча — один запрос
+                        self._add_team_totals(book, best.odds)
+                    except Exception:
+                        pass
         return out
+
+    def event_factors(self, book: str, eid: int) -> Dict[int, dict]:
+        """Исходы основного события из росписи матча (кэш на диске, как линия)."""
+        path = os.path.join(self.dir, f"{book}_ev_{eid}.json")
+        now = self.clock()
+        if os.path.isfile(path) and now - os.path.getmtime(path) < self.ttl:
+            with open(path, encoding="utf-8") as f:
+                return {int(k): v for k, v in json.load(f).items()}
+        scope = BOOKS[book]["scope"]
+        for host in self._hosts(book)[:3]:
+            try:
+                data = json.loads(self.get(f"{host}/events/event?lang=ru&version=0"
+                                           f"&eventId={eid}&scopeMarket={scope}"))
+            except Exception:
+                continue
+            fs = {}
+            for c in data.get("customFactors") or []:
+                if c.get("e") == eid:
+                    fs = {f["f"]: f for f in c.get("factors", []) if f.get("v")}
+            os.makedirs(self.dir, exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(fs, f)
+            return fs
+        return {}
+
+    def _add_team_totals(self, book: str, odds: dict) -> None:
+        reg = odds.setdefault("reg", {})
+        if reg.get("team1") or reg.get("team2"):
+            return
+        full = parse_reg(self.event_factors(book, odds["eid"]))
+        for k, v in full.items():     # роспись полнее линии — дополняем всё
+            if isinstance(v, dict):
+                reg.setdefault(k, {})
+                for kk, vv in v.items():
+                    reg[k].setdefault(kk, vv)
 
     def find(self, book: str, home: str, away: str, kickoff: str) -> Optional[RuEvent]:
         """Матч конторы для нашего (англ. названия) по времени ±3 ч и названиям."""

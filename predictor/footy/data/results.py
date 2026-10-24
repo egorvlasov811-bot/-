@@ -162,7 +162,7 @@ class Results:
         """Матчи ESPN за дату (по времени США): home, away, hg, ag, final."""
         path = os.path.join(self.dir, f"{sport}_{day}.json")
         cached = _read(path)
-        if cached is not None:
+        if cached is not None and all("ot" in g for g in cached):   # старый кэш — без ОТ
             return cached
         data = self.get(ESPN.format(ESPN_SPORT[sport]), {"dates": day.replace("-", "")})
         out = []
@@ -172,7 +172,9 @@ class Results:
             if "home" not in side or "away" not in side:
                 continue
             final = ((e.get("status") or {}).get("type") or {}).get("completed", False)
-            out.append({"home": side["home"]["team"]["displayName"],
+            period = (e.get("status") or {}).get("period") or 0
+            out.append({"ot": sport == "hockey" and period > 3,
+                        "home": side["home"]["team"]["displayName"],
                         "away": side["away"]["team"]["displayName"],
                         "utc": e.get("date"), "final": bool(final),
                         "hg": int(side["home"].get("score") or 0),

@@ -46,12 +46,24 @@ def connect(path: Optional[str] = None) -> sqlite3.Connection:
     from . import journal
     db = journal.connect(path or journal.DEFAULT_DB)
     db.executescript(SCHEMA)
+    cols = {r[1] for r in db.execute("PRAGMA table_info(nhl_lines)")}
+    if "ru" not in cols:     # кэф Пари/Фонбета на момент снимка (добавлено позже)
+        db.execute("ALTER TABLE nhl_lines ADD COLUMN ru REAL")
     return db
 
 
 def _key(b) -> tuple:
-    k = tuple(b.key) + ("",) * (3 - len(b.key))
+    k = tuple(b.key)
+    if len(k) == 4:          # инд. тотал: ('team', home, over, 2.5)
+        return k[0], f"{k[1]}_{k[2]}", str(k[3])
+    k = k + ("",) * (3 - len(k))
     return k[0], k[1], str(k[2])
+
+
+MARKETS = {"ml": "Победа с ОТ", "totals": "Тотал с ОТ", "spreads": "Фора ±1.5 с ОТ",
+           "reg1x2": "1X2 осн. время", "regdc": "Двойной шанс осн.",
+           "regtot": "Тотал осн. время", "regsp": "Фора осн. время",
+           "team": "Инд. тотал осн."}
 
 
 def record(db: sqlite3.Connection, v, now: Optional[datetime] = None) -> Optional[int]:
@@ -70,8 +82,9 @@ def record(db: sqlite3.Connection, v, now: Optional[datetime] = None) -> Optiona
          m.get("over_5.5"), gh.name if gh else None, ga.name if ga else None, conf))
     sid = cur.lastrowid
     for b in v.bets:
-        db.execute("INSERT INTO nhl_lines VALUES (?,?,?,?,?,?,?)",
-                   (sid, g.id, *_key(b), b.prob, b.best))
+        db.execute("INSERT INTO nhl_lines (snapshot_id, game_id, market, side, point, fair, "
+                   "best, ru) VALUES (?,?,?,?,?,?,?,?)",
+                   (sid, g.id, *_key(b), b.prob, b.best, getattr(b, "ru", None)))
     for b, c in v.picks:
         db.execute("INSERT INTO nhl_picks VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                    (sid, g.id, b.label, *_key(b), b.best, b.prob, b.model, b.ev, c))
@@ -111,6 +124,31 @@ def update_results(db: sqlite3.Connection, data, now: Optional[datetime] = None)
 
 def _parse(ts: str) -> datetime:
     return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+
+
+def outcome(market: str, side: str, point: str, hg: int, ag: int,
+            last_period: Optional[str]) -> Optional[int]:
+    """+1 выигрыш, 0 возврат, −1 проигрыш. Рынки «reg*»/«team» — по счёту
+    основного времени (как у Пари), остальные — по итоговому (с ОТ)."""
+    sgn = lambda x: (x > 0) - (x < 0)
+    if market in ("reg1x2", "regdc", "regtot", "regsp", "team"):
+        if last_period in ("OT", "SO"):
+            hg, ag = (hg - 1, ag) if hg > ag else (hg, ag - 1)
+        if market == "reg1x2":
+            d = sgn(hg - ag)
+            return 1 if {"home": 1, "draw": 0, "away": -1}[side] == d else -1
+        if market == "regdc":
+            ok = {"1X": hg >= ag, "X2": ag >= hg, "12": hg != ag}[side]
+            return 1 if ok else -1
+        x = float(point)
+        if market == "regtot":
+            return sgn(hg + ag - x) * (1 if side == "over" else -1)
+        if market == "regsp":
+            return sgn((hg - ag if side == "home" else ag - hg) + x)
+        team, ou = side.split("_")
+        return sgn((hg if team == "home" else ag) - x) * (1 if ou == "over" else -1)
+    r = settle(market, side, point, hg, ag)
+    return None if r is None else (1 if r else -1)
 
 
 def settle(market: str, side: str, point: str, hg: int, ag: int) -> Optional[bool]:
@@ -177,6 +215,7 @@ def report(db: sqlite3.Connection) -> dict:
     def avg(xs):
         return sum(xs) / len(xs) if xs else None
     return {
+        "markets": by_market(db),
         "matches": len(rows),
         "logloss": {k: avg(v) for k, v in ll.items()},
         "logloss_n": {k: len(v) for k, v in ll.items()},
@@ -187,6 +226,63 @@ def report(db: sqlite3.Connection) -> dict:
         "snapshots": db.execute("SELECT COUNT(*) FROM nhl_snapshots").fetchone()[0],
         "picks_total": db.execute("SELECT COUNT(*) FROM nhl_picks").fetchone()[0],
     }
+
+
+def by_market(db: sqlite3.Connection, lo: float = 0.5, hi: float = 0.9) -> Dict[str, dict]:
+    """Разрез по рынкам (первый снимок матча с кэфом конторы):
+      * калибровка: средний честный шанс против доли выигрышей на линиях lo–hi;
+      * тень Пари: ставка 1 ед. на каждый исход, где кэф Пари/Фонбета ≥ «брать от»
+        (как у банка), — ROI и CLV против последнего снимка перед игрой."""
+    from .value import min_price
+    rows = db.execute(
+        "SELECT l.*, s.taken_at, s.start, r.hg, r.ag, r.last_period FROM nhl_lines l "
+        "JOIN nhl_snapshots s ON s.id = l.snapshot_id JOIN nhl_results r USING (game_id) "
+        "WHERE l.snapshot_id = (SELECT MIN(s2.id) FROM nhl_snapshots s2 "
+        "WHERE s2.game_id = l.game_id)").fetchall()
+    out: Dict[str, dict] = {}
+    for r in rows:
+        p = r["fair"]
+        if p is None or not lo <= p <= hi:
+            continue
+        o = outcome(r["market"], r["side"], r["point"], r["hg"], r["ag"], r["last_period"])
+        if o is None:
+            continue
+        m = out.setdefault(r["market"], {"n": 0, "p": 0.0, "w": 0.0, "bets": [], "clv": []})
+        if o != 0:
+            m["n"] += 1
+            m["p"] += p
+            m["w"] += 1 if o > 0 else 0
+        ru = r["ru"]
+        if ru and ru >= min_price(p):
+            m["bets"].append(ru - 1 if o > 0 else 0.0 if o == 0 else -1.0)
+            cf = _closing(db, r["game_id"], r["start"], r["taken_at"],
+                          (r["market"], r["side"], r["point"]))
+            if cf:
+                m["clv"].append(ru * cf - 1)
+    res = {}
+    for k, m in out.items():
+        b, c = m["bets"], m["clv"]
+        res[k] = {"n": m["n"], "pred": m["p"] / m["n"] if m["n"] else None,
+                  "hit": m["w"] / m["n"] if m["n"] else None,
+                  "bets": len(b), "roi": sum(b) / len(b) if b else None,
+                  "clv": sum(c) / len(c) if c else None, "clv_n": len(c)}
+    return res
+
+
+def render_markets(ms: Dict[str, dict]) -> List[str]:
+    if not ms:
+        return []
+    pc = lambda x: "—" if x is None else f"{x * 100:+.1f}%"
+    out = ["", "По рынкам (линии с шансом 50–90%):",
+           "  рынок                 линий  шанс→факт   ставок Пари  ROI     CLV"]
+    for k in MARKETS:
+        m = ms.get(k)
+        if not m:
+            continue
+        ph = (f"{m['pred'] * 100:.0f}→{m['hit'] * 100:.0f}%" if m["n"] else "—")
+        out.append(f"  {MARKETS[k]:<21} {m['n']:>5}  {ph:<10} {m['bets']:>6}       "
+                   f"{pc(m['roi']):<7} {pc(m['clv'])}")
+    return out
 
 
 def render_report(rep: dict) -> str:
@@ -209,6 +305,7 @@ def render_report(rep: dict) -> str:
     else:
         lines.append(f"CLV пока не посчитан: нужен повторный снимок за ≤{CLOSE_HOURS:g} ч "
                      "до игры (разбор в боте или `nhl-journal run --snapshot`).")
+    lines += render_markets(rep.get("markets") or {})
     return "\n".join(lines)
 
 

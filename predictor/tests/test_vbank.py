@@ -88,6 +88,9 @@ def test_us_uses_ru_price(tmp_path, monkeypatch):
         b.key = k
     pin = {"pinnacle": {"totals": {"5.5": {"over": 1.8, "under": 2.0}}}}
     v = SimpleNamespace(game=g, bets=[good, thin, none], per_book=pin)
+    assert vbank.record_us("hockey", v, db) == 0          # вратари не известны — ждём
+    gk = SimpleNamespace(name="A", confirmed=True)
+    v.goalies = (gk, SimpleNamespace(name="B", confirmed=True))
     assert vbank.record_us("hockey", v, db) == 1
     off = SimpleNamespace(label="ТБ 7.5", prob=0.55, ru=2.5, ru_book="pari", key=("totals", "over", "7.5"))
     assert vbank.record_us("hockey", SimpleNamespace(game=SimpleNamespace(

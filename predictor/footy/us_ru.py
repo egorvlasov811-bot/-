@@ -20,12 +20,30 @@ def _price(odds: dict, key: tuple) -> Optional[float]:
         return ((odds.get("totals") or {}).get(f"{float(key[2]):g}") or {}).get(key[1])
     if key[0] == "spreads":
         return ((odds.get("spreads") or {}).get(key[1]) or {}).get(f"{float(key[2]):g}")
+    reg = odds.get("reg") or {}       # НХЛ, основное время (Пари/Фонбет)
+    if key[0] == "reg1x2":
+        return (reg.get("1x2") or {}).get(key[1])
+    if key[0] == "regdc":
+        return (reg.get("dc") or {}).get(key[1])
+    if key[0] == "regtot":
+        return ((reg.get("totals") or {}).get(f"{float(key[2]):g}") or {}).get(key[1])
+    if key[0] == "regsp":
+        return ((reg.get("spreads") or {}).get(key[1]) or {}).get(f"{float(key[2]):g}")
+    if key[0] == "team":
+        src = reg.get("team1" if key[1] == "home" else "team2") or {}
+        return (src.get(f"{float(key[3]):g}") or {}).get(key[2])
     return None
+
+
+REG_KEYS = ("reg1x2", "regdc", "regtot", "regsp", "team")
 
 
 def sharp(v, b) -> bool:
     """Честная цена исхода — от Pinnacle? Линии, которых у Pinnacle нет, движок
     берёт средним по конторам (иногда это одна контора) — на них не ставим."""
+    if b.key and b.key[0] in REG_KEYS:
+        # основное время: модель, подогнанная под победу и тотал Pinnacle
+        return bool(getattr(v, "fitted", False))
     pin = (getattr(v, "per_book", None) or {}).get("pinnacle") or {}
     return _price(pin, b.key) is not None
 

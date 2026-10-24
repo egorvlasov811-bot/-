@@ -1,0 +1,9 @@
+[Unit]
+Description=footy NHL snapshot daily 22:30 UTC (before evening puck drops; approved 24.10: ~90 credits/month)
+
+[Timer]
+OnCalendar=*-*-* 22:30:00 UTC
+Persistent=false
+
+[Install]
+WantedBy=timers.target

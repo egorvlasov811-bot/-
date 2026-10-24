@@ -47,6 +47,8 @@ ssh "$HOST" 'set -e
   systemctl enable -q --now footy-digest.timer
   # сигнал «Пари отстала»: только линия Пари/Фонбета, кредиты не тратит
   systemctl enable -q --now footy-watch.timer
+  # НХЛ: один снимок линии перед играми (~3 кредита в день, разрешено 24.10)
+  systemctl enable -q --now footy-nhl.timer
   sleep 2
   systemctl --no-pager --lines=0 status footy-bot footy-web | grep -E "●|Active"'
 echo "Готово. Веб: ssh -L 8050:127.0.0.1:8050 $HOST  ->  http://127.0.0.1:8050"
