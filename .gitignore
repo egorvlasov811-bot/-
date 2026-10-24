@@ -6,3 +6,6 @@ venv/
 .footy_cache/
 .footy_profile.json
 hist/
+*.db
+*.db-wal
+*.db-shm
