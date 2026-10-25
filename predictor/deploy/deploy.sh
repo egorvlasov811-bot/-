@@ -16,6 +16,7 @@ ssh "$HOST" 'set -e
 rsync -az --delete \
   --exclude '.venv' --exclude '__pycache__' --exclude '.pytest_cache' \
   --exclude '.footy_cache' --exclude 'hist' --exclude '.env' --exclude '*.db' \
+  --exclude '*.db-wal' --exclude '*.db-shm' --exclude '*.db-journal' --exclude 'backups' \
   --exclude '.footy_profile.json' \
   ./ "$HOST:/opt/footy/app/"
 scp -q .env "$HOST:/opt/footy/app/.env"
