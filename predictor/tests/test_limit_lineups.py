@@ -70,7 +70,7 @@ def test_lineup_alert_once_with_verdicts(tmp_path):
     text = out[0]
     assert "Составы вышли" in text and "Cole Palmer (35% атаки)" in text and "ротация" in text
     assert "бот: <b>П2</b> — ⚠️ против ставки" in text
-    assert "Пари 2.9 (было 3.1) · шанс 36% · +4.4% → ✅ ставь" in text
+    assert "Пари 2.90 (было 3.10) · шанс 36% · +4.4% → ✅ ставь" in text
     assert "твоя: <b>ТБ 2.5</b> — ⚠️ голов может быть меньше" in text
     assert lineup_watch.run(db, lambda c, t: out.append(t), [1], src, NOW, rubooks=rb) == 0
     assert len(out) == 1 and src.calls == 1
@@ -135,3 +135,14 @@ def test_verdict_only_by_user_books():
     assert cards._ru_best(both) == ("pari", 1.8)
     line = cards._ru_line(both, 1.9)
     assert line.startswith("Пари/Фонбет 1.8 ") and "✅" not in line and "Марафон 1.95 (для сравнения)" in line
+
+
+def test_ru_advice_merges_with_bot_match(tmp_path):
+    db = _db(tmp_path)
+    ko = "2026-10-25T15:00:00+00:00"
+    picks.add_pick(db, source="paper", home="Crystal Palace FC", away="Newcastle United FC",
+                   kickoff=ko, bet="П2", status="TOP")
+    picks.add_pick(db, source="footy", home="Кристал Пэлас", away="Ньюкасл", kickoff=ko,
+                   bet="ТБ 1.5", prob=0.84, price=1.18, status="PLAY")
+    ms = lineup_watch.due_matches(db, NOW)
+    assert len(ms) == 1 and ms[0]["home"] == "Crystal Palace FC" and len(ms[0]["legs"]) == 1

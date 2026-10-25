@@ -23,7 +23,7 @@ from typing import Callable, Dict, List, Optional, Sequence
 FETCH_MIN = 75
 LAST_CALL_MIN = 40
 PLAY_EV = -0.02          # как 🟡 МОЖНО: потеря не больше маржи Пари
-STATUSES = ("VALUE", "PLAY", "LEAN", "COMBO")
+STATUSES = ("VALUE", "PLAY", "LEAN")     # комбо в линии Пари не найти — не проверяем
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS lineup_alerts (
@@ -46,13 +46,23 @@ def due_matches(db, now: datetime) -> List[dict]:
     rows = db.execute("SELECT * FROM picks WHERE sport IN ('football','hockey') AND result IS NULL "
                       "AND source IN ('footy','user','paper')").fetchall()
     out: Dict[tuple, dict] = {}
-    for r in rows:
-        t = _ko(r["kickoff"]) if len(r["kickoff"] or "") > 10 else None
+
+    def same(m, r):   # мои советы из чата — по-русски, разборы бота — по-английски
+        return m["sport"] == r["sport"] and (_ko(m["kickoff"]) - _ko(r["kickoff"])).total_seconds() \
+            == 0 and min(team_score(r["home"], m["home"]),       # (русский текст, англ. название)
+                         team_score(r["away"], m["away"])) >= 0.6
+    # английские названия — первыми: по ним ищутся составы и вратари
+    timed = sorted((r for r in rows if len(r["kickoff"] or "") > 10),
+                   key=lambda r: not (r["home"].isascii() and r["away"].isascii()))
+    for r in timed:
+        t = _ko(r["kickoff"])
         if t is None or not now < t <= now + timedelta(minutes=FETCH_MIN):
             continue
-        key = (r["home"], r["away"], r["kickoff"][:10])
-        m = out.setdefault(key, {"sport": r["sport"], "home": r["home"], "away": r["away"],
-                                 "kickoff": r["kickoff"], "legs": []})
+        m = next((x for x in out.values() if same(x, r)), None)
+        if m is None:
+            m = out.setdefault((r["home"], r["away"], r["kickoff"][:10]),
+                               {"sport": r["sport"], "home": r["home"], "away": r["away"],
+                                "kickoff": r["kickoff"], "legs": []})
         if r["source"] == "footy" and r["status"] in STATUSES:
             m["legs"].append(r)
     for r in rows:      # твои ноги: дата без времени
@@ -144,7 +154,7 @@ def price_line(r, now_price: Optional[float]) -> str:
     was = r["price"]
     if now_price is None:
         return "в линии Пари не нашёл — сверь сам" + (f", брать от {1 / p:.2f}" if p else "")
-    s = f"Пари {now_price:g}" + (f" (было {was:g})" if was and abs(was - now_price) > 1e-9 else "")
+    s = f"Пари {now_price:.2f}" + (f" (было {was:.2f})" if was and abs(was - now_price) > 1e-9 else "")
     if not p:
         return s
     ev = p * now_price - 1
