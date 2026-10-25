@@ -201,3 +201,19 @@ def test_nhl_lab_maps_reg_markets_to_pari(env, monkeypatch):
     got = {u: sb.bets(db, u)[0]["legs"][0]["bet"] for u in sb.LAB_NHL if sb.bets(db, u)}
     assert got == {-24: "Победа Детройт (с ОТ)", -20: "ТБ 5.5 (осн. время)",
                    -21: "Фора Бостон -1.5 (осн. время)"}
+
+
+def test_advice_maps_archive_picks_to_line(env):
+    db, cat = env
+    sb._ADVICE["t"] = -1e18
+    picks.add_pick(db, source="footy", home="Arsenal", away="Chelsea", kickoff=KO.isoformat(),
+                   bet="ТБ (2.5)", prob=0.55, price=1.85, status="PLAY")
+    picks.add_pick(db, source="footy", sport="hockey", home="Detroit Red Wings", away="Boston Bruins",
+                   kickoff=KO.isoformat(), bet="Фора Boston Bruins -1.5 (осн. время)", prob=0.36,
+                   price=2.5, status="LEAN")
+    adv = sb.advice(db, cat, ttl=0, now=NOW)
+    ars, det = _ev(cat, "Арсенал"), _ev(cat, "Детройт")
+    a = adv[ars["id"]][0]
+    assert a["key"] == "totals.2.5.over" and a["verdict"] == "✅ ставь" and a["ok"]
+    h = adv[det["id"]][0]
+    assert h["key"] == "reg.spreads.away.-1.5" and h["verdict"].startswith("⏳ ждём от") and not h["ok"]

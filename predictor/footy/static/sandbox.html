@@ -36,6 +36,21 @@ main{padding:0 0 140px}
 header.searching #q{display:block}
 header.searching .logo{display:none}
 mark{background:none;color:var(--acc);font-weight:800}
+.adv{display:flex;align-items:center;gap:8px;width:100%;margin-top:8px;padding:8px 10px;border-radius:8px;text-align:left;
+  background:rgba(255,229,0,.08);box-shadow:inset 0 0 0 1px rgba(255,229,0,.45);font-size:13px}
+.adv .bot{font-size:16px}
+.adv .t{flex:1;min-width:0}
+.adv .t b{color:var(--acc)}
+.adv .t small{display:block;color:var(--muted);font-size:11.5px}
+.adv .p{font-weight:800}
+.adv.on{background:var(--acc);color:var(--acc-ink)} .adv.on .t b,.adv.on .t small{color:var(--acc-ink)}
+.adv.wait{opacity:.7}
+.odd.star{box-shadow:inset 0 0 0 1.5px var(--acc)}
+.odd.star span::before{content:'★ ';color:var(--acc)}
+.odd.star.on span::before{color:var(--acc-ink)}
+.advbox{background:var(--panel);margin:0 8px 8px;border-radius:10px;padding:12px;box-shadow:inset 0 0 0 1px rgba(255,229,0,.45)}
+.advbox h3{margin:0 0 4px;font-size:14px;color:var(--acc)}
+.advbox p{margin:0 0 6px;color:var(--muted);font-size:12px}
 .ev{background:var(--panel);margin:0 8px 6px;border-radius:10px;padding:10px 12px}
 .ev .top{display:flex;justify-content:space-between;color:var(--muted);font-size:12px;margin-bottom:6px}
 .ev .teams{display:flex;justify-content:space-between;align-items:center;gap:8px}
@@ -281,7 +296,8 @@ function applyChanged() {   // новые цены — сразу в купон;
 function header() { if (S.me) $('#bal').innerHTML = `${money(S.me.balance)}<small>монет</small>`; }
 function oddBtn(ev, o, market, short) {
   if (!o || !o.price) return `<div class="odd off"><span>${esc(short || '')}</span><b>—</b></div>`;
-  return `<button class="odd ${inSlip(ev.id, o.key) ? 'on' : ''}" data-ev="${ev.id}" data-key="${esc(o.key)}">
+  const star = (ev.advice || []).some(a => a.key === o.key) ? ' star' : '';
+  return `<button class="odd${star} ${inSlip(ev.id, o.key) ? 'on' : ''}" data-ev="${ev.id}" data-key="${esc(o.key)}">
     <span>${esc(short || o.label)}</span><b>${fx(o.price)}</b></button>`;
 }
 function mainOutcomes(ev) {
@@ -304,7 +320,17 @@ function evRow(ev) {
     <button class="more" data-open="${ev.id}">+${ev.n_markets} ›</button></div>
     <div class="teams" data-open="${ev.id}"><div class="names"><div>${hl(ev.home)}</div><div>${hl(ev.away)}</div></div></div>
     <div class="odds">${mo.map((o, i) => o ? oddBtn(ev, o, o.market, o.label)
-      : (i === 1 ? '<div></div>' : oddBtn(ev, null, '', ''))).join('')}</div></div>`;
+      : (i === 1 ? '<div></div>' : oddBtn(ev, null, '', ''))).join('')}</div>${advChip(ev)}</div>`;
+}
+function advLine(ev, a) {
+  return `<button class="adv ${a.ok ? '' : 'wait'} ${inSlip(ev.id, a.key) ? 'on' : ''}" data-ev="${ev.id}" data-key="${esc(a.key)}">
+    <span class="bot">🤖</span><span class="t"><b>Совет:</b> ${esc(a.market)} — ${esc(a.label)}
+    <small>шанс ${a.prob ? Math.round(a.prob * 100) + '%' : '—'} · ${esc(a.verdict)}</small></span><span class="p">${fx(a.price)}</span></button>`;
+}
+function advChip(ev) {
+  const A = ev.advice || [];
+  if (!A.length) return '';
+  return advLine(ev, A[0]) + (A.length > 1 ? `<button class="more" data-open="${ev.id}" style="margin-top:6px">ещё ${A.length - 1} ${A.length - 1 === 1 ? 'совет' : 'совета'} ›</button>` : '');
 }
 function groups(evs) {   // {турнир: [матчи по времени]} в порядке LEAGUE_ORDER
   const by = {};
@@ -324,9 +350,11 @@ function lineView() {
     const sp = SPORTS.map(([k, t]) => `<button data-sport="${k}" class="${S.sport === k ? 'on' : ''}">${t}</button>`).join('');
     const all = S.events.filter(e => e.sport === S.sport);
     const leagues = groups(all).map(g => g[0]);
-    const chips = leagues.length > 1 ? `<div class="chips"><button class="chip ${!S.league ? 'on' : ''}" data-lg="">Все</button>` +
+    const nAdv = all.filter(e => (e.advice || []).length).length;
+    const chips = leagues.length > 1 || nAdv ? `<div class="chips"><button class="chip ${!S.league ? 'on' : ''}" data-lg="">Все</button>` +
+      (nAdv ? `<button class="chip ${S.league === '__adv' ? 'on' : ''}" data-lg="__adv">🤖 Советы · ${nAdv}</button>` : '') +
       leagues.map(l => `<button class="chip ${S.league === l ? 'on' : ''}" data-lg="${esc(l)}">${esc(LEAGUE_NAME[l] || l)}</button>`).join('') + '</div>' : '';
-    evs = all.filter(e => !S.league || e.league === S.league);
+    evs = all.filter(e => !S.league || (S.league === '__adv' ? (e.advice || []).length : e.league === S.league));
     html += `<div class="sports">${sp}</div>${chips}<main>`;
   }
   if (!evs.length) html += `<div class="empty">${!S.events.length ? 'Загружаю линию Пари…' : q ? 'Ничего не нашёл' : 'Матчей в линии нет'}</div>`;
@@ -345,6 +373,10 @@ function eventView() {
   let html = `<div class="evhead"><button class="back" data-back>‹ Линия</button>
     <div class="lgn">${esc(ev.league_full)} · ${when(ev.start)}</div>
     <h2>${esc(ev.home)}</h2><h2>${esc(ev.away)}</h2></div><main>`;
+  if ((ev.advice || []).length) {
+    html += `<div class="advbox"><h3>🤖 Совет Claude</h3><p>Шанс — честный (по линии Pinnacle), вердикт — по кэфу Пари сейчас. ★ — этот исход в линии ниже.</p>` +
+      ev.advice.map(a => advLine(ev, a)).join('') + `</div>`;
+  }
   ev.markets.forEach((m, mi) => {
     const closed = S.closed && S.closed[ev.id + mi];
     html += `<div class="mk ${closed ? 'closed' : ''}"><h3 data-mk="${mi}">${esc(m.title)}<i>${closed ? '›' : '⌄'}</i></h3>
@@ -413,6 +445,8 @@ function findOutcome(eid, key) {
   const ev = S.evOpen && S.ev && S.ev.id === eid ? S.ev : S.events.find(e => e.id === eid);
   if (!ev) return null;
   if (ev.markets) for (const m of ev.markets) for (const o of m.outcomes) if (o.key === key) return [ev, o, m.title];
+  const a = (ev.advice || []).find(a => a.key === key);
+  if (a) return [ev, { key: a.key, label: a.label, price: a.price }, a.market];
   const o = mainOutcomes(ev).find(o => o && o.key === key);
   return o ? [ev, o, o.market] : null;
 }
@@ -425,7 +459,7 @@ function bind() {
     S.collapsed[b.dataset.grp] = !S.collapsed[b.dataset.grp]; render(); });
   V.querySelectorAll('[data-open]').forEach(b => b.onclick = () => openEvent(b.dataset.open));
   V.querySelectorAll('[data-back]').forEach(b => b.onclick = () => { S.evOpen = false; S.ev = null; render(); window.scrollTo(0, S.scroll || 0); });
-  V.querySelectorAll('.odd[data-ev]').forEach(b => b.onclick = () => {
+  V.querySelectorAll('.odd[data-ev], .adv[data-ev]').forEach(b => b.onclick = () => {
     const f = findOutcome(b.dataset.ev, b.dataset.key); if (f) toggle(f[0], f[1], f[2]); });
   V.querySelectorAll('[data-mk]').forEach(h => h.onclick = () => {
     S.closed = S.closed || {}; const k = S.ev.id + h.dataset.mk; S.closed[k] = !S.closed[k]; render(); });

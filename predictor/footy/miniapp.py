@@ -87,12 +87,14 @@ class App:
         if path == "/api/events":
             evs = sorted(self.cat.events().values(), key=lambda e: (e["start_dt"], e["league"]))
             sport = q.get("sport")
-            return [sb.public(e) for e in evs if not sport or e["sport"] == sport]
+            adv = self._advice()
+            return [{**sb.public(e), "advice": adv.get(e["id"], [])}
+                    for e in evs if not sport or e["sport"] == sport]
         if path == "/api/event":
             ev = self.cat.event(q.get("id", ""), full=True)
             if ev is None:
                 return {"error": "Матч уже начался или снят с линии"}, 404
-            return sb.public(ev, with_markets=True)
+            return {**sb.public(ev, with_markets=True), "advice": self._advice().get(ev["id"], [])}
         if path == "/api/bets":
             who = int(q["uid"]) if q.get("uid") not in (None, "") else uid
             return sb.bets(db, who, q.get("status"))
@@ -122,6 +124,13 @@ class App:
             sb.grant(db, int(body["uid"]), body.get("name", ""))
             return {"ok": True}
         return {"error": "not found"}, 404
+
+    def _advice(self) -> dict:
+        try:
+            return sb.advice(self.db, self.cat)
+        except Exception:
+            traceback.print_exc()
+            return {}
 
     # --------------------------------------------------------- фон
     def tick(self) -> None:

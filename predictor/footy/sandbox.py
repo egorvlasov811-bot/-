@@ -729,3 +729,70 @@ def lab_report(db) -> str:
     if len(done) < 100:
         out.append("\nДо ~100 рассчитанных ставок на рынок выводы — шум.")
     return "\n".join(x for x in out if x is not None)
+
+
+# ------------------------------------------------------------------ советы бота/Claude в линии
+ADVICE_STATUSES = ("VALUE", "PLAY", "LEAN")
+_ADVICE: dict = {"t": -1e18, "v": {}}
+
+
+def _outcome_for_pick(ev: dict, bet: str, home: str, away: str) -> Optional[dict]:
+    """Исход линии под ставку архива; англ. названия команд подменяются названиями Пари."""
+    x = _find_outcome(ev, bet)
+    if x is None:
+        b = bet
+        for mine, theirs in ((home, ev["home"]), (away, ev["away"])):
+            if mine and mine in b:
+                b = b.replace(mine, theirs)
+        if b != bet:
+            x = _find_outcome(ev, b)
+    return x
+
+
+def advice(db, cat: "Catalog", ttl: float = 120, now: Optional[datetime] = None) -> Dict[str, list]:
+    """{id события: [совет, ...]} — открытые советы архива (VALUE/МОЖНО/LEAN) на матчи линии,
+    с ценой Пари сейчас и вердиктом. Кэш ttl секунд."""
+    if time.time() - _ADVICE["t"] < ttl:
+        return _ADVICE["v"]
+    now = now or datetime.now(timezone.utc)
+    evs = cat.events(now)
+    q = ",".join("?" * len(ADVICE_STATUSES))
+    rows = db.execute(f"SELECT * FROM picks WHERE source='footy' AND result IS NULL AND status IN ({q}) "
+                      "ORDER BY id DESC", ADVICE_STATUSES).fetchall()
+    out: Dict[str, list] = {}
+    seen = set()
+    for r in rows:
+        if len(r["kickoff"] or "") > 10:
+            try:
+                if datetime.fromisoformat(r["kickoff"].replace("Z", "+00:00")) <= now:
+                    continue
+            except ValueError:
+                pass
+        sport = r["sport"] or "football"
+        ev = _match_event({k: e for k, e in evs.items() if e["sport"] == sport},
+                          r["home"], r["away"], r["kickoff"] or "")
+        if ev is None:
+            continue
+        x = _outcome_for_pick(ev, r["bet"], r["home"], r["away"])
+        if x is None or (ev["id"], x["key"]) in seen:
+            continue
+        seen.add((ev["id"], x["key"]))
+        p = r["prob"]
+        e = p * x["price"] - 1 if p else None
+        if e is None:
+            verdict = "сверь кэф"
+        elif e >= 0.01:
+            verdict = "✅ ставь"
+        elif e >= -0.02:
+            verdict = "🟡 можно, одинаром"
+        else:
+            verdict = f"⏳ ждём от {1.01 / p:.2f}"
+        out.setdefault(ev["id"], []).append({
+            "key": x["key"], "label": x["label"], "market": x["market"], "price": x["price"],
+            "prob": p, "need": round(1.01 / p, 2) if p else None,
+            "ev": round(e, 4) if e is not None else None, "status": r["status"], "verdict": verdict,
+            "ok": e is not None and e >= -0.02})
+    for lst in out.values():          # сначала то, что можно ставить сейчас, потом — по шансу
+        lst.sort(key=lambda a: (not a["ok"], -(a["prob"] or 0)))
+    _ADVICE.update(t=time.time(), v=out)
+    return out
