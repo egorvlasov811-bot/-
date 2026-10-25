@@ -1156,16 +1156,22 @@ def ru_lines(d: dict) -> List[str]:
     groups = ru_groups(rows)
     gname = ["/".join(RU_NAMES.get(b, b) for b in g) for g in groups]
     out = ["", "🇷🇺 <b>Российские конторы сейчас</b> <i>(✅ — кэф не ниже порога «брать от»)</i>"]
-    rows.sort(key=lambda r: -max(r["ru"].values()) * r["prob"])
+    from .cards import USER_BOOKS, _ru_best
+    # сначала то, что есть в Пари/Фонбете (там ставишь); ✅ — только по их кэфу
+    rows.sort(key=lambda r: (_ru_best(r) is None, -(_ru_best(r) or (0, max(r["ru"].values())))[1]
+                             * r["prob"]))
     for r in rows[:12]:
         need = mp(r["prob"])
-        best = max(r["ru"].values())
-        got = [(n, next((r["ru"][b] for b in g if b in r["ru"]), None))
+        mine = _ru_best(r)
+        got = [(n, g, next((r["ru"][b] for b in g if b in r["ru"]), None))
                for g, n in zip(groups, gname)]
-        got = [(n, x) for n, x in got if x]
-        parts = [f"<b>{n} {x:.2f}</b>" if x == best and len(got) > 1 else f"{n} {x:.2f}"
-                 for n, x in got]
-        mark = "✅" if best >= need else "❌"
+        got = [(n, g, x) for n, g, x in got if x]
+        parts = [f"<b>{n} {x:.2f}</b>" if mine and x == mine[1] and g[0] in USER_BOOKS
+                 else f"{n} {x:.2f}" + ("" if g[0] in USER_BOOKS else " (для сравнения)")
+                 for n, g, x in got]
+        if mine is None:
+            parts.append("в Пари такой линии нет")
+        mark = "✅" if mine and mine[1] >= need else "❌"
         out.append(f"{mark} {_esc(bet_name(r['label'], r.get('side')))}: " + " · ".join(parts)
                    + f" <i>(нужно {need:.2f}, шанс {_pct(r['prob'])})</i>")
     return out

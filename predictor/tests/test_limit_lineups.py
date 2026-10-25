@@ -65,3 +65,14 @@ def test_bet_side():
     assert lineup_watch.bet_side("ИТБ2 1.5") == "away"
     assert lineup_watch.bet_side("ТМ 2.5") is None
     assert lineup_watch.bet_side("Ж/К ТБ 3.5") is None
+
+
+def test_verdict_only_by_user_books():
+    from footy import cards
+    only_mar = {"ru": {"marathon": 2.1}}
+    assert cards._ru_best(only_mar) is None
+    assert "в Пари такой линии нет" in cards._ru_line(only_mar, 1.9)
+    both = {"ru": {"pari": 1.8, "fonbet": 1.8, "marathon": 1.95}}
+    assert cards._ru_best(both) == ("pari", 1.8)
+    line = cards._ru_line(both, 1.9)
+    assert line.startswith("Пари/Фонбет 1.8 ") and "✅" not in line and "Марафон 1.95 (для сравнения)" in line

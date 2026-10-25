@@ -66,11 +66,18 @@ def _price(x: Optional[float]) -> str:
 
 
 RU_NAMES = {"pari": "Пари", "fonbet": "Фонбет", "marathon": "Марафон"}
+# где ставит пользователь: вердикт (VALUE/МОЖНО/LEAN, «ниже порога») — только по
+# ИХ кэфу и только по линиям, которые у них есть (Ж/К ТБ 4.5 бывает лишь у
+# Марафона); остальные конторы — для сравнения
+import os as _os
+USER_BOOKS = [b.strip() for b in _os.environ.get("FOOTY_USER_BOOKS", "pari,fonbet").split(",")
+              if b.strip()]
 
 
 def _ru_best(r: dict):
-    """Лучший кэф в российских конторах для строки: (контора, кэф) или None."""
-    ru = r.get("ru") or {}
+    """Лучший кэф в конторах пользователя (Пари/Фонбет): (контора, кэф) или None,
+    если такой линии у них нет."""
+    ru = {b: x for b, x in (r.get("ru") or {}).items() if b in USER_BOOKS}
     if not ru:
         return None
     b = max(ru, key=ru.get)
@@ -78,14 +85,20 @@ def _ru_best(r: dict):
 
 
 def _ru_line(r: dict, mp: float) -> str:
-    """«Марафон 1.60 ✅ · Пари/Фонбет 1.57» — одинаковые линии в одной записи."""
+    """«Пари/Фонбет 1.57 ✅ · Марафон 1.60 (для сравнения)»; линии нет в Пари — так и пишем."""
     ru = r.get("ru") or {}
     by_price: dict = {}
     for b, x in ru.items():
-        by_price.setdefault(x, []).append(RU_NAMES.get(b, b))
-    return " · ".join("/".join(sorted(ns, key=lambda n: n != "Пари")) + f" {_price(x)}"
-                      + (" ✅" if x >= mp else "")
-                      for x, ns in sorted(by_price.items(), key=lambda kv: -kv[0]))
+        if b in USER_BOOKS:
+            by_price.setdefault(x, []).append(RU_NAMES.get(b, b))
+    out = [ "/".join(sorted(ns, key=lambda n: n != "Пари")) + f" {_price(x)}" + (" ✅" if x >= mp else "")
+            for x, ns in sorted(by_price.items(), key=lambda kv: -kv[0])]
+    if not out and ru:
+        out = ["в Пари такой линии нет"]
+    other = [f"{RU_NAMES.get(b, b)} {_price(x)}" for b, x in ru.items() if b not in USER_BOOKS]
+    if other:
+        out.append(" · ".join(other) + " (для сравнения)")
+    return " · ".join(out)
 
 
 def prob_range(r: dict) -> tuple:
@@ -171,7 +184,7 @@ def card_picks(d: dict) -> dict:
     from .service import market_rows, _agrees, CHEAP, SKILL
     from .alerts import MIN_EV, MIN_PROB
     rows = market_rows(d)
-    has_ru = any(r.get("ru") for r in rows)
+    has_ru = any(_ru_best(r) for r in rows)
     # ротация у команды (состав за час до матча) — ставки за неё не советуем
     rot = rotated(d)
     blocked = [r for r in rows if favors(r) in rot] if rot else []
@@ -219,7 +232,8 @@ def card_picks(d: dict) -> dict:
         return (sum(xs) / len(xs) - r["prob"]) * SKILL.get(r["group"], 1.0)
 
     cands = [r for r in rows if r["label"] not in shown and r["model"] is not None
-             and 0.4 <= r["prob"] <= 0.85 and _agrees(r) and not cheap(r)]
+             and 0.4 <= r["prob"] <= 0.85 and _agrees(r) and not cheap(r)
+             and (not has_ru or _ru_best(r))]     # линии нет в Пари — не предлагаем
     cands.sort(key=lambda r: (-lean(r), -r["prob"]))
     picked, per = [], set()
     for r in cands:
@@ -395,8 +409,9 @@ def match_card(d: dict) -> str:
         r, mp = p["row"], p["need"]
         lines.append(f"🔎 <b>LEAN · {st.esc(p['bet'])} от {mp:.2f}</b>")
         tail = _ru_line(r, mp) if r.get("ru") else "сверь кэф в своей конторе"
-        if r.get("ru"):
-            tail += " — ниже порога, ждём" if max(r["ru"].values()) < mp else ""
+        b = _ru_best(r)
+        if b:
+            tail += " — ниже порога, ждём" if b[1] < mp else " — ✅ бери"
         lines.append(f"<i>шанс {pct_range(r)}{_hist_txt(r)} · {tail}</i>")
     if not good and not picked and not play:
         lines.append("❌ <b>PASS</b>")
