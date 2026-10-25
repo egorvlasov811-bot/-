@@ -8,6 +8,7 @@ def _no_ru_books(monkeypatch):
     monkeypatch.setenv("FOOTY_MONEYPUCK", "")
     monkeypatch.setenv("FOOTY_PAPER", "")
     monkeypatch.setenv("FOOTY_REVIEW_BLOCK", "")
+    monkeypatch.setenv("FOOTY_ESPN_LINEUPS", "")
     monkeypatch.setenv("FOOTY_BANK", "")
     monkeypatch.setenv("FOOTY_JOURNAL_AUTO", "")
     monkeypatch.setenv("FOOTY_HIST_ADJ", "")

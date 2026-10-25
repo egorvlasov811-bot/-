@@ -89,6 +89,10 @@ def same_player(api_name: str, full_name: str) -> bool:
     """«K. Kvaratskhelia» ~ «Khvicha Kvaratskhelia»; при сомнении — да
     (лучше не заметить замену, чем поднять ложную тревогу)."""
     a, b = _tokens(api_name), set(_tokens(full_name))
+    if "." not in api_name and len(a) >= 2 and len(b) >= 2:
+        # оба имени полные (ESPN ↔ ESPN/Understat): сверяем фамилию, а не любое слово —
+        # иначе «Jan Bakker» совпал бы с «Jan Dijkstra»
+        return a[-1] in b
     return bool(a) and any(t in b for t in a)
 
 
@@ -282,16 +286,41 @@ class LineupSource:
         return out if len(out) == 2 else None
 
     def for_match(self, home: str, away: str, kickoff_utc: str) -> Optional[Dict[str, SideLineup]]:
-        """Составы с отметкой, кто из основы не в старте; None — ещё нет."""
+        """Составы с отметкой, кто из основы не в старте; None — ещё нет.
+        API-Football + основа Understat (топ-5); чего нет — из ESPN (любая его лига)."""
         fx = self.find(home, away, kickoff_utc)
-        if fx is None:
-            return None
-        lu = self.lineup(fx)
+        lu = self.lineup(fx) if fx is not None else None
         if lu is None:
-            return None
+            return self._espn_match(home, away, kickoff_utc)
         for side, name in (("home", home), ("away", away)):
             regs = self.players.regulars(name)
             if regs:
                 lu[side].known = True
                 lu[side].missing = compare(lu[side].xi, regs)
+        if not all(lu[s].known for s in ("home", "away")) and self.espn is not None:
+            try:   # вне топ-5: основа по последним матчам из ESPN
+                regs = self.espn.regulars_for(home, away, kickoff_utc)
+                for side in ("home", "away"):
+                    if not lu[side].known and regs.get(side):
+                        lu[side].known = True
+                        lu[side].missing = compare(lu[side].xi, regs[side])
+            except Exception:
+                pass
         return lu
+
+    @property
+    def espn(self):
+        if not hasattr(self, "_espn"):
+            self._espn = None
+            if os.environ.get("FOOTY_ESPN_LINEUPS", "1"):
+                from .espn_lineups import EspnLineups
+                self._espn = EspnLineups()
+        return self._espn
+
+    def _espn_match(self, home: str, away: str, kickoff_utc: str):
+        if self.espn is None:
+            return None
+        try:
+            return self.espn.for_match(home, away, kickoff_utc)
+        except Exception:
+            return None

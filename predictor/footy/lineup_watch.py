@@ -256,7 +256,7 @@ def run(db, send: Callable[[int, str], None], chats: Sequence[int], src=None,
         left = (_ko(m["kickoff"]) - now).total_seconds() / 60
         sides = goalies = None
         if m["sport"] == "football":
-            if src is None and os.environ.get("API_FOOTBALL_KEY"):
+            if src is None:            # без ключа API-Football — составы из ESPN
                 from .data.lineups import LineupSource
                 src = LineupSource()
             if src is not None:

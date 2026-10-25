@@ -353,7 +353,8 @@ class FootyService:
     @property
     def lineup_source(self):
         """None без ключа API-Football — тогда составы не смотрим."""
-        if self._lineup_source is None and os.environ.get("API_FOOTBALL_KEY"):
+        if self._lineup_source is None and (os.environ.get("API_FOOTBALL_KEY")
+                                            or os.environ.get("FOOTY_ESPN_LINEUPS", "1")):
             from .data.lineups import LineupSource
             self._lineup_source = LineupSource()
         return self._lineup_source
