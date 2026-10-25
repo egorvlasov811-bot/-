@@ -38,3 +38,21 @@ def test_espn_lineup_and_regulars(tmp_path):
     assert lu["home"].rotation                                      # 3 основных — ротация
     assert lu["away"].known and lu["away"].missing == []
     assert src.for_match("Ajax", "PSV", "2026-10-25T14:00:00Z") is None
+
+
+def test_merge_sources():
+    from footy.data.lineups import Regular, SideLineup, merge_regulars, merge_side
+    u = [Regular("Khvicha Kvaratskhelia", 900, 0.3), Regular("Stanislav Lobotka", 900, 0.05),
+         Regular("Mathias Olivera", 900, 0.02)]                      # Оливера — только Understat, мал
+    e = [Regular("Khvicha Kvaratskhelia", 450, 0.4), Regular("Stanislav Lobotka", 450, 0.1),
+         Regular("Scott McTominay", 450, 0.3)]                       # МакТоминей — только ESPN, заметен
+    regs = merge_regulars(u, e)
+    assert [r.name for r in regs] == ["Khvicha Kvaratskhelia", "Stanislav Lobotka", "Scott McTominay"]
+    api = SideLineup("Napoli", ["K. Kvaratskhelia", "S. Lobotka", "A. Rrahmani"])
+    esp = SideLineup("Napoli", ["Khvicha Kvaratskhelia", "Stanislav Lobotka", "Amir Rrahmani",
+                                "Scott McTominay"])
+    m = merge_side(api, esp, regs)
+    assert m.sources == ["API-Football", "ESPN"] and m.missing == []   # МакТоминей есть в ESPN XI
+    assert m.notes and "только ESPN — Scott McTominay" in m.notes[0]
+    only = merge_side(api, None, regs)
+    assert [r.name for r in only.missing] == ["Scott McTominay"]

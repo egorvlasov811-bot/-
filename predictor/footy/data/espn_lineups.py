@@ -154,6 +154,22 @@ class EspnLineups:
         return [Regular(x, starts[x] * 90, shares[x] / norm) for x in names]
 
     # ------------------------------------------------------------ составы
+    def lineup(self, home: str, away: str, kickoff: str) -> Optional[Dict[str, SideLineup]]:
+        """Только стартовые составы ESPN (без основы); None — ещё нет."""
+        e = self.find(home, away, kickoff)
+        if e is None:
+            return None
+        s = self._summary(e["league"], str(e["id"]), final=False)
+        out = {}
+        for r in (s or {}).get("rosters") or []:
+            tid = str((r.get("team") or {}).get("id"))
+            side = "home" if tid == str(e["home_id"]) else "away" if tid == str(e["away_id"]) else None
+            xi = [(p.get("athlete") or {}).get("displayName") for p in r.get("roster") or []
+                  if p.get("starter")]
+            if side and len(xi) >= 11:
+                out[side] = SideLineup((r.get("team") or {}).get("displayName", ""), xi)
+        return out if len(out) == 2 else None
+
     def for_match(self, home: str, away: str, kickoff: str) -> Optional[Dict[str, SideLineup]]:
         """Подтверждённые составы с отметкой, кто из основы не в старте; None — ещё нет."""
         e = self.find(home, away, kickoff)

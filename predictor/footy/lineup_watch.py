@@ -207,6 +207,13 @@ def render(m: dict, now: datetime, sides: Optional[dict] = None,
     out = [f"{icon} <b>{title}</b>: {_esc(ru(m['home']))} — {_esc(ru(m['away']))} "
            f"(через {left} мин)"]
     if sides:
+        src = sorted({x for sd in ("home", "away") for x in (sides.get(sd) or {}).get("sources") or []},
+                     key=lambda x: x.startswith("основа"))
+        if src:
+            out.append(f"<i>источники: {_esc(', '.join(src))}</i>")
+        for side in ("home", "away"):
+            for n in (sides.get(side) or {}).get("notes") or []:
+                out.append(f"⚠️ {_esc(ru(m[side]))}: {_esc(n)}")
         for side in ("home", "away"):
             s = sides.get(side) or {}
             miss = s.get("missing") or []

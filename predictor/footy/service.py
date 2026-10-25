@@ -1221,7 +1221,12 @@ def lineup_lines(d: dict) -> List[str]:
         return ["📋 Составы ещё не объявлены (обычно за ~час до матча)."]
     if not lu.get("confirmed"):
         return []
-    out = ["📋 <b>Составы подтверждены</b>"]
+    src = sorted({x for side in ("home", "away") for x in (lu.get(side) or {}).get("sources") or []},
+                 key=lambda x: x.startswith("основа"))
+    out = ["📋 <b>Составы подтверждены</b>" + (f" <i>({_esc(', '.join(src))})</i>" if src else "")]
+    for side in ("home", "away"):
+        for n in (lu.get(side) or {}).get("notes") or []:
+            out.append(f"⚠️ {_esc(ru(d[side]))}: {_esc(n)}")
     for side in ("home", "away"):
         s = lu.get(side) or {}
         miss = s.get("missing") or []

@@ -53,6 +53,8 @@ class SideLineup:
     xi: List[str]
     known: bool = False                       # есть ли «основа» для сравнения
     missing: List[Regular] = field(default_factory=list)
+    sources: List[str] = field(default_factory=list)   # откуда состав и основа
+    notes: List[str] = field(default_factory=list)     # расхождения источников
 
     @property
     def missing_share(self) -> float:
@@ -67,7 +69,7 @@ class SideLineup:
 
     def to_dict(self) -> dict:
         return {"team": self.team, "xi": self.xi, "known": self.known,
-                "rotation": self.rotation,
+                "rotation": self.rotation, "sources": self.sources, "notes": self.notes,
                 "missing": [{"name": r.name, "share": round(r.share, 3)}
                             for r in self.missing]}
 
@@ -98,6 +100,50 @@ def same_player(api_name: str, full_name: str) -> bool:
 
 def compare(xi: List[str], regulars: List[Regular]) -> List[Regular]:
     return [r for r in regulars if not any(same_player(n, r.name) for n in xi)]
+
+
+SOLO_SHARE = 0.10      # основной только по одному источнику — учитываем, если заметен в атаке
+
+
+def merge_regulars(understat: List[Regular], espn: List[Regular]) -> List[Regular]:
+    """Основа из двух источников: оба согласны — точно основной; только один —
+    берём, если вклад в атаку от SOLO_SHARE. Доля — xG Understat, иначе ESPN."""
+    if not understat or not espn:
+        return list(understat or espn or [])
+    out, used = [], set()
+    for u in understat:
+        e = next((x for x in espn if same_player(x.name, u.name) or same_player(u.name, x.name)), None)
+        if e is not None:
+            used.add(e.name)
+            out.append(u)
+        elif u.share >= SOLO_SHARE:
+            out.append(u)
+    out += [e for e in espn if e.name not in used and e.share >= SOLO_SHARE]
+    tot = sum(r.share for r in out) or 1.0
+    return [Regular(r.name, r.minutes, r.share / tot) for r in out]
+
+
+def merge_side(api: Optional[SideLineup], espn: Optional[SideLineup],
+               regs: List[Regular]) -> Optional[SideLineup]:
+    """Один состав из двух: не в старте = нет ни в одном XI; расхождения — в notes."""
+    if api is None and espn is None:
+        return None
+    base = espn or api
+    side = SideLineup(base.team, list(base.xi))
+    side.sources = [n for n, x in (("API-Football", api), ("ESPN", espn)) if x is not None]
+    if api is not None and espn is not None:
+        only_api = [n for n in api.xi if not any(same_player(n, m) or same_player(m, n) for m in espn.xi)]
+        only_espn = [m for m in espn.xi if not any(same_player(n, m) or same_player(m, n) for n in api.xi)]
+        if only_api or only_espn:
+            side.notes.append("источники расходятся: "
+                              + (f"только API — {', '.join(only_api[:3])}" if only_api else "")
+                              + ("; " if only_api and only_espn else "")
+                              + (f"только ESPN — {', '.join(only_espn[:3])}" if only_espn else ""))
+    if regs:
+        side.known = True
+        both = list(api.xi if api else []) + list(espn.xi if espn else [])
+        side.missing = compare(both, regs)
+    return side
 
 
 # ------------------------------------------------------------------ основа
@@ -288,25 +334,35 @@ class LineupSource:
     def for_match(self, home: str, away: str, kickoff_utc: str) -> Optional[Dict[str, SideLineup]]:
         """Составы с отметкой, кто из основы не в старте; None — ещё нет.
         API-Football + основа Understat (топ-5); чего нет — из ESPN (любая его лига)."""
-        fx = self.find(home, away, kickoff_utc)
-        lu = self.lineup(fx) if fx is not None else None
-        if lu is None:
-            return self._espn_match(home, away, kickoff_utc)
-        for side, name in (("home", home), ("away", away)):
-            regs = self.players.regulars(name)
-            if regs:
-                lu[side].known = True
-                lu[side].missing = compare(lu[side].xi, regs)
-        if not all(lu[s].known for s in ("home", "away")) and self.espn is not None:
-            try:   # вне топ-5: основа по последним матчам из ESPN
-                regs = self.espn.regulars_for(home, away, kickoff_utc)
-                for side in ("home", "away"):
-                    if not lu[side].known and regs.get(side):
-                        lu[side].known = True
-                        lu[side].missing = compare(lu[side].xi, regs[side])
+        try:
+            fx = self.find(home, away, kickoff_utc)
+            api = self.lineup(fx) if fx is not None else None
+        except Exception:
+            api = None
+        esp, eregs = None, {}
+        if self.espn is not None:            # ESPN — всегда: второй состав и вторая «основа»
+            try:
+                esp = self.espn.lineup(home, away, kickoff_utc)
+                eregs = self.espn.regulars_for(home, away, kickoff_utc)
             except Exception:
-                pass
-        return lu
+                esp, eregs = None, {}
+        if api is None and esp is None:
+            return None
+        out = {}
+        for side, name in (("home", home), ("away", away)):
+            try:
+                ureg = self.players.regulars(name)
+            except Exception:
+                ureg = []
+            regs = merge_regulars(ureg, eregs.get(side) or [])
+            m = merge_side((api or {}).get(side), (esp or {}).get(side), regs)
+            if m is not None:
+                if ureg:
+                    m.sources.append("основа: Understat" + (" + ESPN" if eregs.get(side) else ""))
+                elif eregs.get(side):
+                    m.sources.append("основа: ESPN")
+                out[side] = m
+        return out if len(out) == 2 else None
 
     @property
     def espn(self):
@@ -317,10 +373,4 @@ class LineupSource:
                 self._espn = EspnLineups()
         return self._espn
 
-    def _espn_match(self, home: str, away: str, kickoff_utc: str):
-        if self.espn is None:
-            return None
-        try:
-            return self.espn.for_match(home, away, kickoff_utc)
-        except Exception:
-            return None
+
