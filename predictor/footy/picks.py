@@ -408,10 +408,33 @@ def _save_stats(db, sport, home, away, day, st) -> None:
                 sport, home, away, day))
 
 
+class _Memo:
+    """Итоги дня — один запрос за прогон: незавершённый день (ESPN) не кэшируется
+    на диск, и без этого каждая нога заново опрашивала 21 лигу."""
+
+    def __init__(self, res):
+        self.res, self._m = res, {}
+
+    def football_any(self, day):
+        k = ("fb", day)
+        if k not in self._m:
+            self._m[k] = self.res.football_any(day)
+        return self._m[k]
+
+    def us_day(self, sport, day):
+        k = (sport, day)
+        if k not in self._m:
+            self._m[k] = self.res.us_day(sport, day)
+        return self._m[k]
+
+    def football_stats(self, fid):
+        return self.res.football_stats(fid)
+
+
 def grade(db, res=None, now: Optional[datetime] = None) -> int:
     """Рассчитывает все ноги, у которых матч уже сыгран; затем купоны."""
     from .data.results import Results
-    res = res or Results()
+    res = _Memo(res or Results())
     now = now or datetime.now(timezone.utc)
     rows = db.execute("SELECT * FROM picks WHERE result IS NULL").fetchall()
     done = 0
