@@ -95,9 +95,11 @@ def revoke(db, uid: int) -> None:
 
 
 def account(db, uid: int, name: str = "") -> dict:
+    lab = LAB.get(uid)
     db.execute("INSERT OR IGNORE INTO sb_accounts (uid, name, balance, created) VALUES (?,?,?,?)",
-               (uid, name or str(uid), START, picks._now()))
-    if name and uid != CLAUDE:
+               (uid, lab[0] if lab else (name or str(uid)), LAB_START if lab else START,
+                picks._now()))
+    if name and uid != CLAUDE and uid not in LAB:
         db.execute("UPDATE sb_accounts SET name=? WHERE uid=?", (name, uid))
     db.commit()
     return dict(db.execute("SELECT * FROM sb_accounts WHERE uid=?", (uid,)).fetchone())
@@ -340,22 +342,22 @@ def place(db, cat: Catalog, uid: int, legs: Sequence[dict], stake: float,
         seen = _p(l.get("price"))
         if seen and x["price"] < seen - 1e-9:
             changed[f"{ev['id']}|{x['key']}"] = x["price"]
-        got.append((ev, x))
+        got.append((ev, x, l.get("prob")))
     if changed and not accept_changes:
         raise BetError("Кэф изменился", changed)
     price = 1.0
-    for _, x in got:
+    for _, x, _prob in got:
         price *= x["price"]
     price = round(min(price, MAX_PRICE), 2)
     cur = db.execute("INSERT INTO coupons (created_at, source, stake, price, note) "
                      "VALUES (?,?,?,?,?)", (picks._now(), "sandbox", stake, price, str(uid)))
     cid = cur.lastrowid
-    for ev, x in got:
+    for ev, x, prob in got:
         db.execute(
             "INSERT INTO picks (created_at, source, coupon_id, sport, competition, kickoff, home, "
-            "away, bet, grp, price, book, stake, note) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "away, bet, grp, prob, price, book, stake, note) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (picks._now(), "sandbox", cid, ev["sport"], ev["league"], ev["start"], ev["home"],
-             ev["away"], x["bet"], picks.group_of(x["bet"]), x["price"], BOOK,
+             ev["away"], x["bet"], picks.group_of(x["bet"]), prob, x["price"], BOOK,
              stake if len(got) == 1 else None, f"{uid}|{ev['id']}|{x['key']}|{x['label']}|{x['market']}"))
     db.execute("UPDATE sb_accounts SET balance=balance-? WHERE uid=?", (stake, uid))
     cur = db.execute("INSERT INTO sb_bets (uid, coupon_id, created, stake, price, legs, status) "
@@ -473,11 +475,15 @@ def leaders(db) -> List[dict]:
     out = []
     for a in db.execute("SELECT * FROM sb_accounts").fetchall():
         s = stats(db, a["uid"])
-        if a["uid"] != CLAUDE and not s["n"] and a["balance"] == START:
+        lab = a["uid"] in LAB
+        if a["uid"] != CLAUDE and not lab and not s["n"] and a["balance"] == START:
             continue
-        out.append({"uid": a["uid"], "name": a["name"], "balance": a["balance"],
+        if lab and not s["n"]:
+            continue
+        out.append({"uid": a["uid"], "name": a["name"], "balance": a["balance"], "lab": lab,
                     "total": a["balance"] + s["in_play"], **s})
-    return sorted(out, key=lambda x: -x["total"])
+    # лаборатория — отдельно и по ROI: у неё свой большой счёт, сравнивать балансы нельзя
+    return sorted(out, key=lambda x: (x["lab"], -(x["roi"] or 0) if x["lab"] else -x["total"]))
 
 
 # ------------------------------------------------------------------ Claude
@@ -554,3 +560,99 @@ def autobet(db, cat: Catalog, now: Optional[datetime] = None) -> int:
             print(f"sandbox autobet {r['home']}-{r['away']}: {e}")
     db.commit()
     return n
+
+
+# ------------------------------------------------------------------ лаборатория
+# Тестовые счета Claude по рынкам: на КАЖДЫЙ разобранный ботом матч ставят по
+# LAB_STAKE на все линии рынка с шансом LAB_P_LO…LAB_P_HI по текущей цене Пари —
+# без отбора. Через пару недель видно, где (рынок × шанс × перевес) ставки по
+# Пари реально в плюсе, а где модель или линия ошибаются. Отчёт — lab_report().
+LAB = {-10: ("🧪 Тест: Ж/К", "cards", None), -11: ("🧪 Тест: ТБ голов", "goals", "ТБ"),
+       -12: ("🧪 Тест: ТМ голов", "goals", "ТМ"), -13: ("🧪 Тест: угловые", "corners", None)}
+LAB_START = 1_000_000.0
+LAB_STAKE = 100.0
+LAB_P_LO, LAB_P_HI = 0.40, 0.92
+_LAB_CAT: Optional["Catalog"] = None
+
+
+def lab_enabled() -> bool:
+    return bool(os.environ.get("FOOTY_LAB", "1"))
+
+
+def lab_record(d: dict, db=None, cat=None, now: Optional[datetime] = None) -> int:
+    """Ставки лаборатории по разбору матча (бот его уже посчитал — кредиты не нужны).
+    Одна ставка на линию на счёт; матч должен быть в линии Пари и ещё не начаться."""
+    global _LAB_CAT
+    if not lab_enabled() or not d.get("home") or not d.get("kickoff"):
+        return 0
+    from .service import market_rows
+    from .cards import bet_name
+    db = db or connect()
+    if cat is None:
+        _LAB_CAT = _LAB_CAT or Catalog()
+        cat = _LAB_CAT
+    now = now or datetime.now(timezone.utc)
+    ev = _match_event(cat.events(now), d["home"], d["away"], d["kickoff"])
+    if ev is None:
+        return 0
+    n = 0
+    for uid, (name, group, side) in LAB.items():
+        account(db, uid)
+        for r in market_rows(d):
+            if r["group"] != group or not (LAB_P_LO <= r["prob"] <= LAB_P_HI):
+                continue
+            if side and not r["label"].startswith(side):
+                continue
+            x = _find_outcome(ev, bet_name(r["label"], r.get("side")))
+            if x is None:
+                continue
+            tag = f"{uid}|{ev['id']}|{x['key']}|%"
+            if db.execute("SELECT 1 FROM picks WHERE source='sandbox' AND note LIKE ?",
+                          (tag,)).fetchone():
+                continue
+            try:
+                place(db, cat, uid, [{"id": ev["id"], "key": x["key"], "prob": r["prob"]}],
+                      LAB_STAKE, accept_changes=True, now=now)
+                n += 1
+            except BetError:
+                continue
+    return n
+
+
+def lab_report(db) -> str:
+    """Что заходит: по счёту-рынку, шансу и перевесу по цене Пари на момент ставки."""
+    uids = tuple(LAB)
+    rows = db.execute(
+        "SELECT p.*, b.uid FROM picks p JOIN sb_bets b ON b.coupon_id = p.coupon_id "
+        f"WHERE p.source='sandbox' AND b.uid IN ({','.join('?' * len(uids))}) "
+        "AND p.prob IS NOT NULL", uids).fetchall()
+    done = [r for r in rows if r["result"] is not None and r["result"] >= 0]
+    out = [f"🧪 Лаборатория: ставок {len(rows)}, рассчитано {len(done)} (по {LAB_STAKE:g} на линию, цена Пари)"]
+
+    def line(name, rs):
+        if not rs:
+            return None
+        n = len(rs)
+        won = sum(1.0 if r["result"] == 1 else 0.0 for r in rs)
+        push = sum(1 for r in rs if r["result"] == 0.5)
+        exp = sum(r["prob"] for r in rs)
+        ret = sum(r["price"] if r["result"] == 1 else 1.0 if r["result"] == 0.5 else 0.0 for r in rs)
+        return (f"{name:<22} {n:>4} | зашло {won / n * 100:3.0f}% (ждали {exp / n * 100:3.0f}%)"
+                f"{f' возвр {push}' if push else ''} | ROI {(ret - n) / n * 100:+6.1f}%")
+    for uid, (name, _, _) in LAB.items():
+        rs = [r for r in done if r["uid"] == uid]
+        if not rs:
+            continue
+        out += ["", name, line("всего", rs)]
+        for lo, hi in ((0.40, 0.50), (0.50, 0.55), (0.55, 0.65), (0.65, 0.75), (0.75, 0.93)):
+            x = line(f"шанс {lo * 100:.0f}–{hi * 100:.0f}%", [r for r in rs if lo <= r["prob"] < hi])
+            if x:
+                out.append(x)
+        for lo, hi, nm in ((-1, -0.05, "Пари режет >5%"), (-0.05, -0.02, "режет 2–5%"),
+                           (-0.02, 0.01, "около честной"), (0.01, 9, "выше честной")):
+            x = line(nm, [r for r in rs if lo <= r["prob"] * r["price"] - 1 < hi])
+            if x:
+                out.append(x)
+    if len(done) < 100:
+        out.append("\nДо ~100 рассчитанных ставок на рынок выводы — шум.")
+    return "\n".join(x for x in out if x is not None)

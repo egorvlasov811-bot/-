@@ -311,6 +311,8 @@ def cmd_sandbox(args: argparse.Namespace) -> int:
             print(r["uid"], r["name"], r["added_at"])
     elif args.action == "settle":
         print(f"Закрыто ставок: {len(sb.settle(db))}")
+    elif args.action == "lab":
+        print(sb.lab_report(db))
     elif args.action == "events":
         cat = sb.Catalog()
         for e in sorted(cat.events().values(), key=lambda e: e["start_dt"]):
@@ -1013,7 +1015,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("sandbox", parents=[common],
                         help="песочница: report / grant / revoke / access / events / bet / settle")
-    sp.add_argument("action", choices=["report", "grant", "revoke", "access", "events", "bet", "settle"])
+    sp.add_argument("action", choices=["report", "grant", "revoke", "access", "events", "bet", "settle", "lab"])
     sp.add_argument("--uid", default=None)
     sp.add_argument("--name", default=None)
     sp.add_argument("--text", default=None, help="events: фильтр по названию (и показать рынки)")

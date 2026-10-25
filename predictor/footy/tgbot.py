@@ -43,6 +43,7 @@ HELP = ("⚽ <b>footy</b> — статистический разбор матч
         "/bet — записать свою ставку (одинар или экспресс), бот сам проверит итог.\n"
         "/app — 🎰 песочница: ставки виртуальными монетами по линии Пари (мини-апп); "
         "пустить друга: /sbadd ID.\n"
+        "/lab — 🧪 лаборатория: какие рынки (Ж/К, ТБ, ТМ, угловые) реально в плюсе по цене Пари.\n"
         "/limit 1000 — лимит проигрыша на день: после каждой /bet покажу, сколько осталось.\n"
         "/tip — прогноз капера (вручную): бот покажет его в карточке и посчитает, как капер заходит.\n"
         "/bank — виртуальный банк footy: 5 000 → 100 000 без денег, ставки на выбор бота.\n"
@@ -256,6 +257,15 @@ class Bot:
             return
         if low.startswith(("/app", "/sandbox", "/песочница", "/sbadd", "/sbdel")):
             self._sandbox(chat, text)
+            return
+        if low.startswith(("/lab", "/лаб")):
+            from . import sandbox as sb
+            db = sb.connect()
+            try:
+                sb.settle(db)
+            except Exception as e:
+                print(f"lab settle: {e}")
+            self.send(chat, "<pre>" + st_esc(sb.lab_report(db)) + "</pre>")
             return
         if low.startswith(("/limit", "/лимит")):
             from . import picks

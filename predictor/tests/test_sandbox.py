@@ -158,3 +158,25 @@ def test_app_routes(env):
     assert me["balance"] == sb.START and me["owner"]
     evs = app.route("GET", "/api/events", {"sport": "hockey"}, {}, {"id": 111})
     assert len(evs) == 1 and evs[0]["main"][1] == 4.2
+
+
+def test_lab_bets_each_market_line_once_and_reports(env, monkeypatch):
+    db, cat = env
+    import footy.service as svc
+    rows = [{"group": "goals", "label": "ТБ 2.5", "prob": 0.55, "side": None},
+            {"group": "goals", "label": "ТМ 2.5", "prob": 0.45, "side": None},
+            {"group": "goals", "label": "ТБ 3", "prob": 0.30, "side": None},       # шанс мал
+            {"group": "cards", "label": "ТМ 3.5 карт.", "prob": 0.52, "side": None},
+            {"group": "cards", "label": "ТБ 4 карт.", "prob": 0.40, "side": None},  # не x.5 — нет у Пари
+            {"group": "1x2", "label": "П1 (Arsenal)", "prob": 0.5, "side": "home"}]
+    monkeypatch.setattr(svc, "market_rows", lambda d: rows)
+    d = {"home": "Arsenal", "away": "Chelsea", "kickoff": KO.isoformat()}
+    assert sb.lab_record(d, db, cat, NOW) == 3
+    assert sb.lab_record(d, db, cat, NOW) == 0                    # не дублируем
+    names = {b["uid"]: b["legs"][0]["bet"] for u in sb.LAB for b in sb.bets(db, u)}
+    assert names == {-11: "ТБ 2.5", -12: "ТМ 2.5", -10: "Ж/К ТМ 3.5"}
+    sb.settle(db, Res(), KO + timedelta(hours=3))                 # 2:1, жёлтых 3
+    rep = sb.lab_report(db)
+    assert "🧪 Тест: ТБ голов" in rep and "зашло 100%" in rep
+    lead = sb.leaders(db)
+    assert [p["lab"] for p in lead][-1] is True                   # лаборатория — в конце

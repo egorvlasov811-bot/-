@@ -381,6 +381,14 @@ function topView() {
   const L = S.leaders;
   if (!L) return html + `<div class="empty">Загружаю…</div></main>`;
   L.forEach((p, i) => {
+    if (p.lab && !(L[i - 1] || {}).lab) html += `<div class="lg"><span><b>🧪 Лаборатория Claude</b> · по 100 на каждую линию рынка, цена Пари</span></div>`;
+    if (p.lab) {
+      html += `<div class="lead" data-who="${p.uid}"><div class="n">🧪</div><div class="who">${esc(p.name.replace('🧪 ', ''))}
+        <small>${p.settled} ставок · ${p.won} выиграло${p.open ? ' · в игре ' + p.open : ''}</small></div>
+        <div class="sum"><span class="${(p.roi || 0) >= 0 ? 'pos' : 'neg'}">${p.roi == null ? '—' : (p.roi >= 0 ? '+' : '') + (p.roi * 100).toFixed(1) + '%'}</span>
+        <small class="${p.profit >= 0 ? 'pos' : 'neg'}">${p.profit >= 0 ? '+' : ''}${money(p.profit)}</small></div></div>`;
+      return;
+    }
     html += `<div class="lead" data-who="${p.uid}"><div class="n">${i + 1}</div><div class="who">${esc(p.name)}
       <small>${p.settled} ставок · ${p.won} выиграло${p.open ? ' · в игре ' + p.open : ''}</small></div>
       <div class="sum">${money(p.total)}<small class="${p.profit >= 0 ? 'pos' : 'neg'}">${p.roi == null ? '—' : (p.roi >= 0 ? '+' : '') + (p.roi * 100).toFixed(1) + '% ROI'}</small></div></div>`;

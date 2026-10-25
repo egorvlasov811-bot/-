@@ -39,6 +39,11 @@ def record_football(d: dict, db=None) -> int:
     """Бумажные ставки по разбору матча; возвращает число новых."""
     if not enabled() or not d.get("home") or not d.get("kickoff"):
         return 0
+    try:   # лаборатория песочницы: тесты Ж/К, ТБ, ТМ, угловых по цене Пари
+        from . import sandbox
+        sandbox.lab_record(d)
+    except Exception as e:
+        print(f"lab: {e}")
     from . import picks
     from .cards import card_picks, bet_name
     from .value import min_price
