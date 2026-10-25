@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS match_stats (
   yc INTEGER, rc INTEGER, corners INTEGER, cards_mean REAL,
   PRIMARY KEY (sport, home, away, day)
 );
+CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT);
 """
 
 
@@ -665,6 +666,53 @@ def render_cards(c: dict) -> str:
             f"жёлтых было {c['yellow']:.2f}, жёлтых+красных {c['yellow_red']:.2f}.\n"
             f"Разрыв с жёлтыми {c['gap']:+.2f}; сейчас поправка FOOTY_CARDS_SHIFT={CARDS_SHIFT:g}. "
             "Менять её — только на 50+ матчах.")
+
+
+# ------------------------------------------------------------------ дневной лимит
+MSK = timezone(timedelta(hours=3))
+
+
+def get_limit(db) -> Optional[float]:
+    r = db.execute("SELECT v FROM settings WHERE k='daily_limit'").fetchone()
+    return float(r["v"]) if r and r["v"] else None
+
+
+def set_limit(db, amount: Optional[float]) -> None:
+    db.execute("INSERT OR REPLACE INTO settings (k, v) VALUES ('daily_limit', ?)",
+               ("" if not amount else f"{amount:g}",))
+    db.commit()
+
+
+def day_risk(db, now: Optional[datetime] = None) -> dict:
+    """Купоны пользователя, записанные сегодня (МСК): поставлено, вернулось
+    (по рассчитанным), в игре; risk — сколько потеряешь, если всё в игре проиграет."""
+    now = now or datetime.now(timezone.utc)
+    start = datetime.combine(now.astimezone(MSK).date(), datetime.min.time(), MSK)
+    since = start.astimezone(timezone.utc).isoformat(timespec="seconds")
+    rows = db.execute("SELECT * FROM coupons WHERE source='user' AND created_at >= ?",
+                      (since,)).fetchall()
+    staked = sum(r["stake"] or 0 for r in rows)
+    done = [r for r in rows if r["result"] is not None or r["cashout"] is not None]
+    returned = sum(r["payout"] or 0 for r in done)
+    pending = sum(r["stake"] or 0 for r in rows if r not in done)
+    return {"n": len(rows), "staked": staked, "returned": returned, "pending": pending,
+            "risk": staked - returned, "limit": get_limit(db)}
+
+
+def limit_text(r: dict) -> str:
+    """Строка под записанным купоном: сколько осталось до лимита дня."""
+    lim = r["limit"]
+    base = (f"Сегодня: {r['n']} куп., поставлено {r['staked']:g}₽, вернулось {r['returned']:g}₽"
+            + (f", в игре {r['pending']:g}₽" if r["pending"] else ""))
+    if not lim:
+        return base + "\nЛимит на день не задан: /limit 1000"
+    left = lim - r["risk"]
+    if left <= 0:
+        return (base + f"\n⛔ <b>Лимит дня {lim:g}₽ исчерпан</b> (под риском {r['risk']:g}₽). "
+                "Сегодня больше не ставь: отыгрываться — самый дорогой способ проиграть.")
+    if left <= lim * 0.25:
+        return base + f"\n⚠️ До лимита дня осталось {left:g}₽ из {lim:g}₽ — только одинары, малыми суммами."
+    return base + f"\nДо лимита дня {left:g}₽ из {lim:g}₽."
 
 
 def user_help() -> str:

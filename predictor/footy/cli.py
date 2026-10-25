@@ -287,6 +287,55 @@ def cmd_bot(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_miniapp(args: argparse.Namespace) -> int:
+    _load_dotenv()
+    from .miniapp import serve
+    serve(args.host, args.port)
+    return 0
+
+
+def cmd_sandbox(args: argparse.Namespace) -> int:
+    """Песочница: доступ по ID, ставки счёта Claude из чата, рейтинг, расчёт."""
+    _load_dotenv()
+    from . import sandbox as sb
+    db = sb.connect(args.db)
+    if args.action == "grant":
+        sb.grant(db, int(args.uid), args.name or "")
+        print(f"Доступ дан: {args.uid}")
+    elif args.action == "revoke":
+        sb.revoke(db, int(args.uid))
+        print(f"Доступ убран: {args.uid}")
+    elif args.action == "access":
+        print("из .env:", sb.env_ids())
+        for r in db.execute("SELECT * FROM sb_access"):
+            print(r["uid"], r["name"], r["added_at"])
+    elif args.action == "settle":
+        print(f"Закрыто ставок: {len(sb.settle(db))}")
+    elif args.action == "events":
+        cat = sb.Catalog()
+        for e in sorted(cat.events().values(), key=lambda e: e["start_dt"]):
+            if args.text and args.text.lower() not in f"{e['home']} {e['away']}".lower():
+                continue
+            print(e["id"], e["start"][:16], e["league"], f"{e['home']} — {e['away']}",
+                  sb.main_odds(e))
+            if args.text:
+                for m in sb.markets(e):
+                    print("   ", m["title"] + ":", ", ".join(f"{x['key']}={x['price']:g}"
+                                                         for x in m["outcomes"]))
+    elif args.action == "bet":
+        # python -m footy sandbox bet --uid 0 --stake 300 --legs f1a2b3c4d5e6:1x2.home,...
+        cat = sb.Catalog()
+        legs = [dict(zip(("id", "key"), x.split(":", 1))) for x in (args.legs or "").split(",") if x]
+        r = sb.place(db, cat, int(args.uid or sb.CLAUDE), legs, args.stake, accept_changes=True)
+        print(f"Ставка №{r['bet_id']}: {r['stake']:g} × {r['price']:g}, счёт {r['balance']:.0f}")
+    else:
+        for i, p in enumerate(sb.leaders(db), 1):
+            roi = f"{p['roi'] * 100:+.1f}%" if p["roi"] is not None else "—"
+            print(f"{i}. {p['name']}: {p['total']:.0f} (счёт {p['balance']:.0f}, "
+                  f"в игре {p['in_play']:.0f}), ставок {p['settled']}, ROI {roi}")
+    return 0
+
+
 def cmd_nhl_journal(args: argparse.Namespace) -> int:
     _load_dotenv()
     from . import hockey_journal as hj
@@ -955,6 +1004,23 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("bot", parents=[common],
                         help="Telegram-бот (нужен TELEGRAM_BOT_TOKEN)")
     sp.set_defaults(func=cmd_bot)
+
+    sp = sub.add_parser("miniapp", parents=[common],
+                        help="мини-апп «песочница» для бота (http://127.0.0.1:8060, наружу — через HTTPS)")
+    sp.add_argument("--host", default="127.0.0.1")
+    sp.add_argument("--port", type=int, default=8060)
+    sp.set_defaults(func=cmd_miniapp)
+
+    sp = sub.add_parser("sandbox", parents=[common],
+                        help="песочница: report / grant / revoke / access / events / bet / settle")
+    sp.add_argument("action", choices=["report", "grant", "revoke", "access", "events", "bet", "settle"])
+    sp.add_argument("--uid", default=None)
+    sp.add_argument("--name", default=None)
+    sp.add_argument("--text", default=None, help="events: фильтр по названию (и показать рынки)")
+    sp.add_argument("--legs", default=None, help="bet: id:ключ через запятую")
+    sp.add_argument("--stake", type=float, default=100)
+    sp.add_argument("--db", default=None)
+    sp.set_defaults(func=cmd_sandbox)
 
     sp = sub.add_parser("journal", parents=[common],
                         help="журнал прогнозов: run — снимок+результаты, report — метрики")

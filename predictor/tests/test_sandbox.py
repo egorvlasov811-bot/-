@@ -1,0 +1,160 @@
+import hashlib
+import hmac
+import json
+import time
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urlencode
+
+import pytest
+
+from footy import miniapp, picks, sandbox as sb
+from footy.data.rubk import RuEvent
+
+NOW = datetime.now(timezone.utc).replace(microsecond=0)
+KO = NOW + timedelta(hours=5)
+
+
+class RB:
+    def __init__(self):
+        self.fb = [
+            RuEvent("Арсенал", "Челси", KO, "Англия. Премьер-Лига. Сезон 26/27", {
+                "1x2": {"home": 2.0, "draw": 3.5, "away": 3.8}, "dc": {"1X": 1.3, "12": 1.3, "X2": 1.8},
+                "totals": {"2.5": {"over": 1.9, "under": 1.9}, "3": {"over": 2.4, "under": 1.55}},
+                "btts": {"yes": 1.8, "no": 2.0}, "team1": {"1.5": {"over": 2.1, "under": 1.7}},
+                "cards": {"3.5": {"over": 1.8, "under": 1.9}, "4": {"over": 2.5, "under": 1.5}}}),
+            RuEvent("Бавария", "Байер", KO, "Германия. Бундеслига. Сезон 26/27",
+                    {"1x2": {"home": 1.5, "draw": 4.5, "away": 6.0}}),
+            RuEvent("Бавария II", "Аален", KO, "Германия. Бундеслига 3",
+                    {"1x2": {"home": 1.5, "draw": 4.5, "away": 6.0}}),
+        ]
+        self.us = {"hockey": [RuEvent("Детройт", "Бостон", KO, "НХЛ. Регулярный чемпионат", {
+            "ml": {"home": 2.1, "away": 1.75},
+            "reg": {"1x2": {"home": 2.6, "draw": 4.2, "away": 2.2},
+                    "totals": {"5.5": {"over": 1.9, "under": 1.9}},
+                    "spreads": {"home": {"1.5": 1.5}, "away": {"-1.5": 2.5}}}})], "basketball": []}
+
+    def events(self, book):
+        return self.fb
+
+    def us_events(self, book, sport):
+        return self.us[sport]
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setenv("FOOTY_SANDBOX_IDS", "111")
+    db = sb.connect(str(tmp_path / "s.db"))
+    cat = sb.Catalog(RB(), clock=lambda: 0)
+    return db, cat
+
+
+def _ev(cat, home):
+    return next(e for e in cat.events(NOW).values() if e["home"] == home)
+
+
+def test_catalog_filters_our_leagues(env):
+    _, cat = env
+    evs = cat.events(NOW)
+    assert {e["home"] for e in evs.values()} == {"Арсенал", "Бавария", "Детройт"}
+    ars = _ev(cat, "Арсенал")
+    keys = {x["key"]: x for m in sb.markets(ars) for x in m["outcomes"]}
+    assert keys["1x2.home"]["bet"] == "П1" and keys["team1.1.5.over"]["bet"] == "ИТБ1 1.5"
+    assert "cards.3.5.over" in keys and "cards.4.over" not in keys   # карточки — только x.5
+    det = _ev(cat, "Детройт")
+    keys = {x["key"]: x["bet"] for m in sb.markets(det) for x in m["outcomes"]}
+    assert keys["ml.home"] == "Победа Детройт (с ОТ)"
+    assert keys["reg.spreads.away.-1.5"] == "Фора Бостон -1.5 (осн. время)"
+    assert sb.main_odds(det) == [2.6, 4.2, 2.2]
+
+
+def test_place_validates_and_debits(env):
+    db, cat = env
+    ars, bay = _ev(cat, "Арсенал"), _ev(cat, "Бавария")
+    with pytest.raises(sb.BetError, match="одного матча"):
+        sb.place(db, cat, 111, [{"id": ars["id"], "key": "1x2.home"},
+                                {"id": ars["id"], "key": "btts.yes"}], 100, now=NOW)
+    with pytest.raises(sb.BetError) as e:      # видел 2.10, сейчас 2.0 — спросим
+        sb.place(db, cat, 111, [{"id": ars["id"], "key": "1x2.home", "price": 2.1}], 100, now=NOW)
+    assert e.value.changed == {f"{ars['id']}|1x2.home": 2.0}
+    with pytest.raises(sb.BetError, match="меньше ставки"):
+        sb.place(db, cat, 111, [{"id": ars["id"], "key": "1x2.home"}], 20000, now=NOW)
+    r = sb.place(db, cat, 111, [{"id": ars["id"], "key": "1x2.home"},
+                                {"id": bay["id"], "key": "1x2.home"}], 1000, now=NOW)
+    assert r["price"] == 3.0 and r["balance"] == sb.START - 1000
+    with pytest.raises(sb.BetError, match="начался"):
+        sb.place(db, cat, 111, [{"id": ars["id"], "key": "1x2.home"}], 100, now=KO)
+
+
+class Res:
+    def football_any(self, day):
+        return [{"id": 1, "home": "Arsenal", "away": "Chelsea", "hg": 2, "ag": 1,
+                 "utc": KO.isoformat(), "status": "FT"},
+                {"id": 2, "home": "Bayern München", "away": "Bayer Leverkusen", "hg": 1, "ag": 1,
+                 "utc": KO.isoformat(), "status": "FT"}]
+
+    def football_stats(self, fid):
+        return {"yc": 3, "rc": 0, "corners": 9}
+
+    def us_day(self, sport, day):
+        return [{"home": "Detroit Red Wings", "away": "Boston Bruins", "hg": 3, "ag": 2,
+                 "ot": True, "final": True, "utc": KO.isoformat()}]
+
+
+def test_settle_pays_and_reports(env):
+    db, cat = env
+    ars, bay, det = _ev(cat, "Арсенал"), _ev(cat, "Бавария"), _ev(cat, "Детройт")
+    sb.place(db, cat, 111, [{"id": ars["id"], "key": "1x2.home"}], 100, now=NOW)        # 200
+    sb.place(db, cat, 111, [{"id": ars["id"], "key": "cards.3.5.under"}], 100, now=NOW)  # 190
+    sb.place(db, cat, 111, [{"id": ars["id"], "key": "1x2.home"},
+                            {"id": bay["id"], "key": "1x2.home"}], 100, now=NOW)        # 0
+    sb.place(db, cat, 111, [{"id": det["id"], "key": "ml.home"}], 100, now=NOW)          # 210
+    sb.place(db, cat, 111, [{"id": det["id"], "key": "reg.1x2.draw"}], 100, now=NOW)     # 420
+    assert sb.settle(db, Res(), NOW) == []                                               # рано
+    closed = sb.settle(db, Res(), KO + timedelta(hours=3))
+    assert sorted(b["status"] for b in closed) == ["lost", "won", "won", "won", "won"]
+    acc = sb.account(db, 111)
+    assert acc["balance"] == pytest.approx(sb.START - 500 + 200 + 190 + 210 + 420)
+    st = sb.stats(db, 111)
+    assert st["settled"] == 5 and st["won"] == 4
+    assert [p["uid"] for p in sb.leaders(db)][0] == 111
+    # песочница не попадает в отчёт по реальным ставкам
+    assert picks.report(db)["coupons"]["n"] == 0
+
+
+def test_autobet_mirrors_bot_value_pick(env):
+    db, cat = env
+    picks.add_pick(db, source="footy", home="Arsenal", away="Chelsea", kickoff=KO.isoformat(),
+                   bet="ТБ 2.5", status="VALUE", price=1.9)
+    assert sb.autobet(db, cat, NOW) == 1
+    assert sb.autobet(db, cat, NOW) == 0
+    b = sb.bets(db, sb.CLAUDE)[0]
+    assert b["legs"][0]["bet"] == "ТБ 2.5" and b["stake"] == sb.AUTOBET_STAKE
+
+
+def _init_data(token, user, auth_date):
+    pairs = {"auth_date": str(auth_date), "query_id": "AAE", "user": json.dumps(user)}
+    check = "\n".join(f"{k}={v}" for k, v in sorted(pairs.items()))
+    secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
+    pairs["hash"] = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+    return urlencode(pairs)
+
+
+def test_init_data_signature():
+    tok = "123:abc"
+    now = time.time()
+    good = _init_data(tok, {"id": 111, "first_name": "Егор"}, int(now))
+    assert miniapp.check_init_data(good, tok, now)["id"] == 111
+    assert miniapp.check_init_data(good, "123:other", now) is None
+    assert miniapp.check_init_data(good.replace("111", "222"), tok, now) is None
+    old = _init_data(tok, {"id": 111}, int(now) - 2 * 86400)
+    assert miniapp.check_init_data(old, tok, now) is None
+
+
+def test_app_routes(env):
+    db, cat = env
+    app = miniapp.App("t", catalog=cat)
+    app._local.db = db
+    me = app.route("GET", "/api/me", {}, {}, {"id": 111, "first_name": "Егор"})
+    assert me["balance"] == sb.START and me["owner"]
+    evs = app.route("GET", "/api/events", {"sport": "hockey"}, {}, {"id": 111})
+    assert len(evs) == 1 and evs[0]["main"][1] == 4.2

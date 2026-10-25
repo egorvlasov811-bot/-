@@ -1,0 +1,14 @@
+[Unit]
+Description=footy mini-app sandbox (127.0.0.1:8060, outside via Caddy HTTPS)
+After=network-online.target
+
+[Service]
+User=footy
+WorkingDirectory=/opt/footy/app
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/footy/venv/bin/python -m footy miniapp --host 127.0.0.1 --port 8060
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -209,6 +209,11 @@ def run(db, rubooks, send: Callable[[int, str], None], chats: Sequence[int],
         vbank.decide(db, now, sport="hockey")
     except Exception as e:
         print(f"vbank: {e}")
+    try:   # составы вышли — перепроверка открытых советов и твоих ставок
+        from . import lineup_watch
+        lineup_watch.run(db, send, chats, now=now)
+    except Exception as e:
+        print(f"lineups: {e}")
     if hits:
         text = render(hits)
         for c in chats:

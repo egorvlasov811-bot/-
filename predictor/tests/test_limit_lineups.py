@@ -1,0 +1,67 @@
+from datetime import datetime, timezone
+
+from footy import lineup_watch, picks
+from footy.data.lineups import Regular, SideLineup
+
+
+def _db(tmp_path):
+    return picks.connect(str(tmp_path / "l.db"))
+
+
+def test_limit_counts_today_coupons(tmp_path):
+    db = _db(tmp_path)
+    assert picks.day_risk(db)["limit"] is None
+    assert "/limit 1000" in picks.limit_text(picks.day_risk(db))
+    picks.set_limit(db, 1000)
+    picks.record_user(db, "Арсенал - Челси: П1 2.0\nсумма 400\nпроиграл")
+    picks.record_user(db, "Бавария - Байер: ТБ 2.5 1.5\nсумма 300")
+    r = picks.day_risk(db)
+    assert (r["staked"], r["returned"], r["pending"], r["risk"]) == (700, 0, 300, 700)
+    assert "До лимита дня 300₽ из 1000₽" in picks.limit_text(r)
+    picks.record_user(db, "Интер - Милан: X 3.4\nсумма 300")
+    assert "исчерпан" in picks.limit_text(picks.day_risk(db))
+    picks.set_limit(db, None)
+    assert picks.get_limit(db) is None
+
+
+class Src:
+    def __init__(self, lu):
+        self.lu, self.calls = lu, 0
+
+    def for_match(self, home, away, kickoff):
+        self.calls += 1
+        return self.lu
+
+
+NOW = datetime(2026, 10, 25, 14, 0, tzinfo=timezone.utc)
+
+
+def test_lineup_alert_once_with_verdicts(tmp_path):
+    db = _db(tmp_path)
+    picks.add_pick(db, source="footy", home="Arsenal", away="Chelsea",
+                   kickoff="2026-10-25T15:00:00+00:00", bet="П2", price=3.1, status="VALUE")
+    picks.add_pick(db, source="paper", home="Arsenal", away="Chelsea",
+                   kickoff="2026-10-25T15:00:00+00:00", bet="ТБ 2.5", status="TOP")
+    picks.record_user(db, "25.10\nАрсенал - Челси: ТБ 2.5 1.8\nсумма 200")
+    # далёкий матч — рано
+    picks.add_pick(db, source="footy", home="Inter", away="Milan",
+                   kickoff="2026-10-25T19:45:00+00:00", bet="П1", status="VALUE")
+    away = SideLineup("Chelsea", ["A"], known=True,
+                      missing=[Regular("Cole Palmer", 900, 0.35)])
+    home = SideLineup("Arsenal", ["B"], known=True)
+    src = Src({"home": home, "away": away})
+    out = []
+    assert lineup_watch.run(db, lambda c, t: out.append(t), [1], src, NOW) == 1
+    text = out[0]
+    assert "Составы вышли" in text and "Cole Palmer (35% атаки)" in text and "ротация" in text
+    assert "бот: П2 @ 3.1 — ⚠️ против ставки" in text
+    assert "твоя: ТБ 2.5 @ 1.8 — ⚠️ голов может быть меньше" in text
+    assert lineup_watch.run(db, lambda c, t: out.append(t), [1], src, NOW) == 0
+    assert len(out) == 1 and src.calls == 1
+
+
+def test_bet_side():
+    assert lineup_watch.bet_side("П1") == "home"
+    assert lineup_watch.bet_side("ИТБ2 1.5") == "away"
+    assert lineup_watch.bet_side("ТМ 2.5") is None
+    assert lineup_watch.bet_side("Ж/К ТБ 3.5") is None

@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>footy bet</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{
+  --bg:#141414; --panel:#1f1f1f; --panel2:#2a2a2a; --line:#333; --text:#f2f2f2; --muted:#9a9a9a;
+  --acc:#ffe500; --acc-ink:#141414; --win:#3ecf6e; --lose:#ff5a5a; --void:#9a9a9a; --up:#3ecf6e; --down:#ff5a5a;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;max-width:100%;overflow-x:hidden;background:var(--bg);color:var(--text);font:14px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+header{position:sticky;top:0;z-index:5;background:#000;padding:10px 16px;display:flex;align-items:center;gap:10px}
+.logo{font-weight:900;font-size:18px;letter-spacing:-.5px}
+.logo b{background:var(--acc);color:var(--acc-ink);padding:1px 6px;border-radius:4px;margin-right:4px}
+.bal{margin-left:auto;background:var(--panel2);border-radius:18px;padding:6px 12px;font-weight:700}
+.bal small{color:var(--muted);font-weight:500;margin-left:4px}
+.sports{display:flex;gap:6px;padding:10px 16px 6px;background:#000;position:sticky;top:46px;z-index:4}
+.sports button{flex:1;min-width:0;white-space:nowrap;padding:8px 0;border-radius:8px;background:var(--panel);font-weight:600;color:var(--muted)}
+.sports button.on{background:var(--acc);color:var(--acc-ink)}
+.chips{display:flex;gap:6px;overflow-x:auto;padding:8px 16px;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{white-space:nowrap;padding:6px 12px;border-radius:16px;background:var(--panel);color:var(--muted);font-size:13px}
+.chip.on{background:var(--panel2);color:var(--text);box-shadow:inset 0 0 0 1px var(--acc)}
+main{padding:0 0 140px}
+.lg{padding:14px 16px 6px;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.4px;display:flex;justify-content:space-between}
+.ev{background:var(--panel);margin:0 8px 6px;border-radius:10px;padding:10px 12px}
+.ev .top{display:flex;justify-content:space-between;color:var(--muted);font-size:12px;margin-bottom:6px}
+.ev .teams{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.ev .names div{font-weight:600;padding:1px 0}
+.ev .more{color:var(--acc);font-size:12px;white-space:nowrap}
+.odds{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:8px}
+.odd{background:var(--panel2);border-radius:8px;padding:8px 6px;display:flex;justify-content:space-between;align-items:center;min-height:38px}
+.odd span{color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-right:4px}
+.odd b{font-weight:700}
+.odd.on{background:var(--acc);color:var(--acc-ink)}
+.odd.on span{color:var(--acc-ink)}
+.odd.off{opacity:.35;pointer-events:none}
+.mk{background:var(--panel);margin:0 8px 6px;border-radius:10px;overflow:hidden}
+.mk h3{margin:0;padding:12px;font-size:14px;display:flex;justify-content:space-between}
+.mk h3 i{color:var(--muted);font-style:normal}
+.mk .odds{padding:0 10px 10px;margin:0}
+.mk .odds.c2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.mk.closed .odds{display:none}
+.evhead{padding:16px;background:linear-gradient(180deg,#000,var(--bg))}
+.evhead .back{color:var(--acc);margin-bottom:10px}
+.evhead .lgn{color:var(--muted);font-size:12px}
+.evhead h2{margin:6px 0 2px;font-size:18px}
+.empty{color:var(--muted);text-align:center;padding:40px 16px}
+nav{position:fixed;left:0;right:0;bottom:0;background:#000;display:flex;padding:6px 0 calc(6px + env(safe-area-inset-bottom));z-index:6;border-top:1px solid var(--line)}
+nav button{flex:1;color:var(--muted);font-size:11px;display:flex;flex-direction:column;align-items:center;gap:2px}
+nav button .ic{font-size:19px;line-height:1}
+nav button.on{color:var(--acc)}
+.slipbar{position:fixed;left:8px;right:8px;bottom:calc(58px + env(safe-area-inset-bottom));background:var(--acc);color:var(--acc-ink);border-radius:10px;padding:12px 14px;display:none;justify-content:space-between;font-weight:800;z-index:6}
+.slipbar.show{display:flex}
+.sheet{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;z-index:10}
+.sheet.show{display:block}
+.sheet .box{position:absolute;left:0;right:0;bottom:0;max-height:88vh;overflow:auto;background:var(--panel);border-radius:16px 16px 0 0;padding:14px 16px calc(16px + env(safe-area-inset-bottom))}
+.sheet h3{margin:0 0 10px;display:flex;justify-content:space-between;align-items:center}
+.tabs{display:flex;background:var(--panel2);border-radius:8px;padding:3px;margin-bottom:10px}
+.tabs button{flex:1;padding:7px;border-radius:6px;color:var(--muted);font-weight:600}
+.tabs button.on{background:var(--bg);color:var(--text)}
+.leg{border-bottom:1px solid var(--line);padding:9px 0;display:flex;gap:8px}
+.leg .x{color:var(--muted);font-size:18px;padding:0 4px}
+.leg .m{flex:1;min-width:0}
+.leg .m small{color:var(--muted);display:block}
+.leg .p{font-weight:800}
+.leg .p.up{color:var(--up)} .leg .p.down{color:var(--down)}
+.row{display:flex;justify-content:space-between;margin:8px 0;color:var(--muted)}
+.row b{color:var(--text)}
+.stake{display:flex;gap:6px;margin:10px 0}
+.stake input{flex:1;min-width:0;background:var(--bg);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:10px;font-size:16px;font-weight:700}
+.quick{display:flex;gap:6px}
+.quick button{flex:1;background:var(--panel2);border-radius:8px;padding:8px 0;font-weight:600}
+.big{width:100%;background:var(--acc);color:var(--acc-ink);border-radius:10px;padding:13px;font-weight:800;font-size:15px;margin-top:10px}
+.big:disabled{opacity:.5}
+.warn{background:#3a2f00;color:var(--acc);border-radius:8px;padding:8px 10px;margin:8px 0;font-size:13px}
+.err{background:#3a1010;color:#ffb3b3;border-radius:8px;padding:8px 10px;margin:8px 0;font-size:13px}
+.bet{background:var(--panel);margin:0 8px 8px;border-radius:10px;padding:10px 12px}
+.bet .hd{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:6px}
+.st{font-weight:700;font-size:12px;padding:2px 8px;border-radius:10px;background:var(--panel2)}
+.st.won{background:rgba(62,207,110,.15);color:var(--win)} .st.lost{background:rgba(255,90,90,.15);color:var(--lose)} .st.void{color:var(--void)} .st.open{color:var(--acc)}
+.bl{padding:5px 0;border-top:1px dashed var(--line);display:flex;justify-content:space-between;gap:8px}
+.bl:first-of-type{border-top:0}
+.bl small{color:var(--muted);display:block}
+.ft{display:flex;justify-content:space-between;margin-top:6px;font-weight:700}
+.lead{display:flex;align-items:center;gap:10px;background:var(--panel);margin:0 8px 6px;border-radius:10px;padding:12px}
+.lead .n{width:24px;color:var(--muted);font-weight:800}
+.lead .who{flex:1}
+.lead .who small{color:var(--muted);display:block}
+.lead .sum{text-align:right;font-weight:800}
+.lead .sum small{display:block;font-weight:500}
+.pos{color:var(--win)} .neg{color:var(--lose)}
+.toast{position:fixed;left:50%;top:60px;transform:translateX(-50%);background:var(--panel2);padding:10px 16px;border-radius:10px;z-index:20;display:none;max-width:90%}
+.cards4{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:0 8px 10px}
+.cards4 div{background:var(--panel);border-radius:10px;padding:10px}
+.cards4 small{color:var(--muted);display:block}
+.cards4 b{font-size:16px}
+.link{color:var(--acc);padding:4px 0}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo"><b>footy</b>bet</div>
+  <div class="bal" id="bal">…</div>
+</header>
+<div id="view"></div>
+<div class="slipbar" id="slipbar"><span id="slipcount">Купон</span><span id="slipodds"></span></div>
+<nav>
+  <button data-tab="line" class="on"><span class="ic">⚽</span>Линия</button>
+  <button data-tab="bets"><span class="ic">🧾</span>Мои ставки</button>
+  <button data-tab="top"><span class="ic">🏆</span>Рейтинг</button>
+</nav>
+<div class="sheet" id="sheet"><div class="box" id="sheetbox"></div></div>
+<div class="toast" id="toast"></div>
+<script>
+const tg = window.Telegram && Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); try { tg.setHeaderColor('#000000'); tg.setBackgroundColor('#141414'); } catch (e) {} }
+const INIT = tg ? tg.initData : '';
+const S = { tab:'line', sport:'football', league:'', events:[], ev:null, me:null,
+            slip:[], mode:'express', stake:100, betsTab:'open', changed:{} };
+try { const s = JSON.parse(localStorage.getItem('sb_slip') || '[]'); if (Array.isArray(s)) S.slip = s; } catch (e) {}
+const SPORTS = [['football','⚽ Футбол'],['hockey','🏒 НХЛ'],['basketball','🏀 НБА']];
+const $ = s => document.querySelector(s);
+const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const money = x => Math.round(x).toLocaleString('ru-RU');
+const fx = x => x == null ? '—' : (+x).toFixed(2);
+const haptic = k => { try { tg && tg.HapticFeedback.impactOccurred(k || 'light'); } catch (e) {} };
+
+async function api(path, body) {
+  const r = await fetch(path, { method: body ? 'POST' : 'GET',
+    headers: { 'Authorization': 'tma ' + INIT, 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined });
+  const d = await r.json().catch(() => ({ error: 'сервер недоступен' }));
+  if (!r.ok) { const e = new Error(d.error || r.status); e.data = d; e.code = r.status; throw e; }
+  return d;
+}
+function toast(t) { const el = $('#toast'); el.textContent = t; el.style.display = 'block';
+  clearTimeout(toast.t); toast.t = setTimeout(() => el.style.display = 'none', 2600); }
+function saveSlip() { try { localStorage.setItem('sb_slip', JSON.stringify(S.slip)); } catch (e) {} }
+
+const MSK = { timeZone: 'Europe/Moscow' };
+function when(iso) {
+  const d = new Date(iso), now = new Date();
+  const day = d.toLocaleDateString('ru-RU', { ...MSK, day: '2-digit', month: '2-digit' });
+  const today = now.toLocaleDateString('ru-RU', { ...MSK, day: '2-digit', month: '2-digit' });
+  const tm = new Date(now.getTime() + 864e5).toLocaleDateString('ru-RU', { ...MSK, day: '2-digit', month: '2-digit' });
+  const t = d.toLocaleTimeString('ru-RU', { ...MSK, hour: '2-digit', minute: '2-digit' });
+  return (day === today ? 'Сегодня' : day === tm ? 'Завтра' : day) + ' ' + t;
+}
+
+// ------------------------------------------------------------ купон
+const inSlip = (id, key) => S.slip.some(l => l.id === id && l.key === key);
+function toggle(ev, o, market) {
+  haptic();
+  const i = S.slip.findIndex(l => l.id === ev.id);
+  if (i >= 0 && S.slip[i].key === o.key) S.slip.splice(i, 1);
+  else {
+    const leg = { id: ev.id, key: o.key, price: o.price, label: o.label, market,
+                  home: ev.home, away: ev.away, start: ev.start, sport: ev.sport, league: ev.league };
+    if (i >= 0) S.slip[i] = leg; else S.slip.push(leg);   // один исход на матч, как в Пари
+  }
+  saveSlip(); slipbar(); render();
+}
+function total() { return S.slip.reduce((p, l) => p * l.price, 1); }
+function slipbar() {
+  const b = $('#slipbar'); b.classList.toggle('show', S.slip.length > 0 && !$('#sheet').classList.contains('show'));
+  $('#slipcount').textContent = `Купон · ${S.slip.length}`;
+  $('#slipodds').textContent = S.slip.length > 1 ? `экспресс ${fx(total())}` : (S.slip[0] ? fx(S.slip[0].price) : '');
+}
+$('#slipbar').onclick = () => openSlip();
+$('#sheet').onclick = e => { if (e.target.id === 'sheet') closeSlip(); };
+function closeSlip() { $('#sheet').classList.remove('show'); slipbar(); }
+function openSlip(msg) {
+  $('#sheet').classList.add('show'); slipbar();
+  const n = S.slip.length, bal = S.me ? S.me.balance : 0;
+  if (!n) { closeSlip(); return; }
+  if (n === 1) S.mode = 'single';
+  else if (S.mode === 'single') S.mode = 'express';
+  const legs = S.slip.map((l, i) => {
+    const ch = S.changed[l.id + '|' + l.key];
+    const cls = ch === undefined ? '' : ch === null ? 'down' : ch > l.price ? 'up' : 'down';
+    const price = ch === undefined ? fx(l.price) : ch === null ? 'снят' : `${fx(l.price)} → ${fx(ch)}`;
+    return `<div class="leg"><button class="x" data-rm="${i}">×</button><div class="m">
+      <small>${esc(l.league)} · ${when(l.start)}</small>${esc(l.home)} — ${esc(l.away)}
+      <small>${esc(l.market)}: <b style="color:var(--text)">${esc(l.label)}</b></small></div>
+      <div class="p ${cls}">${price}</div></div>`;
+  }).join('');
+  const multi = n > 1;
+  const k = S.mode === 'express' ? total() : null;
+  const stake = +S.stake || 0;
+  const changed = Object.keys(S.changed).length > 0;
+  $('#sheetbox').innerHTML = `
+    <h3>Купон <button class="link" id="clear">Очистить</button></h3>
+    ${multi ? `<div class="tabs"><button data-mode="express" class="${S.mode==='express'?'on':''}">Экспресс</button>
+      <button data-mode="singles" class="${S.mode==='singles'?'on':''}">Одинары</button></div>` : ''}
+    ${legs}
+    ${S.mode === 'express' && n >= 3 ? `<div class="warn">Экспресс из ${n}: маржа конторы перемножается — каждая нога срезает ~5% ожидания. Песочница как раз покажет, сколько это стоит.</div>` : ''}
+    ${msg ? `<div class="err">${esc(msg)}</div>` : ''}
+    ${changed ? `<div class="warn">Кэфы изменились. Новые цены уже в купоне.</div>` : ''}
+    ${S.mode === 'express' ? `<div class="row">Общий кэф <b>${fx(k)}</b></div>` : ''}
+    <div class="stake"><input id="stake" type="number" inputmode="decimal" min="10" value="${stake || ''}" placeholder="Сумма${S.mode==='singles'?' на каждый':''}"></div>
+    <div class="quick">${[100, 500, 1000].map(v => `<button data-q="${v}">${v}</button>`).join('')}<button data-q="max">MAX</button></div>
+    <div class="row" id="winrow"></div>
+    <div class="row">На счёте <b>${money(bal)}</b></div>
+    <button class="big" id="place">${changed ? 'Принять кэфы и поставить' : 'Сделать ставку'}</button>`;
+  sums();
+  $('#sheetbox').querySelectorAll('[data-rm]').forEach(b => b.onclick = () => {
+    S.slip.splice(+b.dataset.rm, 1); saveSlip(); render(); openSlip(); });
+  $('#sheetbox').querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { S.mode = b.dataset.mode; openSlip(); });
+  $('#sheetbox').querySelectorAll('[data-q]').forEach(b => b.onclick = () => {
+    S.stake = b.dataset.q === 'max' ? Math.floor(S.mode === 'singles' ? bal / n : bal) : +b.dataset.q; openSlip(); });
+  $('#stake').oninput = e => { S.stake = e.target.value; sums(); };
+  $('#clear').onclick = () => { S.slip = []; S.changed = {}; saveSlip(); closeSlip(); render(); };
+  $('#place').onclick = place;
+}
+function sums() {   // пересчёт без перерисовки купона — клавиатура не прыгает
+  const n = S.slip.length, bal = S.me ? S.me.balance : 0, stake = +S.stake || 0;
+  const cost = S.mode === 'singles' ? stake * n : stake;
+  const win = S.mode === 'express' ? stake * total() : S.slip.reduce((s, l) => s + stake * l.price, 0);
+  $('#winrow').innerHTML = S.mode === 'singles'
+    ? `Всего ${n} × ${money(stake)} = ${money(cost)} <b>до ${money(win)}</b>` : `Возможный выигрыш <b>${money(win)}</b>`;
+  $('#place').disabled = !stake || stake < 10 || cost > bal;
+}
+async function place() {
+  const btn = $('#place'); btn.disabled = true; btn.textContent = 'Ставлю…';
+  const accept = Object.keys(S.changed).length > 0;
+  const legs = S.slip.map(l => ({ id: l.id, key: l.key, price: l.price }));
+  try {
+    if (S.mode === 'singles') {
+      const r = await api('/api/bets_many', { legs, stake: +S.stake, accept_changes: accept });
+      if (r.errors.length) {
+        const keep = new Set(r.errors.map(e => e.leg.id + '|' + e.leg.key));
+        S.slip = S.slip.filter(l => keep.has(l.id + '|' + l.key));
+        r.errors.forEach(e => Object.assign(S.changed, e.changed || {}));
+        applyChanged(); S.me.balance = r.balance; saveSlip();
+        toast(`Принято ${r.placed.length}, не прошло ${r.errors.length}`); openSlip(r.errors[0].error); header(); return;
+      }
+      S.me.balance = r.balance;
+    } else {
+      const r = await api('/api/bet', { legs, stake: +S.stake, accept_changes: accept });
+      S.me.balance = r.balance;
+    }
+    haptic('medium'); try { tg && tg.HapticFeedback.notificationOccurred('success'); } catch (e) {}
+    S.slip = []; S.changed = {}; saveSlip(); closeSlip(); header(); render(); toast('Ставка принята ✅');
+  } catch (e) {
+    if (e.code === 409 && e.data && e.data.changed && Object.keys(e.data.changed).length) {
+      S.changed = e.data.changed; applyChanged(); openSlip(e.data.error);
+    } else openSlip(e.message);
+  }
+}
+function applyChanged() {   // новые цены — сразу в купон; снятые исходы останутся помеченными
+  S.slip.forEach(l => { const v = S.changed[l.id + '|' + l.key]; if (v) l.price = v; });
+}
+
+// ------------------------------------------------------------ экраны
+function header() { if (S.me) $('#bal').innerHTML = `${money(S.me.balance)}<small>монет</small>`; }
+function oddBtn(ev, o, market, short) {
+  if (!o || !o.price) return `<div class="odd off"><span>${esc(short || '')}</span><b>—</b></div>`;
+  return `<button class="odd ${inSlip(ev.id, o.key) ? 'on' : ''}" data-ev="${ev.id}" data-key="${esc(o.key)}">
+    <span>${esc(short || o.label)}</span><b>${fx(o.price)}</b></button>`;
+}
+function mainOutcomes(ev) {
+  const m = ev.main, keys = ev.sport === 'football' ? ['1x2.home','1x2.draw','1x2.away']
+        : ev.sport === 'hockey' && m[1] ? ['reg.1x2.home','reg.1x2.draw','reg.1x2.away'] : ['ml.home', null, 'ml.away'];
+  const lab = ev.sport === 'football' || (ev.sport === 'hockey' && m[1]) ? ['П1','X','П2'] : ['П1', '', 'П2'];
+  const mk = ev.sport === 'football' ? 'Исход матча' : ev.sport === 'hockey' && m[1] ? 'Исход (осн. время)' : 'Победа';
+  return keys.map((k, i) => k && m[i] ? { key: k, price: m[i], label: lab[i], market: mk } : null);
+}
+function lineView() {
+  const sp = SPORTS.map(([k, t]) => `<button data-sport="${k}" class="${S.sport === k ? 'on' : ''}">${t}</button>`).join('');
+  const evs = S.events.filter(e => e.sport === S.sport);
+  const leagues = [...new Set(evs.map(e => e.league))];
+  const chips = leagues.length > 1 ? `<div class="chips"><button class="chip ${!S.league ? 'on' : ''}" data-lg="">Все</button>` +
+    leagues.map(l => `<button class="chip ${S.league === l ? 'on' : ''}" data-lg="${esc(l)}">${esc(l)}</button>`).join('') + '</div>' : '';
+  const shown = evs.filter(e => !S.league || e.league === S.league);
+  let html = `<div class="sports">${sp}</div>${chips}<main>`;
+  if (!shown.length) html += `<div class="empty">${S.events.length ? 'Матчей в линии нет' : 'Загружаю линию Пари…'}</div>`;
+  let lg = null;
+  for (const ev of shown) {
+    if (ev.league !== lg) { lg = ev.league; html += `<div class="lg"><span>${esc(lg)}</span></div>`; }
+    const mo = mainOutcomes(ev);
+    const hockeyReg = ev.sport === 'hockey' && ev.main[1];
+    html += `<div class="ev"><div class="top"><span>${when(ev.start)}${hockeyReg ? ' · осн. время' : ''}</span>
+      <button class="more" data-open="${ev.id}">+${ev.n_markets} ›</button></div>
+      <div class="teams" data-open="${ev.id}"><div class="names"><div>${esc(ev.home)}</div><div>${esc(ev.away)}</div></div></div>
+      <div class="odds">${mo.map((o, i) => o ? oddBtn(ev, o, o.market, o.label)
+        : (i === 1 ? '<div></div>' : oddBtn(ev, null, '', ''))).join('')}</div></div>`;
+  }
+  return html + '</main>';
+}
+function eventView() {
+  const ev = S.ev;
+  if (!ev) return `<div class="empty">Загружаю…</div>`;
+  if (ev.error) return `<div class="evhead"><button class="back" data-back>‹ Назад</button></div><div class="empty">${esc(ev.error)}</div>`;
+  let html = `<div class="evhead"><button class="back" data-back>‹ Линия</button>
+    <div class="lgn">${esc(ev.league_full)} · ${when(ev.start)}</div>
+    <h2>${esc(ev.home)}</h2><h2>${esc(ev.away)}</h2></div><main>`;
+  ev.markets.forEach((m, mi) => {
+    const closed = S.closed && S.closed[ev.id + mi];
+    html += `<div class="mk ${closed ? 'closed' : ''}"><h3 data-mk="${mi}">${esc(m.title)}<i>${closed ? '›' : '⌄'}</i></h3>
+      <div class="odds ${m.cols === 2 ? 'c2' : ''}">${m.outcomes.map(o => oddBtn(ev, o, m.title)).join('')}</div></div>`;
+  });
+  return html + '</main>';
+}
+function legMark(r) { return r == null ? '⏳' : r === 1 ? '✅' : r === 0 ? '❌' : '↩️'; }
+function betsView() {
+  const st = S.me && S.me.stats;
+  let html = `<main style="padding-top:10px">`;
+  if (st) html += `<div class="cards4">
+    <div><small>Счёт</small><b>${money(S.me.balance)}</b></div>
+    <div><small>Прибыль</small><b class="${st.profit >= 0 ? 'pos' : 'neg'}">${st.profit >= 0 ? '+' : ''}${money(st.profit)}</b></div>
+    <div><small>Ставок / выиграло</small><b>${st.settled} / ${st.won}</b></div>
+    <div><small>ROI</small><b>${st.roi == null ? '—' : (st.roi * 100).toFixed(1) + '%'}</b></div></div>`;
+  html += `<div style="padding:0 8px 8px"><div class="tabs"><button data-bt="open" class="${S.betsTab==='open'?'on':''}">В игре</button>
+    <button data-bt="settled" class="${S.betsTab==='settled'?'on':''}">Рассчитанные</button></div></div>`;
+  const list = S.bets || [];
+  if (!list.length) html += `<div class="empty">${S.bets ? 'Ставок нет' : 'Загружаю…'}</div>`;
+  for (const b of list) {
+    const lbl = { open: 'В игре', won: 'Выигрыш', lost: 'Проигрыш', void: 'Возврат' }[b.status];
+    html += `<div class="bet"><div class="hd"><span>№${b.id} · ${b.legs === 1 ? 'Одинар' : 'Экспресс ×' + b.legs} · ${new Date(b.created).toLocaleString('ru-RU', { ...MSK, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
+      <span class="st ${b.status}">${lbl}</span></div>
+      ${b.legsv.map(l => `<div class="bl"><div>${legMark(l.result)} ${esc(l.home)} — ${esc(l.away)}
+        <small>${esc(l.market)}: ${esc(l.label)} · ${when(l.start)}</small></div><b>${fx(l.price)}</b></div>`).join('')}
+      <div class="ft"><span>${money(b.stake)} × ${fx(b.price)}</span><span class="${b.status === 'won' ? 'pos' : b.status === 'lost' ? 'neg' : ''}">${b.status === 'open' ? 'до ' + money(b.stake * b.price) : money(b.payout || 0)}</span></div></div>`;
+  }
+  html += `<div style="padding:16px 8px"><button class="link" id="reset">Начать заново с ${money(S.me ? S.me.start : 10000)} монет</button></div>`;
+  return html + '</main>';
+}
+function topView() {
+  let html = `<main style="padding-top:10px">`;
+  const L = S.leaders;
+  if (!L) return html + `<div class="empty">Загружаю…</div></main>`;
+  L.forEach((p, i) => {
+    html += `<div class="lead" data-who="${p.uid}"><div class="n">${i + 1}</div><div class="who">${esc(p.name)}
+      <small>${p.settled} ставок · ${p.won} выиграло${p.open ? ' · в игре ' + p.open : ''}</small></div>
+      <div class="sum">${money(p.total)}<small class="${p.profit >= 0 ? 'pos' : 'neg'}">${p.roi == null ? '—' : (p.roi >= 0 ? '+' : '') + (p.roi * 100).toFixed(1) + '% ROI'}</small></div></div>`;
+  });
+  html += `<div class="empty" style="padding:16px">Claude 🤖 ставит одинаром по 200 каждый совет бота ✅ VALUE и 🟡 МОЖНО по линии Пари — та же песочница, те же правила.</div>`;
+  if (S.who) {
+    html += `<div class="lg"><span>Ставки: ${esc(S.who.name)}</span></div>` + (S.who.bets || []).slice(0, 30).map(b =>
+      `<div class="bet"><div class="hd"><span>№${b.id} · ${b.legs === 1 ? 'Одинар' : 'Экспресс ×' + b.legs}</span><span class="st ${b.status}">${{ open: 'В игре', won: 'Выигрыш', lost: 'Проигрыш', void: 'Возврат' }[b.status]}</span></div>
+      ${b.legsv.map(l => `<div class="bl"><div>${legMark(l.result)} ${esc(l.home)} — ${esc(l.away)}<small>${esc(l.market)}: ${esc(l.label)}</small></div><b>${fx(l.price)}</b></div>`).join('')}
+      <div class="ft"><span>${money(b.stake)} × ${fx(b.price)}</span><span>${b.status === 'open' ? '…' : money(b.payout || 0)}</span></div></div>`).join('');
+  }
+  return html + '</main>';
+}
+function render() {
+  const v = S.tab === 'line' ? (S.ev !== null && S.evOpen ? eventView() : lineView())
+          : S.tab === 'bets' ? betsView() : topView();
+  $('#view').innerHTML = v;
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
+  bind();
+}
+function findOutcome(eid, key) {
+  const ev = S.evOpen && S.ev && S.ev.id === eid ? S.ev : S.events.find(e => e.id === eid);
+  if (!ev) return null;
+  if (ev.markets) for (const m of ev.markets) for (const o of m.outcomes) if (o.key === key) return [ev, o, m.title];
+  const o = mainOutcomes(ev).find(o => o && o.key === key);
+  return o ? [ev, o, o.market] : null;
+}
+function bind() {
+  const V = $('#view');
+  V.querySelectorAll('[data-sport]').forEach(b => b.onclick = () => { S.sport = b.dataset.sport; S.league = ''; render(); });
+  V.querySelectorAll('[data-lg]').forEach(b => b.onclick = () => { S.league = b.dataset.lg; render(); });
+  V.querySelectorAll('[data-open]').forEach(b => b.onclick = () => openEvent(b.dataset.open));
+  V.querySelectorAll('[data-back]').forEach(b => b.onclick = () => { S.evOpen = false; S.ev = null; render(); window.scrollTo(0, S.scroll || 0); });
+  V.querySelectorAll('.odd[data-ev]').forEach(b => b.onclick = () => {
+    const f = findOutcome(b.dataset.ev, b.dataset.key); if (f) toggle(f[0], f[1], f[2]); });
+  V.querySelectorAll('[data-mk]').forEach(h => h.onclick = () => {
+    S.closed = S.closed || {}; const k = S.ev.id + h.dataset.mk; S.closed[k] = !S.closed[k]; render(); });
+  V.querySelectorAll('[data-bt]').forEach(b => b.onclick = () => { S.betsTab = b.dataset.bt; loadBets(); });
+  V.querySelectorAll('[data-who]').forEach(b => b.onclick = async () => {
+    const p = S.leaders.find(x => String(x.uid) === b.dataset.who);
+    S.who = { name: p.name, bets: (await api('/api/bets?uid=' + p.uid)).map(withLegs) }; render(); });
+  const rs = $('#reset');
+  if (rs) rs.onclick = async () => {
+    const go = () => api('/api/reset', {}).then(a => { S.me.balance = a.balance; header(); loadMe(); toast('Счёт обнулён: ' + money(a.balance)); });
+    if (tg && tg.showConfirm) tg.showConfirm('Начать заново? Открытые ставки досчитаются, но в новый счёт не пойдут.', ok => ok && go());
+    else if (confirm('Начать заново?')) go();
+  };
+}
+const withLegs = b => ({ ...b, legsv: b.legs, legs: b.legs.length });   // /api/bets: legs — список ног
+async function openEvent(id) {
+  S.scroll = window.scrollY; S.evOpen = true; S.ev = null; render(); window.scrollTo(0, 0);
+  try { S.ev = await api('/api/event?id=' + encodeURIComponent(id)); }
+  catch (e) { S.ev = { error: e.message }; }
+  render();
+}
+async function loadEvents() {
+  try { S.events = await api('/api/events'); }
+  catch (e) { if (e.code === 401 || e.code === 403) return gate(e); toast(e.message); }
+  if (S.tab === 'line' && !S.evOpen) render();
+}
+async function loadMe() { try { S.me = await api('/api/me'); header(); } catch (e) { if (e.code === 401 || e.code === 403) gate(e); } }
+async function loadBets() { S.bets = null; render(); S.bets = (await api('/api/bets?status=' + S.betsTab)).map(withLegs); await loadMe(); render(); }
+async function loadTop() { S.leaders = null; S.who = null; render(); S.leaders = await api('/api/leaders'); render(); }
+function gate(e) {
+  $('#bal').textContent = '—';
+  $('#view').innerHTML = `<div class="empty">${e.code === 403
+    ? `Доступа нет. Твой Telegram ID: <b>${esc(e.data.uid)}</b> — отправь его владельцу бота.`
+    : 'Открой песочницу кнопкой «🎰 Песочница» в боте.'}</div>`;
+  throw e;
+}
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  S.tab = b.dataset.tab; S.evOpen = false; S.ev = null; haptic();
+  if (S.tab === 'bets') loadBets(); else if (S.tab === 'top') loadTop(); else render();
+});
+(async () => {
+  render(); slipbar();
+  try { await loadMe(); await loadEvents(); } catch (e) { return; }
+  const qp = new URLSearchParams(location.search);   // ?tab=bets|top, ?ev=<id> — ссылки из бота
+  if (qp.get('ev')) openEvent(qp.get('ev'));
+  else if (qp.get('tab') === 'bets') { S.tab = 'bets'; loadBets(); }
+  else if (qp.get('tab') === 'top') { S.tab = 'top'; loadTop(); }
+  // линия обновляется каждую минуту; цены в купоне — по свежей линии
+  setInterval(async () => { if (S.tab === 'line' && !S.evOpen && !$('#sheet').classList.contains('show')) await loadEvents(); }, 60000);
+})();
+</script>
+</body>
+</html>

@@ -27,8 +27,14 @@ ssh "$HOST" 'set -e
   chown -R footy:footy /opt/footy
   chmod 600 /opt/footy/app/.env
   systemctl daemon-reload
-  systemctl enable -q footy-bot footy-web
-  systemctl restart footy-bot footy-web
+  systemctl enable -q footy-bot footy-web footy-miniapp
+  systemctl restart footy-bot footy-web footy-miniapp
+  # HTTPS для мини-аппа (Telegram открывает только https): Caddy + Let's Encrypt
+  command -v caddy >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq caddy >/dev/null
+  if ! cmp -s /opt/footy/app/deploy/Caddyfile /etc/caddy/Caddyfile; then
+    cp /opt/footy/app/deploy/Caddyfile /etc/caddy/Caddyfile
+    systemctl reload caddy || systemctl restart caddy
+  fi
   # утренний снимок журнала теперь делает footy-digest (те же кэфы)
   if [ -f /etc/systemd/system/footy-journal.timer ]; then
     systemctl disable -q --now footy-journal.timer || true
@@ -53,5 +59,5 @@ ssh "$HOST" 'set -e
   chmod 700 /opt/footy/backups
   systemctl enable -q --now footy-backup.timer
   sleep 2
-  systemctl --no-pager --lines=0 status footy-bot footy-web | grep -E "●|Active"'
+  systemctl --no-pager --lines=0 status footy-bot footy-web footy-miniapp caddy | grep -E "●|Active"'
 echo "Готово. Веб: ssh -L 8050:127.0.0.1:8050 $HOST  ->  http://127.0.0.1:8050"

@@ -41,6 +41,9 @@ HELP = ("⚽ <b>footy</b> — статистический разбор матч
         "(<code>Ливерпуль - Вильярреал: Ливерпуль не проиграет и обе забьют 1.90</code>) — "
         "посчитаю шанс, честный кэф и стоит ли брать (одинар, комбо, экспресс).\n"
         "/bet — записать свою ставку (одинар или экспресс), бот сам проверит итог.\n"
+        "/app — 🎰 песочница: ставки виртуальными монетами по линии Пари (мини-апп); "
+        "пустить друга: /sbadd ID.\n"
+        "/limit 1000 — лимит проигрыша на день: после каждой /bet покажу, сколько осталось.\n"
         "/tip — прогноз капера (вручную): бот покажет его в карточке и посчитает, как капер заходит.\n"
         "/bank — виртуальный банк footy: 5 000 → 100 000 без денег, ставки на выбор бота.\n"
         "/mybets — архив: как заходят мои советы и твои ставки, по рынкам.\n"
@@ -171,9 +174,22 @@ class Bot:
         chat = (msg.get("chat") or {}).get("id")
         user = (msg.get("from") or {}).get("id")
         text = (msg.get("text") or "").strip()
-        if not chat or not text or not self._ok(user, chat):
+        if not chat or not text:
+            return
+        if self.allowed and user not in self.allowed and self._sandbox_only(user):
+            self._safe(chat, self._sandbox, chat, "/app")   # гость песочницы: только мини-апп
+            return
+        if not self._ok(user, chat):
             return
         self._safe(chat, self.on_text, chat, text)
+
+    @staticmethod
+    def _sandbox_only(user) -> bool:
+        try:
+            from . import sandbox as sb
+            return bool(user) and sb.allowed(sb.connect(), int(user))
+        except Exception:
+            return False
 
     def _ok(self, user, chat) -> bool:
         if not self.allowed or user in self.allowed:
@@ -230,8 +246,35 @@ class Bot:
             tail.append({"win": "итог: выигрыш", "loss": "итог: проигрыш",
                          "cashout": f"продано за {c.cashout:g}₽"}.get(c.outcome or "",
                                                                      "итог проверю сам по счёту"))
+            try:
+                lim = "\n\n" + picks.limit_text(picks.day_risk(picks.connect()))
+            except Exception as e:
+                print(f"limit: {e}")
+                lim = ""
             self.send(chat, f"📒 Записал купон №{cid}:\n{st_esc(legs)}\n<i>{', '.join(tail)}</i>"
-                      + (("\n⚠️ " + st_esc("; ".join(c.errors))) if c.errors else ""))
+                      + (("\n⚠️ " + st_esc("; ".join(c.errors))) if c.errors else "") + lim)
+            return
+        if low.startswith(("/app", "/sandbox", "/песочница", "/sbadd", "/sbdel")):
+            self._sandbox(chat, text)
+            return
+        if low.startswith(("/limit", "/лимит")):
+            from . import picks
+            db = picks.connect()
+            arg = re.sub(r"^\s*/(limit|лимит)\w*(@\w+)?\s*", "", text, flags=re.I).strip().lower()
+            if arg in ("off", "выкл", "0", "нет"):
+                picks.set_limit(db, None)
+            elif arg:
+                try:
+                    picks.set_limit(db, float(arg.replace(",", ".").rstrip("₽р ")))
+                except ValueError:
+                    self.send(chat, "Пример: <code>/limit 1000</code> — лимит проигрыша на день, "
+                                    "<code>/limit off</code> — выключить.")
+                    return
+            try:
+                picks.grade(db)
+            except Exception as e:
+                print(f"picks grade: {e}")
+            self.send(chat, "🧯 " + picks.limit_text(picks.day_risk(db)))
             return
         if low.startswith(("/tip", "/кап")):
             from . import manual_tips as mt, picks
@@ -365,6 +408,33 @@ class Bot:
         d = self.service.analyze(code, home, away, with_props=True)
         self._send_card(chat, d, self.back("menu", "🏠 Меню"))
 
+    def _sandbox(self, chat: int, text: str) -> None:
+        """Кнопка мини-аппа; владелец (первый ID) пускает других: /sbadd 123 Имя."""
+        from . import sandbox as sb
+        url = os.environ.get("FOOTY_MINIAPP_URL", "")
+        db = sb.connect()
+        m = re.match(r"^\s*/(sbadd|sbdel)\w*(?:@\w+)?\s+(-?\d+)\s*(.*)$", text, re.I)
+        if m:
+            if sb.env_ids()[:1] != [chat]:
+                self.send(chat, "Пускать в песочницу может только владелец бота.")
+                return
+            if m.group(1).lower() == "sbadd":
+                sb.grant(db, int(m.group(2)), m.group(3).strip())
+                self.send(chat, f"🎰 Пустил в песочницу: <code>{m.group(2)}</code>. Пусть напишет боту "
+                                "/app — остальной бот ему по-прежнему закрыт.")
+            else:
+                sb.revoke(db, int(m.group(2)))
+                self.send(chat, f"Убрал из песочницы: <code>{m.group(2)}</code>.")
+            return
+        if not url:
+            self.send(chat, "Мини-апп ещё не подключён: нет FOOTY_MINIAPP_URL в .env.")
+            return
+        acc = sb.account(db, chat)
+        self.send(chat, f"🎰 <b>Песочница</b> — ставки виртуальными монетами по линии Пари "
+                        f"на наши матчи (футбол, НХЛ, НБА). На счёте: {acc['balance']:,.0f}."
+                        .replace(",", " ") + "\nClaude 🤖 играет там же — сравним в рейтинге.",
+                  [[{"text": "🎰 Открыть песочницу", "web_app": {"url": url}}]])
+
     def _send_card(self, chat: int, d: dict, back: list) -> None:
         """Короткая карточка прогноза; полный разбор — по кнопке (последний матч чата)."""
         from .cards import match_card, card_picks
@@ -495,6 +565,13 @@ class Bot:
 
     def run(self) -> None:
         print("footy bot запущен (Ctrl+C — стоп)")
+        url = os.environ.get("FOOTY_MINIAPP_URL", "")
+        if url:   # кнопка «Песочница» слева от поля ввода во всех чатах с ботом
+            try:
+                self.api("setChatMenuButton", {"menu_button": {
+                    "type": "web_app", "text": "🎰 Песочница", "web_app": {"url": url}}})
+            except Exception as e:
+                print(f"menu button: {e}")
         while True:
             try:
                 self.poll_once()

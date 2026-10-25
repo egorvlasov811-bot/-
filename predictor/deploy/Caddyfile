@@ -1,0 +1,9 @@
+# Мини-апп песочницы: HTTPS (Let's Encrypt) -> 127.0.0.1:8060. Веб-разбор (8050) наружу не идёт.
+45-150-33-46.sslip.io {
+	encode gzip
+	reverse_proxy 127.0.0.1:8060
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+}
