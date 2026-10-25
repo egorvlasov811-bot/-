@@ -215,7 +215,10 @@ def card_picks(d: dict) -> dict:
     # мнения не спорят, история сегмента не в минусе). Только одинаром.
     play = []
     if has_ru:
-        play = [r for r in rows if not is_prop(r) and r["label"] not in shown and price(r)
+        # угловые — единственный доп. рынок, где LEAN по цене Пари был в плюсе
+        # (31 ставка: 55% при ожидании 48%, +5%); карточки — только от порога
+        play = [r for r in rows if (not is_prop(r) or r["group"] == "corners")
+                and r["label"] not in shown and price(r)
                 and PLAY_PROB <= r["prob"] <= 0.9 and _agrees(r)
                 and r["prob"] * price(r) - 1 >= PLAY_EV
                 and (hist_prob(r) is None or hist_prob(r)[0] * price(r) >= 1 + PLAY_EV)]
@@ -233,6 +236,7 @@ def card_picks(d: dict) -> dict:
 
     cands = [r for r in rows if r["label"] not in shown and r["model"] is not None
              and LEAN_MIN_PROB <= r["prob"] <= 0.85 and _agrees(r) and not cheap(r)
+             and (r["group"] not in ("1x2", "dc") or r["prob"] >= LEAN_OUTCOME_MIN)
              and (not has_ru or _ru_best(r))]     # линии нет в Пари — не предлагаем
     cands.sort(key=lambda r: (-lean(r), -r["prob"]))
     picked, per = [], set()
@@ -268,8 +272,10 @@ def card_picks(d: dict) -> dict:
 PROP_MIN_EV = 0.05
 PLAY_EV = -0.02       # 🟡 МОЖНО: потеря не больше маржи Пари
 PLAY_PROB = 0.55
-# LEAN ниже 55% по архиву 20–23.10: 2 из 7 при ожидании 3.5, ROI −47% — не показываем
-LEAN_MIN_PROB = 0.55
+# архив LEAN 20–24.10 (92 рассчитанных): ниже 55% — 49% при ожидании 48%, шанс честный
+LEAN_MIN_PROB = 0.40
+# исходы (1X2/двойной шанс) в LEAN ниже 65% заходили 2 из 8 — только от 65%
+LEAN_OUTCOME_MIN = 0.65
 
 
 def _combos(d: dict) -> list:
