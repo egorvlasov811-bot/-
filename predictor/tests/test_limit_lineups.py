@@ -36,9 +36,21 @@ class Src:
 NOW = datetime(2026, 10, 25, 14, 0, tzinfo=timezone.utc)
 
 
+class RB:
+    def __init__(self, fb=(), nhl=()):
+        self.fb, self.nhl = list(fb), list(nhl)
+
+    def events(self, book):
+        return self.fb
+
+    def us_events(self, book, sport):
+        return self.nhl if sport == "hockey" else []
+
+
 def test_lineup_alert_once_with_verdicts(tmp_path):
+    from footy.data.rubk import RuEvent
     db = _db(tmp_path)
-    picks.add_pick(db, source="footy", home="Arsenal", away="Chelsea",
+    picks.add_pick(db, source="footy", home="Arsenal", away="Chelsea", prob=0.36,
                    kickoff="2026-10-25T15:00:00+00:00", bet="П2", price=3.1, status="VALUE")
     picks.add_pick(db, source="paper", home="Arsenal", away="Chelsea",
                    kickoff="2026-10-25T15:00:00+00:00", bet="ТБ 2.5", status="TOP")
@@ -50,14 +62,61 @@ def test_lineup_alert_once_with_verdicts(tmp_path):
                       missing=[Regular("Cole Palmer", 900, 0.35)])
     home = SideLineup("Arsenal", ["B"], known=True)
     src = Src({"home": home, "away": away})
+    rb = RB(fb=[RuEvent("Арсенал", "Челси", datetime(2026, 10, 25, 15, tzinfo=timezone.utc), "АПЛ",
+                        {"1x2": {"home": 1.9, "draw": 3.6, "away": 2.9},
+                         "totals": {"2.5": {"over": 1.85, "under": 1.95}}})])
     out = []
-    assert lineup_watch.run(db, lambda c, t: out.append(t), [1], src, NOW) == 1
+    assert lineup_watch.run(db, lambda c, t: out.append(t), [1], src, NOW, rubooks=rb) == 1
     text = out[0]
     assert "Составы вышли" in text and "Cole Palmer (35% атаки)" in text and "ротация" in text
-    assert "бот: П2 @ 3.1 — ⚠️ против ставки" in text
-    assert "твоя: ТБ 2.5 @ 1.8 — ⚠️ голов может быть меньше" in text
-    assert lineup_watch.run(db, lambda c, t: out.append(t), [1], src, NOW) == 0
+    assert "бот: <b>П2</b> — ⚠️ против ставки" in text
+    assert "Пари 2.9 (было 3.1) · шанс 36% · +4.4% → ✅ ставь" in text
+    assert "твоя: <b>ТБ 2.5</b> — ⚠️ голов может быть меньше" in text
+    assert lineup_watch.run(db, lambda c, t: out.append(t), [1], src, NOW, rubooks=rb) == 0
     assert len(out) == 1 and src.calls == 1
+
+
+class GK:
+    def __init__(self, confirmed):
+        from footy.data.goalies import Goalie
+        g = lambda n: Goalie(name=n, status="confirmed" if confirmed else "projected",
+                             sv=0.9, gaa=2.5, games=5)
+        self.pair = (g("Juuse Saros"), g("Mackenzie Blackwood"))
+
+    def day(self, d):
+        return {("Nashville Predators", "Colorado Avalanche"): self.pair}
+
+
+def test_hockey_waits_for_goalies_then_last_call(tmp_path):
+    from footy.data.rubk import RuEvent
+    db = _db(tmp_path)
+    ko = "2026-10-26T00:00:00+00:00"
+    picks.add_pick(db, source="footy", sport="hockey", home="Нэшвилл", away="Колорадо", prob=0.49,
+                   kickoff=ko, bet="Фора Колорадо -1.5 (осн. время)", price=2.05, status="VALUE")
+    rb = RB(nhl=[RuEvent("Нэшвилл", "Колорадо", datetime(2026, 10, 26, tzinfo=timezone.utc), "НХЛ",
+                         {"ml": {"home": 2.6, "away": 1.5},
+                          "reg": {"spreads": {"home": {"1.5": 1.7}, "away": {"-1.5": 1.95}}}})])
+    out = []
+    t60 = datetime(2026, 10, 25, 23, 0, tzinfo=timezone.utc)
+    assert lineup_watch.run(db, lambda c, t: out.append(t), [1], now=t60, rubooks=rb,
+                            goalies_src=GK(False)) == 0            # ждём вратарей
+    t30 = datetime(2026, 10, 25, 23, 30, tzinfo=timezone.utc)
+    assert lineup_watch.run(db, lambda c, t: out.append(t), [1], now=t30, rubooks=rb,
+                            goalies_src=GK(False)) == 1            # последний звонок
+    assert "не все подтверждены" in out[0]
+    assert "Пари 1.95 (было 2.05) · шанс 49% · -4.4% → ❌ не ставь — нужно от 2.00" in out[0]
+
+
+def test_hockey_sends_when_goalies_confirmed(tmp_path):
+    db = _db(tmp_path)
+    picks.add_pick(db, source="footy", sport="hockey", home="Нэшвилл", away="Колорадо", prob=0.49,
+                   kickoff="2026-10-26T00:00:00+00:00", bet="Фора Колорадо -1.5 (осн. время)",
+                   price=2.05, status="VALUE")
+    out = []
+    t60 = datetime(2026, 10, 25, 23, 0, tzinfo=timezone.utc)
+    assert lineup_watch.run(db, lambda c, t: out.append(t), [1], now=t60, rubooks=RB(),
+                            goalies_src=GK(True)) == 1
+    assert "Вратари подтверждены" in out[0] and "Juuse Saros ✅" in out[0]
 
 
 def test_bet_side():

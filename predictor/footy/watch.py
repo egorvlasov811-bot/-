@@ -211,7 +211,7 @@ def run(db, rubooks, send: Callable[[int, str], None], chats: Sequence[int],
         print(f"vbank: {e}")
     try:   # составы вышли — перепроверка открытых советов и твоих ставок
         from . import lineup_watch
-        lineup_watch.run(db, send, chats, now=now)
+        lineup_watch.run(db, send, chats, now=now, rubooks=rubooks)
     except Exception as e:
         print(f"lineups: {e}")
     if hits:

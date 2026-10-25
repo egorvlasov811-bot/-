@@ -1,12 +1,17 @@
-"""Составы вышли — перепроверка ставок (таймер watch, раз в 20 минут).
+"""Перед матчем: составы/вратари + свежий кэф Пари по открытым ставкам (таймер watch).
 
-За LINEUP_FETCH_MIN минут до матча берём подтверждённые составы (API-Football,
-бесплатно, 1 запрос на матч за проверку) для матчей, где есть открытые советы
-бота (VALUE/PLAY/LEAN/COMBO) или твои ставки, и один раз пишем в Telegram:
-кто из основы не в старте и за или против это каждой ставки.
+За FETCH_MIN минут до начала таймер (раз в 20 минут) смотрит матчи, где есть
+открытые советы бота (VALUE/PLAY/LEAN/COMBO) или твои ставки, и ОДИН раз пишет
+в Telegram, когда:
+  * футбол — подтверждены составы (API-Football: кто из основы не в старте);
+  * НХЛ — подтверждены оба вратаря (DailyFaceoff);
+  * или до матча осталось LAST_CALL_MIN минут, а подтверждения всё нет.
+В сообщении по каждой ставке: кэф Пари сейчас против кэфа при совете, шанс,
+сколько ставка даёт или теряет по нынешнему кэфу и вердикт (ставить / нет).
+Кредиты The Odds API не тратит: шанс — тот, что был при совете.
 
-Твои ставки записаны с датой без времени и по-русски — время и названия
-берём у совета/«бумажной» ставки бота на тот же матч (без них матч пропускаем).
+Твои ставки записаны с датой без времени — время берём у совета бота на тот
+же матч (без него матч пропускаем).
 """
 
 from __future__ import annotations
@@ -16,7 +21,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable, Dict, List, Optional, Sequence
 
 FETCH_MIN = 75
-SOURCES = ("footy", "user")
+LAST_CALL_MIN = 40
+PLAY_EV = -0.02          # как 🟡 МОЖНО: потеря не больше маржи Пари
 STATUSES = ("VALUE", "PLAY", "LEAN", "COMBO")
 
 SCHEMA = """
@@ -35,26 +41,25 @@ def _ko(s: str) -> Optional[datetime]:
 
 
 def due_matches(db, now: datetime) -> List[dict]:
-    """[{home, away, kickoff, legs: [row, ...]}] — матчи в окне FETCH_MIN минут."""
+    """[{sport, home, away, kickoff, legs: [row, ...]}] — матчи в окне FETCH_MIN минут."""
     from .coupon import team_score
-    rows = db.execute("SELECT * FROM picks WHERE sport='football' AND result IS NULL "
+    rows = db.execute("SELECT * FROM picks WHERE sport IN ('football','hockey') AND result IS NULL "
                       "AND source IN ('footy','user','paper')").fetchall()
-    timed = [r for r in rows if len(r["kickoff"] or "") > 10]
     out: Dict[tuple, dict] = {}
-    for r in timed:
-        t = _ko(r["kickoff"])
+    for r in rows:
+        t = _ko(r["kickoff"]) if len(r["kickoff"] or "") > 10 else None
         if t is None or not now < t <= now + timedelta(minutes=FETCH_MIN):
             continue
         key = (r["home"], r["away"], r["kickoff"][:10])
-        m = out.setdefault(key, {"home": r["home"], "away": r["away"],
+        m = out.setdefault(key, {"sport": r["sport"], "home": r["home"], "away": r["away"],
                                  "kickoff": r["kickoff"], "legs": []})
         if r["source"] == "footy" and r["status"] in STATUSES:
             m["legs"].append(r)
-    for r in rows:      # твои ноги: дата без времени, русские названия
+    for r in rows:      # твои ноги: дата без времени
         if r["source"] != "user" or len(r["kickoff"] or "") > 10:
             continue
         for (h, a, day), m in out.items():
-            if day == (r["kickoff"] or "")[:10] and \
+            if day == (r["kickoff"] or "")[:10] and m["sport"] == r["sport"] and \
                     min(team_score(r["home"], h), team_score(r["away"], a)) >= 0.6:
                 m["legs"].append(r)
                 break
@@ -76,7 +81,7 @@ def bet_side(bet: str) -> Optional[str]:
 
 
 def verdict(bet: str, home: str, away: str, sides: dict) -> str:
-    """«⚠️ против ставки» / «👍 в пользу» / «" по составам и стороне ставки."""
+    """Составы против ставки: «⚠️ против» / «👍 в пользу» / «👌 не мешают» / ''."""
     from .coupon import _side_in
     side = bet_side(bet)
     if side is None and re.search(r"не проигр|побед|выигр", bet.lower()):
@@ -96,26 +101,112 @@ def verdict(bet: str, home: str, away: str, sides: dict) -> str:
     return ""
 
 
-def render(m: dict, sides: dict, now: datetime) -> str:
+# ------------------------------------------------------------------ кэф Пари сейчас
+def pari_event(rubooks, m: dict) -> Optional[dict]:
+    """Матч в линии Пари как событие песочницы (для поиска исхода по строке ставки)."""
+    if rubooks is None:
+        return None
+    from .coupon import team_score
+    try:
+        evs = rubooks.events("pari") if m["sport"] == "football" else \
+            rubooks.us_events("pari", m["sport"])
+    except Exception:
+        return None
+    ko = _ko(m["kickoff"])
+    best, best_s = None, 0.0
+    for e in evs:
+        if ko is not None and abs((e.start - ko).total_seconds()) > 3 * 3600:
+            continue
+        s = min(team_score(e.home, m["home"]), team_score(e.away, m["away"]))
+        if s > best_s:
+            best, best_s = e, s
+    if best is None or best_s < 0.6:
+        return None
+    if m["sport"] == "hockey" and best.odds.get("eid"):
+        try:   # инд. тоталы НХЛ — только в росписи матча
+            rubooks._add_team_totals("pari", best.odds)
+        except Exception:
+            pass
+    return {"sport": m["sport"], "home": best.home, "away": best.away, "odds": best.odds}
+
+
+def price_now(ev: Optional[dict], bet: str) -> Optional[float]:
+    if ev is None:
+        return None
+    from .sandbox import _find_outcome
+    x = _find_outcome(ev, bet)
+    return x["price"] if x else None
+
+
+def price_line(r, now_price: Optional[float]) -> str:
+    """«Пари 1.38 (было 1.40) · шанс 72% · −0.6% → ✅ ставь»."""
+    p = r["prob"]
+    was = r["price"]
+    if now_price is None:
+        return "в линии Пари не нашёл — сверь сам" + (f", брать от {1 / p:.2f}" if p else "")
+    s = f"Пари {now_price:g}" + (f" (было {was:g})" if was and abs(was - now_price) > 1e-9 else "")
+    if not p:
+        return s
+    ev = p * now_price - 1
+    mark = "✅ ставь" if ev >= 0.01 else "🟡 можно, одинаром" if ev >= PLAY_EV else \
+        f"❌ не ставь — нужно от {(1 + PLAY_EV) / p:.2f}"
+    return f"{s} · шанс {p * 100:.0f}% · {ev * 100:+.1f}% → {mark}"
+
+
+# ------------------------------------------------------------------ вратари НХЛ
+def goalie_info(src, m: dict) -> Optional[dict]:
+    """{'confirmed': bool, 'text': 'Сорокин ✅ · Оттингер (прогноз)'} или None."""
+    from .coupon import team_score
+    ko = _ko(m["kickoff"])
+    if ko is None:
+        return None
+    day = (ko - timedelta(hours=6)).date()       # дата NHL — по восточному времени
+    try:
+        games = src.day(day)
+    except Exception:
+        return None
+    best, best_s = None, 0.0
+    for (h, a), pair in games.items():
+        s = min(team_score(m["home"], h), team_score(m["away"], a))
+        if s > best_s:
+            best, best_s = pair, s
+    if best is None or best_s < 0.6:
+        return None
+    names = [f"{g.name} {'✅' if g.confirmed else '(прогноз)'}" if g else "?" for g in best]
+    return {"confirmed": all(g and g.confirmed for g in best), "text": " · ".join(names)}
+
+
+# ------------------------------------------------------------------ сообщение
+def render(m: dict, now: datetime, sides: Optional[dict] = None,
+           goalies: Optional[dict] = None, ev=None) -> str:
     from .picks import _esc, ru
     t = _ko(m["kickoff"])
     left = int((t - now).total_seconds() // 60) if t else 0
-    out = [f"📋 <b>Составы вышли</b>: {_esc(ru(m['home']))} — {_esc(ru(m['away']))} "
+    icon = "🏒" if m["sport"] == "hockey" else "⚽"
+    title = "Составы вышли" if sides else "Вратари подтверждены" if goalies and \
+        goalies["confirmed"] else "Перед матчем"
+    out = [f"{icon} <b>{title}</b>: {_esc(ru(m['home']))} — {_esc(ru(m['away']))} "
            f"(через {left} мин)"]
-    for side in ("home", "away"):
-        s = sides.get(side) or {}
-        miss = s.get("missing") or []
-        name = _esc(ru(m[side]))
-        if miss:
-            names = ", ".join(x["name"] + (f" ({x['share'] * 100:.0f}% атаки)"
-                                           if x.get("share", 0) >= 0.1 else "")
-                              for x in miss[:5])
-            out.append(f"🔄 {name}: нет в старте {_esc(names)}"
-                       + (" — <b>ротация</b>" if s.get("rotation") else ""))
-        elif s.get("known"):
-            out.append(f"👌 {name}: основа на месте")
-        else:
-            out.append(f"• {name}: основу сравнить не с чем (не топ-5 лига)")
+    if sides:
+        for side in ("home", "away"):
+            s = sides.get(side) or {}
+            miss = s.get("missing") or []
+            name = _esc(ru(m[side]))
+            if miss:
+                names = ", ".join(x["name"] + (f" ({x['share'] * 100:.0f}% атаки)"
+                                               if x.get("share", 0) >= 0.1 else "")
+                                  for x in miss[:5])
+                out.append(f"🔄 {name}: нет в старте {_esc(names)}"
+                           + (" — <b>ротация</b>" if s.get("rotation") else ""))
+            elif s.get("known"):
+                out.append(f"👌 {name}: основа на месте")
+            else:
+                out.append(f"• {name}: основу сравнить не с чем (не топ-5 лига)")
+    elif m["sport"] == "football":
+        out.append("📋 Составов пока нет — проверка по кэфу")
+    if goalies:
+        out.append(f"🥅 {_esc(goalies['text'])}"
+                   + ("" if goalies["confirmed"] else " — не все подтверждены, шанс считан на прогноз"))
     seen = set()
     for r in m["legs"]:
         who = "бот" if r["source"] == "footy" else "твоя"
@@ -123,42 +214,50 @@ def render(m: dict, sides: dict, now: datetime) -> str:
         if k in seen:
             continue
         seen.add(k)
-        v = verdict(r["bet"], m["home"], m["away"], sides)
-        out.append(f"• {who}: {_esc(r['bet'])}" + (f" @ {r['price']:g}" if r["price"] else "")
-                   + (f" — {v}" if v else ""))
-    out.append("<i>Кэф после составов часто уже сдвинулся — сверь перед ставкой.</i>")
+        v = verdict(r["bet"], m["home"], m["away"], sides) if sides else ""
+        out.append(f"• {who}: <b>{_esc(r['bet'])}</b>" + (f" — {v}" if v else ""))
+        out.append("   " + _esc(price_line(r, price_now(ev, r["bet"]))))
+    out.append("<i>Шанс — с момента совета; ротация или чужой вратарь его меняют — "
+               "тогда лучше пропустить.</i>")
     return "\n".join(out)
 
 
 def run(db, send: Callable[[int, str], None], chats: Sequence[int], src=None,
-        now: Optional[datetime] = None) -> int:
-    """Один раз на матч, когда составы подтверждены. Возвращает число сообщений."""
+        now: Optional[datetime] = None, rubooks=None, goalies_src=None) -> int:
+    """Один раз на матч: составы/вратари подтверждены или осталось LAST_CALL_MIN минут."""
+    import os
     now = now or datetime.now(timezone.utc)
     db.executescript(SCHEMA)
-    matches = due_matches(db, now)
-    if not matches:
-        return 0
-    if src is None:
-        import os
-        if not os.environ.get("API_FOOTBALL_KEY"):
-            return 0
-        from .data.lineups import LineupSource
-        src = LineupSource()
     sent = 0
-    for m in matches:
+    for m in due_matches(db, now):
         day = m["kickoff"][:10]
         if db.execute("SELECT 1 FROM lineup_alerts WHERE home=? AND away=? AND day=?",
                       (m["home"], m["away"], day)).fetchone():
             continue
-        try:
-            lu = src.for_match(m["home"], m["away"], m["kickoff"])
-        except Exception as e:
-            print(f"lineups {m['home']}-{m['away']}: {e}")
+        left = (_ko(m["kickoff"]) - now).total_seconds() / 60
+        sides = goalies = None
+        if m["sport"] == "football":
+            if src is None and os.environ.get("API_FOOTBALL_KEY"):
+                from .data.lineups import LineupSource
+                src = LineupSource()
+            if src is not None:
+                try:
+                    lu = src.for_match(m["home"], m["away"], m["kickoff"])
+                except Exception as e:
+                    print(f"lineups {m['home']}-{m['away']}: {e}")
+                    lu = None
+                if lu:
+                    sides = {k: v.to_dict() for k, v in lu.items()}
+            ready = sides is not None
+        else:
+            if goalies_src is None:
+                from .data.goalies import GoalieSource
+                goalies_src = GoalieSource()
+            goalies = goalie_info(goalies_src, m)
+            ready = bool(goalies and goalies["confirmed"])
+        if not ready and left > LAST_CALL_MIN:
             continue
-        if not lu:
-            continue
-        sides = {k: v.to_dict() for k, v in lu.items()}
-        text = render(m, sides, now)
+        text = render(m, now, sides, goalies, pari_event(rubooks, m))
         for c in chats:
             try:
                 send(c, text)
