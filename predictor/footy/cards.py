@@ -177,6 +177,34 @@ def _hist_txt(r: dict) -> str:
     return f" · по нашей истории {h[0] * 100:.0f}% ({h[1]} ставок)" if h else ""
 
 
+_BLOCKED: dict = {"t": -1e18, "v": {}}
+
+
+def _blocked_segments() -> dict:
+    """Сегменты «рынок|шанс», которые ежедневный разбор (review) снял с советов."""
+    import time
+    if not _os.environ.get("FOOTY_REVIEW_BLOCK", "1"):
+        return {}
+    if time.time() - _BLOCKED["t"] > 300:
+        try:
+            from . import picks, review
+            _BLOCKED["v"] = review.blocked(picks.connect())
+        except Exception:
+            _BLOCKED["v"] = {}
+        _BLOCKED["t"] = time.time()
+    return _BLOCKED["v"]
+
+
+def _seg_blocked(r: dict) -> bool:
+    b = _blocked_segments()
+    if not b:
+        return False
+    from .picks import group_of
+    from .review import _bucket
+    k = _bucket(r["prob"])
+    return bool(k) and f"{group_of(bet_name(r['label'], r.get('side')))}|{k}" in b
+
+
 def card_picks(d: dict) -> dict:
     """Что советует карточка матча: VALUE (кэф не ниже порога), LEAN (склоняюсь,
     нужен кэф от …), иначе PASS. Есть линия Пари/Фонбета/Марафона — VALUE
@@ -189,6 +217,10 @@ def card_picks(d: dict) -> dict:
     rot = rotated(d)
     blocked = [r for r in rows if favors(r) in rot] if rot else []
     rows = [r for r in rows if favors(r) not in rot] if rot else rows
+    # сегменты, которые по разбору стабильно сливают, — не советуем (видны в полном разборе)
+    seg_off = [r for r in rows if _seg_blocked(r)]
+    if seg_off:
+        rows = [r for r in rows if r not in seg_off]
 
     def price(r):
         if has_ru:

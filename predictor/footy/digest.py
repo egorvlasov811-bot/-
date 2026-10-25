@@ -491,6 +491,11 @@ def run(service, db: sqlite3.Connection, send, recipients: Sequence[int],
         print(f"vbank: {e}")
     if bank_msg:
         parts.append(bank_msg)
+    try:   # разбор: калибровка, аудит, почему не зашло, работа над ошибками, лимиты
+        from . import review
+        parts.append(review.run(db, now))
+    except Exception as e:
+        print(f"review: {e}")
     for chat in recipients:
         for part in parts:  # отдельными сообщениями: лимит Telegram 4096 символов
             try:

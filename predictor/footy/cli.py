@@ -338,6 +338,15 @@ def cmd_sandbox(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_review(args: argparse.Namespace) -> int:
+    _load_dotenv()
+    import re
+    from . import picks, review
+    db = picks.connect(args.db)
+    print(re.sub(r"</?[a-z]+[^>]*>", "", review.run(db)).replace("&lt;", "<").replace("&gt;", ">"))
+    return 0
+
+
 def cmd_nhl_journal(args: argparse.Namespace) -> int:
     _load_dotenv()
     from . import hockey_journal as hj
@@ -1012,6 +1021,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--host", default="127.0.0.1")
     sp.add_argument("--port", type=int, default=8060)
     sp.set_defaults(func=cmd_miniapp)
+
+    sp = sub.add_parser("review", parents=[common],
+                        help="разбор: калибровка, аудит, почему не зашло, блок-лист сегментов, лимиты")
+    sp.add_argument("--db", default=None)
+    sp.set_defaults(func=cmd_review)
 
     sp = sub.add_parser("sandbox", parents=[common],
                         help="песочница: report / grant / revoke / access / events / bet / settle")

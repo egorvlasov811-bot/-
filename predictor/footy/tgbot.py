@@ -43,6 +43,8 @@ HELP = ("⚽ <b>footy</b> — статистический разбор матч
         "/bet — записать свою ставку (одинар или экспресс), бот сам проверит итог.\n"
         "/app — 🎰 песочница: ставки виртуальными монетами по линии Пари (мини-апп); "
         "пустить друга: /sbadd ID.\n"
+        "/review — 🧠 разбор: калибровка, почему не зашло, что перестаю советовать, безопасная ставка "
+        "(приходит и утром).\n/bankroll 3000 — твой банк для расчёта ставки и лимита.\n"
         "/lab — 🧪 лаборатория: какие рынки (Ж/К, ТБ, ТМ, угловые) реально в плюсе по цене Пари.\n"
         "/limit 1000 — лимит проигрыша на день: после каждой /bet покажу, сколько осталось.\n"
         "/tip — прогноз капера (вручную): бот покажет его в карточке и посчитает, как капер заходит.\n"
@@ -257,6 +259,31 @@ class Bot:
             return
         if low.startswith(("/app", "/sandbox", "/песочница", "/sbadd", "/sbdel")):
             self._sandbox(chat, text)
+            return
+        if low.startswith(("/review", "/разбор")):
+            from . import picks, review
+            db = picks.connect()
+            try:
+                picks.grade(db)
+            except Exception as e:
+                print(f"picks grade: {e}")
+            self.send(chat, review.run(db))
+            return
+        if low.startswith(("/bankroll", "/банкролл")):
+            from . import picks, review
+            db = picks.connect()
+            arg = re.sub(r"^\s*/(bankroll|банкролл)\w*(@\w+)?\s*", "", text, flags=re.I).strip().lower()
+            m = re.match(r"^(\d+(?:[.,]\d+)?)\s*(auto|авто)?$", arg)
+            if arg in ("off", "0", "выкл"):
+                review.set_bankroll(db, None)
+                self.send(chat, "Банк сброшен.")
+            elif m:
+                review.set_bankroll(db, float(m.group(1).replace(",", ".")), bool(m.group(2)))
+                self.send(chat, f"💼 Банк {float(m.group(1).replace(',', '.')):g}₽"
+                          + (" · дневной лимит буду ставить сам каждое утро" if m.group(2) else "")
+                          + ". Безопасный размер ставки — в /review.")
+            else:
+                self.send(chat, "Пример: <code>/bankroll 3000</code> или <code>/bankroll 3000 auto</code>.")
             return
         if low.startswith(("/lab", "/лаб")):
             from . import sandbox as sb
