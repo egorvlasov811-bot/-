@@ -146,3 +146,10 @@ def test_ru_advice_merges_with_bot_match(tmp_path):
                    bet="ТБ 1.5", prob=0.84, price=1.18, status="PLAY")
     ms = lineup_watch.due_matches(db, NOW)
     assert len(ms) == 1 and ms[0]["home"] == "Crystal Palace FC" and len(ms[0]["legs"]) == 1
+
+
+def test_price_now_translates_team_names():
+    ev = {"sport": "hockey", "home": "Нэшвилл", "away": "Колорадо",
+          "odds": {"reg": {"spreads": {"home": {"1.5": 1.7}, "away": {"-1.5": 1.95}}}}}
+    assert lineup_watch.price_now(ev, "Фора Colorado Avalanche -1.5 (осн. время)",
+                                  "Nashville Predators", "Colorado Avalanche") == 1.95

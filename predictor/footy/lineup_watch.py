@@ -140,11 +140,20 @@ def pari_event(rubooks, m: dict) -> Optional[dict]:
     return {"sport": m["sport"], "home": best.home, "away": best.away, "odds": best.odds}
 
 
-def price_now(ev: Optional[dict], bet: str) -> Optional[float]:
+def price_now(ev: Optional[dict], bet: str, home: str = "", away: str = "") -> Optional[float]:
+    """Кэф Пари на ставку; англ. названия команд в ставке («Фора Boston Bruins -1.5»)
+    подменяются названиями Пари («Бостон»)."""
     if ev is None:
         return None
     from .sandbox import _find_outcome
     x = _find_outcome(ev, bet)
+    if x is None and (home or away):
+        b = bet
+        for mine, theirs in ((home, ev["home"]), (away, ev["away"])):
+            if mine and mine in b:
+                b = b.replace(mine, theirs)
+        if b != bet:
+            x = _find_outcome(ev, b)
     return x["price"] if x else None
 
 
@@ -226,7 +235,7 @@ def render(m: dict, now: datetime, sides: Optional[dict] = None,
         seen.add(k)
         v = verdict(r["bet"], m["home"], m["away"], sides) if sides else ""
         out.append(f"• {who}: <b>{_esc(r['bet'])}</b>" + (f" — {v}" if v else ""))
-        out.append("   " + _esc(price_line(r, price_now(ev, r["bet"]))))
+        out.append("   " + _esc(price_line(r, price_now(ev, r["bet"], r["home"], r["away"]))))
     out.append("<i>Шанс — с момента совета; ротация или чужой вратарь его меняют — "
                "тогда лучше пропустить.</i>")
     return "\n".join(out)
