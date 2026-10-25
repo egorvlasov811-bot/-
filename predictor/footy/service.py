@@ -899,7 +899,7 @@ def market_rows(d: dict) -> List[dict]:
             _dutch(*(bx.get(k) for k in ks)), elo=sum(e1[k] for k in ks) if e1 else None)
 
     t, bo = d["totals"], (d.get("odds") or {}).get("totals") or {}
-    for ln in ("1.5", "2.5", "3.5"):
+    for ln in ("1.5", "2.5", "3.5", "4.5"):   # ТМ 4.5 часто вероятнее ТБ 1.5 — сравниваем оба
         if ln not in t:
             continue
         b = bo.get(ln) or {}
