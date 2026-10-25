@@ -88,8 +88,14 @@ def repick(v, conf_of, min_ev: float = 0.01, min_prob: float = 0.35,
         return False
     v.foreign_picks = list(v.picks)
     good, ok = [], []
+    from .cards import _blocked_segments
+    from .picks import group_of
+    from .review import _bucket
+    off = _blocked_segments()        # сегменты, снятые ежедневным разбором
     for b in v.bets:
         if not b.ru or not sharp(v, b):
+            continue
+        if off and f"{group_of(b.label)}|{_bucket(b.prob)}" in off:
             continue
         if b.model is not None and b.model < b.prob - slack:
             continue

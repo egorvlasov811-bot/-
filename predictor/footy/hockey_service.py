@@ -247,8 +247,14 @@ class HockeyService:
             self._reg_bets(v, e)
         except Exception as ex:
             print(f"reg: {ex}")
+        from .cards import _blocked_segments
+        from .picks import group_of
+        from .review import _bucket
+        off = _blocked_segments()     # сегменты, снятые ежедневным разбором
         for b in v.bets:
             if b.ev is None or b.ev < MIN_EV or b.prob < MIN_PROB:
+                continue
+            if off and f"{group_of(b.label)}|{_bucket(b.prob)}" in off:
                 continue
             if b.model is not None and b.model < b.prob - MODEL_SLACK:
                 continue
@@ -283,6 +289,27 @@ class HockeyService:
             paper.record_us("hockey", v)
         except Exception as e:
             print(f"paper: {e}")
+        try:   # советы ✅/🟡 по цене Пари — в общий архив (утренний разбор, проверка перед матчем)
+            from . import paper, picks
+            from .value import min_price
+            if paper.enabled():
+                db = picks.connect()
+                g = v.game
+                for b, conf in v.picks:
+                    if getattr(b, "ru", None):
+                        picks.add_pick(db, source="footy", sport="hockey", home=g.home, away=g.away,
+                                       kickoff=g.start, bet=b.label, prob=b.prob,
+                                       need=min_price(b.prob), price=b.ru,
+                                       book=getattr(b, "ru_book", "") or "pari",
+                                       status="PLAY" if conf.startswith("можно") else "VALUE")
+        except Exception as e:
+            print(f"nhl picks: {e}")
+        try:   # лаборатория песочницы: все рынки осн. времени по цене Пари
+            from . import paper, sandbox
+            if paper.enabled():
+                sandbox.lab_record_us(v)
+        except Exception as e:
+            print(f"lab: {e}")
         try:   # виртуальный банк
             from . import vbank
             vbank.record_us("hockey", v)

@@ -180,3 +180,22 @@ def test_lab_bets_each_market_line_once_and_reports(env, monkeypatch):
     assert "🧪 Тест: ТБ голов" in rep and "зашло 100%" in rep
     lead = sb.leaders(db)
     assert [p["lab"] for p in lead][-1] is True                   # лаборатория — в конце
+
+
+def test_nhl_lab_maps_reg_markets_to_pari(env):
+    db, cat = env
+    from types import SimpleNamespace as NS
+    from footy.hockey_service import HBet
+    g = NS(home="Detroit Red Wings", away="Boston Bruins", start=KO.isoformat())
+    bets = [HBet("Победа Detroit Red Wings (с ОТ)", 0.47, None, None, None, ("ml", "home")),
+            HBet("Ничья (осн. время)", 0.22, None, None, None, ("reg1x2", "draw")),        # мал шанс
+            HBet("ТБ 5.5 (осн. время)", 0.48, None, None, None, ("regtot", "over", "5.5")),
+            HBet("Фора Boston Bruins -1.5 (осн. время)", 0.41, None, None, None,
+                 ("regsp", "away", "-1.5")),
+            HBet("ТБ 6.5 (осн. время)", 0.40, None, None, None, ("regtot", "over", "6.5"))]  # нет у Пари
+    v = NS(game=g, bets=bets)
+    assert sb.lab_record_us(v, db, cat, NOW) == 3
+    assert sb.lab_record_us(v, db, cat, NOW) == 0
+    got = {u: sb.bets(db, u)[0]["legs"][0]["bet"] for u in sb.LAB_NHL if sb.bets(db, u)}
+    assert got == {-24: "Победа Детройт (с ОТ)", -20: "ТБ 5.5 (осн. время)",
+                   -21: "Фора Бостон -1.5 (осн. время)"}

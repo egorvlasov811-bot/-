@@ -95,11 +95,11 @@ def revoke(db, uid: int) -> None:
 
 
 def account(db, uid: int, name: str = "") -> dict:
-    lab = LAB.get(uid)
+    lab = LAB.get(uid) or LAB_NHL.get(uid)
     db.execute("INSERT OR IGNORE INTO sb_accounts (uid, name, balance, created) VALUES (?,?,?,?)",
                (uid, lab[0] if lab else (name or str(uid)), LAB_START if lab else START,
                 picks._now()))
-    if name and uid != CLAUDE and uid not in LAB:
+    if name and uid != CLAUDE and uid not in LAB and uid not in LAB_NHL:
         db.execute("UPDATE sb_accounts SET name=? WHERE uid=?", (name, uid))
     db.commit()
     return dict(db.execute("SELECT * FROM sb_accounts WHERE uid=?", (uid,)).fetchone())
@@ -475,7 +475,7 @@ def leaders(db) -> List[dict]:
     out = []
     for a in db.execute("SELECT * FROM sb_accounts").fetchall():
         s = stats(db, a["uid"])
-        lab = a["uid"] in LAB
+        lab = a["uid"] in LAB or a["uid"] in LAB_NHL
         if a["uid"] != CLAUDE and not lab and not s["n"] and a["balance"] == START:
             continue
         if lab and not s["n"]:
@@ -569,6 +569,12 @@ def autobet(db, cat: Catalog, now: Optional[datetime] = None) -> int:
 # Пари реально в плюсе, а где модель или линия ошибаются. Отчёт — lab_report().
 LAB = {-10: ("🧪 Тест: Ж/К", "cards", None), -11: ("🧪 Тест: ТБ голов", "goals", "ТБ"),
        -12: ("🧪 Тест: ТМ голов", "goals", "ТМ"), -13: ("🧪 Тест: угловые", "corners", None)}
+# НХЛ: рынки основного времени Пари (как она их считает) + победа с ОТ.
+# «Ничья в осн. время» = матч уйдёт в овертайм/буллиты.
+LAB_NHL = {-20: ("🧪 НХЛ: тоталы", ("regtot",)), -21: ("🧪 НХЛ: форы", ("regsp",)),
+           -22: ("🧪 НХЛ: исход осн. время", ("reg1x2:home", "reg1x2:away", "regdc:1X", "regdc:X2")),
+           -23: ("🧪 НХЛ: ОТ/буллиты (ничья в осн. время)", ("reg1x2:draw", "regdc:12")),
+           -24: ("🧪 НХЛ: победа с ОТ", ("ml",)), -25: ("🧪 НХЛ: инд. тоталы", ("team",))}
 LAB_START = 1_000_000.0
 LAB_STAKE = 100.0
 LAB_P_LO, LAB_P_HI = 0.40, 0.92
@@ -619,9 +625,75 @@ def lab_record(d: dict, db=None, cat=None, now: Optional[datetime] = None) -> in
     return n
 
 
+def _nhl_key(key: tuple) -> Optional[str]:
+    """Ключ рынка разбора НХЛ -> ключ исхода песочницы (линия Пари)."""
+    k = key[0]
+    if k == "ml":
+        return f"ml.{key[1]}"
+    if k == "reg1x2":
+        return f"reg.1x2.{key[1]}"
+    if k == "regdc":
+        return f"reg.dc.{key[1]}"
+    if k == "regtot":
+        return f"reg.totals.{key[2]}.{key[1]}"
+    if k == "regsp":
+        return f"reg.spreads.{key[1]}.{key[2]}"
+    if k == "team":
+        return f"reg.team{'1' if key[1] == 'home' else '2'}.{key[3]}.{key[2]}"
+    return None
+
+
+def _nhl_lab_for(key: tuple) -> Optional[int]:
+    for uid, (_, kinds) in LAB_NHL.items():
+        for kd in kinds:
+            k, _, sub = kd.partition(":")
+            if key[0] == k and (not sub or key[1] == sub):
+                return uid
+    return None
+
+
+def lab_record_us(v, db=None, cat=None, now: Optional[datetime] = None) -> int:
+    """НХЛ: ставки лаборатории по разбору матча — каждая линия основного времени
+    (и победа с ОТ) с честным шансом LAB_P_LO…LAB_P_HI по текущей цене Пари."""
+    global _LAB_CAT
+    if not lab_enabled():
+        return 0
+    g = v.game
+    db = db or connect()
+    if cat is None:
+        _LAB_CAT = _LAB_CAT or Catalog()
+        cat = _LAB_CAT
+    now = now or datetime.now(timezone.utc)
+    ev = _match_event({k: e for k, e in cat.events(now).items() if e["sport"] == "hockey"},
+                      g.home, g.away, g.start)
+    if ev is None:
+        return 0
+    if any(b.key[0] == "team" for b in v.bets):
+        cat.event(ev["id"], full=True)        # инд. тоталы — из росписи матча
+    n = 0
+    for b in v.bets:
+        uid, sk = _nhl_lab_for(b.key), _nhl_key(b.key)
+        if uid is None or sk is None or not (LAB_P_LO <= b.prob <= LAB_P_HI):
+            continue
+        if outcome(ev, sk) is None:
+            continue
+        account(db, uid)
+        tag = f"{uid}|{ev['id']}|{sk}|%"
+        if db.execute("SELECT 1 FROM picks WHERE source='sandbox' AND note LIKE ?",
+                      (tag,)).fetchone():
+            continue
+        try:
+            place(db, cat, uid, [{"id": ev["id"], "key": sk, "prob": b.prob}],
+                  LAB_STAKE, accept_changes=True, now=now)
+            n += 1
+        except BetError:
+            continue
+    return n
+
+
 def lab_report(db) -> str:
     """Что заходит: по счёту-рынку, шансу и перевесу по цене Пари на момент ставки."""
-    uids = tuple(LAB)
+    uids = tuple(LAB) + tuple(LAB_NHL)
     rows = db.execute(
         "SELECT p.*, b.uid FROM picks p JOIN sb_bets b ON b.coupon_id = p.coupon_id "
         f"WHERE p.source='sandbox' AND b.uid IN ({','.join('?' * len(uids))}) "
@@ -639,7 +711,8 @@ def lab_report(db) -> str:
         ret = sum(r["price"] if r["result"] == 1 else 1.0 if r["result"] == 0.5 else 0.0 for r in rs)
         return (f"{name:<22} {n:>4} | зашло {won / n * 100:3.0f}% (ждали {exp / n * 100:3.0f}%)"
                 f"{f' возвр {push}' if push else ''} | ROI {(ret - n) / n * 100:+6.1f}%")
-    for uid, (name, _, _) in LAB.items():
+    names = {**{u: x[0] for u, x in LAB.items()}, **{u: x[0] for u, x in LAB_NHL.items()}}
+    for uid, name in names.items():
         rs = [r for r in done if r["uid"] == uid]
         if not rs:
             continue
