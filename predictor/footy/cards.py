@@ -232,7 +232,7 @@ def card_picks(d: dict) -> dict:
         return (sum(xs) / len(xs) - r["prob"]) * SKILL.get(r["group"], 1.0)
 
     cands = [r for r in rows if r["label"] not in shown and r["model"] is not None
-             and 0.4 <= r["prob"] <= 0.85 and _agrees(r) and not cheap(r)
+             and LEAN_MIN_PROB <= r["prob"] <= 0.85 and _agrees(r) and not cheap(r)
              and (not has_ru or _ru_best(r))]     # линии нет в Пари — не предлагаем
     cands.sort(key=lambda r: (-lean(r), -r["prob"]))
     picked, per = [], set()
@@ -268,6 +268,8 @@ def card_picks(d: dict) -> dict:
 PROP_MIN_EV = 0.05
 PLAY_EV = -0.02       # 🟡 МОЖНО: потеря не больше маржи Пари
 PLAY_PROB = 0.55
+# LEAN ниже 55% по архиву 20–23.10: 2 из 7 при ожидании 3.5, ROI −47% — не показываем
+LEAN_MIN_PROB = 0.55
 
 
 def _combos(d: dict) -> list:
