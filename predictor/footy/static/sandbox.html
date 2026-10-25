@@ -26,7 +26,16 @@ header{position:sticky;top:0;z-index:5;background:#000;padding:10px 16px;display
 .chip{white-space:nowrap;padding:6px 12px;border-radius:16px;background:var(--panel);color:var(--muted);font-size:13px}
 .chip.on{background:var(--panel2);color:var(--text);box-shadow:inset 0 0 0 1px var(--acc)}
 main{padding:0 0 140px}
-.lg{padding:14px 16px 6px;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.4px;display:flex;justify-content:space-between}
+.lg{padding:14px 16px 6px;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.4px;display:flex;justify-content:space-between;width:100%;text-align:left}
+.lg b{color:var(--text);font-weight:700}
+.lg i{font-style:normal}
+.lg.grp{cursor:pointer}
+.srch{width:38px;height:34px;border-radius:17px;background:var(--panel2);font-size:16px;flex:none}
+.srch.on{background:var(--acc);color:var(--acc-ink)}
+#q{display:none;flex:1;min-width:0;background:var(--panel2);border:0;color:var(--text);border-radius:17px;padding:8px 14px;font-size:15px;outline:none}
+header.searching #q{display:block}
+header.searching .logo{display:none}
+mark{background:none;color:var(--acc);font-weight:800}
 .ev{background:var(--panel);margin:0 8px 6px;border-radius:10px;padding:10px 12px}
 .ev .top{display:flex;justify-content:space-between;color:var(--muted);font-size:12px;margin-bottom:6px}
 .ev .teams{display:flex;justify-content:space-between;align-items:center;gap:8px}
@@ -105,6 +114,8 @@ nav button.on{color:var(--acc)}
 <body>
 <header>
   <div class="logo"><b>footy</b>bet</div>
+  <input id="q" type="search" placeholder="Команда или турнир" autocomplete="off">
+  <button class="srch" id="srch" aria-label="Поиск">🔍</button>
   <div class="bal" id="bal">…</div>
 </header>
 <div id="view"></div>
@@ -123,6 +134,16 @@ const INIT = tg ? tg.initData : '';
 const S = { tab:'line', sport:'football', league:'', events:[], ev:null, me:null,
             slip:[], mode:'express', stake:100, betsTab:'open', changed:{} };
 try { const s = JSON.parse(localStorage.getItem('sb_slip') || '[]'); if (Array.isArray(s)) S.slip = s; } catch (e) {}
+// порядок турниров в линии (как группы в Пари): еврокубки, топ-5, остальное
+const LEAGUE_ORDER = ['ЛЧ','ЛЕ','ЛК','АПЛ','Ла Лига','Бундеслига','Серия А','Лига 1','Чемпионшип',
+  'Эредивизи','Португалия','Бразилия','Аргентина','MLS','Лига MX','J1','Китай','НХЛ','НБА'];
+const LEAGUE_NAME = { 'ЛЧ': '🏆 Лига чемпионов', 'ЛЕ': '🏆 Лига Европы', 'ЛК': '🏆 Лига конференций',
+  'АПЛ': '🏴󠁧󠁢󠁥󠁮󠁧󠁿 АПЛ', 'Ла Лига': '🇪🇸 Ла Лига', 'Бундеслига': '🇩🇪 Бундеслига', 'Серия А': '🇮🇹 Серия А',
+  'Лига 1': '🇫🇷 Лига 1', 'Чемпионшип': '🏴󠁧󠁢󠁥󠁮󠁧󠁿 Чемпионшип', 'Эредивизи': '🇳🇱 Эредивизи',
+  'Португалия': '🇵🇹 Португалия', 'Бразилия': '🇧🇷 Бразилия', 'Аргентина': '🇦🇷 Аргентина',
+  'MLS': '🇺🇸 MLS', 'Лига MX': '🇲🇽 Лига MX', 'J1': '🇯🇵 J1', 'Китай': '🇨🇳 Китай', 'НХЛ': '🏒 НХЛ', 'НБА': '🏀 НБА' };
+const lgRank = l => { const i = LEAGUE_ORDER.indexOf(l); return i < 0 ? 99 : i; };
+const norm = t => String(t || '').toLowerCase().replace(/ё/g, 'е');
 const SPORTS = [['football','⚽ Футбол'],['hockey','🏒 НХЛ'],['basketball','🏀 НБА']];
 const $ = s => document.querySelector(s);
 const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -270,25 +291,50 @@ function mainOutcomes(ev) {
   const mk = ev.sport === 'football' ? 'Исход матча' : ev.sport === 'hockey' && m[1] ? 'Исход (осн. время)' : 'Победа';
   return keys.map((k, i) => k && m[i] ? { key: k, price: m[i], label: lab[i], market: mk } : null);
 }
+function hl(t) {   // подсветка найденного в названии
+  const q = norm(S.q).trim();
+  if (!q) return esc(t);
+  const i = norm(t).indexOf(q);
+  return i < 0 ? esc(t) : esc(t.slice(0, i)) + '<mark>' + esc(t.slice(i, i + q.length)) + '</mark>' + esc(t.slice(i + q.length));
+}
+function evRow(ev) {
+  const mo = mainOutcomes(ev);
+  const hockeyReg = ev.sport === 'hockey' && ev.main[1];
+  return `<div class="ev"><div class="top"><span>${when(ev.start)}${hockeyReg ? ' · осн. время' : ''}</span>
+    <button class="more" data-open="${ev.id}">+${ev.n_markets} ›</button></div>
+    <div class="teams" data-open="${ev.id}"><div class="names"><div>${hl(ev.home)}</div><div>${hl(ev.away)}</div></div></div>
+    <div class="odds">${mo.map((o, i) => o ? oddBtn(ev, o, o.market, o.label)
+      : (i === 1 ? '<div></div>' : oddBtn(ev, null, '', ''))).join('')}</div></div>`;
+}
+function groups(evs) {   // {турнир: [матчи по времени]} в порядке LEAGUE_ORDER
+  const by = {};
+  for (const e of evs) (by[e.league] = by[e.league] || []).push(e);
+  return Object.keys(by).sort((a, b) => lgRank(a) - lgRank(b) || a.localeCompare(b))
+    .map(l => [l, by[l].sort((a, b) => a.start.localeCompare(b.start))]);
+}
 function lineView() {
-  const sp = SPORTS.map(([k, t]) => `<button data-sport="${k}" class="${S.sport === k ? 'on' : ''}">${t}</button>`).join('');
-  const evs = S.events.filter(e => e.sport === S.sport);
-  const leagues = [...new Set(evs.map(e => e.league))];
-  const chips = leagues.length > 1 ? `<div class="chips"><button class="chip ${!S.league ? 'on' : ''}" data-lg="">Все</button>` +
-    leagues.map(l => `<button class="chip ${S.league === l ? 'on' : ''}" data-lg="${esc(l)}">${esc(l)}</button>`).join('') + '</div>' : '';
-  const shown = evs.filter(e => !S.league || e.league === S.league);
-  let html = `<div class="sports">${sp}</div>${chips}<main>`;
-  if (!shown.length) html += `<div class="empty">${S.events.length ? 'Матчей в линии нет' : 'Загружаю линию Пари…'}</div>`;
-  let lg = null;
-  for (const ev of shown) {
-    if (ev.league !== lg) { lg = ev.league; html += `<div class="lg"><span>${esc(lg)}</span></div>`; }
-    const mo = mainOutcomes(ev);
-    const hockeyReg = ev.sport === 'hockey' && ev.main[1];
-    html += `<div class="ev"><div class="top"><span>${when(ev.start)}${hockeyReg ? ' · осн. время' : ''}</span>
-      <button class="more" data-open="${ev.id}">+${ev.n_markets} ›</button></div>
-      <div class="teams" data-open="${ev.id}"><div class="names"><div>${esc(ev.home)}</div><div>${esc(ev.away)}</div></div></div>
-      <div class="odds">${mo.map((o, i) => o ? oddBtn(ev, o, o.market, o.label)
-        : (i === 1 ? '<div></div>' : oddBtn(ev, null, '', ''))).join('')}</div></div>`;
+  const q = norm(S.q).trim();
+  let html = '';
+  let evs;
+  if (q) {   // поиск — по всем видам спорта, по командам и турниру
+    evs = S.events.filter(e => norm(e.home).includes(q) || norm(e.away).includes(q)
+      || norm(e.league).includes(q) || norm(LEAGUE_NAME[e.league]).includes(q) || norm(e.league_full).includes(q));
+    html += `<main><div class="lg"><span>Найдено: ${evs.length}</span></div>`;
+  } else {
+    const sp = SPORTS.map(([k, t]) => `<button data-sport="${k}" class="${S.sport === k ? 'on' : ''}">${t}</button>`).join('');
+    const all = S.events.filter(e => e.sport === S.sport);
+    const leagues = groups(all).map(g => g[0]);
+    const chips = leagues.length > 1 ? `<div class="chips"><button class="chip ${!S.league ? 'on' : ''}" data-lg="">Все</button>` +
+      leagues.map(l => `<button class="chip ${S.league === l ? 'on' : ''}" data-lg="${esc(l)}">${esc(LEAGUE_NAME[l] || l)}</button>`).join('') + '</div>' : '';
+    evs = all.filter(e => !S.league || e.league === S.league);
+    html += `<div class="sports">${sp}</div>${chips}<main>`;
+  }
+  if (!evs.length) html += `<div class="empty">${!S.events.length ? 'Загружаю линию Пари…' : q ? 'Ничего не нашёл' : 'Матчей в линии нет'}</div>`;
+  S.collapsed = S.collapsed || {};
+  for (const [lg, list] of groups(evs)) {
+    const closed = !q && S.collapsed[lg];
+    html += `<button class="lg grp" data-grp="${esc(lg)}"><span><b>${esc(LEAGUE_NAME[lg] || lg)}</b> · ${list.length}</span><i>${closed ? '›' : '⌄'}</i></button>`;
+    if (!closed) html += list.map(evRow).join('');
   }
   return html + '</main>';
 }
@@ -366,6 +412,9 @@ function bind() {
   const V = $('#view');
   V.querySelectorAll('[data-sport]').forEach(b => b.onclick = () => { S.sport = b.dataset.sport; S.league = ''; render(); });
   V.querySelectorAll('[data-lg]').forEach(b => b.onclick = () => { S.league = b.dataset.lg; render(); });
+  V.querySelectorAll('[data-grp]').forEach(b => b.onclick = () => {
+    if (norm(S.q).trim()) return;
+    S.collapsed[b.dataset.grp] = !S.collapsed[b.dataset.grp]; render(); });
   V.querySelectorAll('[data-open]').forEach(b => b.onclick = () => openEvent(b.dataset.open));
   V.querySelectorAll('[data-back]').forEach(b => b.onclick = () => { S.evOpen = false; S.ev = null; render(); window.scrollTo(0, S.scroll || 0); });
   V.querySelectorAll('.odd[data-ev]').forEach(b => b.onclick = () => {
@@ -405,6 +454,16 @@ function gate(e) {
     : 'Открой песочницу кнопкой «🎰 Песочница» в боте.'}</div>`;
   throw e;
 }
+// поиск: поле в шапке, перерисовывается только список (клавиатура не закрывается)
+$('#srch').onclick = () => {
+  const h = document.querySelector('header'), on = !h.classList.contains('searching');
+  h.classList.toggle('searching', on); $('#srch').classList.toggle('on', on);
+  $('#srch').textContent = on ? '✕' : '🔍';
+  if (on) { S.tab = 'line'; S.evOpen = false; S.ev = null; render(); $('#q').focus(); }
+  else { S.q = ''; $('#q').value = ''; $('#q').blur(); render(); }
+};
+$('#q').oninput = e => { S.q = e.target.value; if (S.tab === 'line' && !S.evOpen) render(); };
+$('#q').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   S.tab = b.dataset.tab; S.evOpen = false; S.ev = null; haptic();
   if (S.tab === 'bets') loadBets(); else if (S.tab === 'top') loadTop(); else render();
@@ -413,7 +472,8 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   render(); slipbar();
   try { await loadMe(); await loadEvents(); } catch (e) { return; }
   const qp = new URLSearchParams(location.search);   // ?tab=bets|top, ?ev=<id> — ссылки из бота
-  if (qp.get('ev')) openEvent(qp.get('ev'));
+  if (qp.get('q')) { $('#srch').onclick(); $('#q').value = S.q = qp.get('q'); render(); }
+  else if (qp.get('ev')) openEvent(qp.get('ev'));
   else if (qp.get('tab') === 'bets') { S.tab = 'bets'; loadBets(); }
   else if (qp.get('tab') === 'top') { S.tab = 'top'; loadTop(); }
   // линия обновляется каждую минуту; цены в купоне — по свежей линии
