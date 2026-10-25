@@ -161,6 +161,7 @@ def test_app_routes(env):
 
 
 def test_lab_bets_each_market_line_once_and_reports(env, monkeypatch):
+    monkeypatch.setenv("FOOTY_LAB", "1")
     db, cat = env
     import footy.service as svc
     rows = [{"group": "goals", "label": "ТБ 2.5", "prob": 0.55, "side": None},
@@ -182,7 +183,8 @@ def test_lab_bets_each_market_line_once_and_reports(env, monkeypatch):
     assert [p["lab"] for p in lead][-1] is True                   # лаборатория — в конце
 
 
-def test_nhl_lab_maps_reg_markets_to_pari(env):
+def test_nhl_lab_maps_reg_markets_to_pari(env, monkeypatch):
+    monkeypatch.setenv("FOOTY_LAB", "1")
     db, cat = env
     from types import SimpleNamespace as NS
     from footy.hockey_service import HBet
