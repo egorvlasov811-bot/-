@@ -172,3 +172,21 @@ def test_analyze_with_confirmed_lineups(tmp_path):
     assert abs(d["model_lambda"]["home"] - base * 0.85) < 0.01
     assert "нет в старте Saka (30% атаки)" in format_text(d)
     json.dumps(d)                            # веб отдаёт как JSON
+
+
+def test_bot_buttons_edit_same_message(tmp_path):
+    sent = []
+    bot = Bot(_service(tmp_path), lambda m, p: sent.append((m, p)) or {"ok": True})
+    q = lambda i, data: {"callback_query": {"id": i, "from": {"id": 5}, "data": data,
+                                            "message": {"chat": {"id": 9}, "message_id": 77}}}
+    bot.handle(q("1", "c:PL"))
+    assert sent[-1][0] == "editMessageText" and sent[-1][1]["message_id"] == 77
+    bot.handle(q("2", "m:PL:1"))
+    bot.handle(q("3", "full"))
+    assert sent[-1][0] == "editMessageText" and "К карточке" in str(sent[-1][1]["reply_markup"])
+    bot.handle(q("4", "card"))
+    assert sent[-1][0] == "editMessageText" and "Подробный разбор" in str(sent[-1][1]["reply_markup"])
+    assert not [m for m, _ in sent if m == "sendMessage"]          # без флуда
+    bot.handle({"message": {"chat": {"id": 9}, "from": {"id": 5}, "text": "/start"}})
+    assert sent[-1][0] == "sendMessage"                             # на текст — новое сообщение
+    assert "🇮🇹 Серия А" in str(sent[-1][1]["reply_markup"])

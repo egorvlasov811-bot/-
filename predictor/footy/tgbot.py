@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, Optional, Set, Dict
@@ -96,15 +97,29 @@ class Bot:
         self.api = api
         self.allowed = allowed or set()
         self.last: Dict[int, dict] = {}     # последний разбор чата — для «Подробный разбор»
+        self.last_back: Dict[int, list] = {}
+        self._tl = threading.local()        # нажатая кнопка: отвечаем правкой ЭТОГО сообщения
         self.pool = ThreadPoolExecutor(max_workers=workers)
         self.offset = 0
 
     # --------------------------------------------------------- отправка
     def send(self, chat_id: int, text: str, buttons=None) -> None:
+        """Ответ на кнопку — правка того же сообщения (без флуда); иначе новое."""
         payload = {"chat_id": chat_id, "text": text, "parse_mode": "HTML",
                    "disable_web_page_preview": True}
         if buttons:
             payload["reply_markup"] = {"inline_keyboard": buttons}
+        edit = getattr(self._tl, "edit", None)
+        if edit and edit[0] == chat_id and len(text) <= 4096:
+            try:
+                r = self.api("editMessageText", {**payload, "message_id": edit[1]})
+                if not isinstance(r, dict) or r.get("ok", True):
+                    return
+                if "not modified" in str(r.get("description", "")):
+                    return
+            except Exception as e:
+                if "not modified" in str(e):
+                    return
         self.api("sendMessage", payload)
 
     def _credits_line(self) -> str:
@@ -121,10 +136,17 @@ class Bot:
             row.append({"text": "🏠 Меню", "callback_data": "menu"})
         return [row]
 
+    TILES = {"CL": "🏆 Лига чемпионов", "EL": "🏆 Лига Европы", "ECL": "🏆 Лига конференций",
+             "PL": "🏴 АПЛ", "ELC": "🏴 Чемпионшип", "PD": "🇪🇸 Ла Лига",
+             "BL1": "🇩🇪 Бундеслига", "SA": "🇮🇹 Серия А", "FL1": "🇫🇷 Лига 1",
+             "DED": "🇳🇱 Эредивизи", "PPL": "🇵🇹 Португалия", "BSA": "🇧🇷 Бразилия",
+             "ARG": "🇦🇷 Аргентина", "MLS": "🇺🇸 MLS", "LMX": "🇲🇽 Лига MX",
+             "J1": "🇯🇵 Япония J1", "CSL": "🇨🇳 Китай"}
+
     def leagues_keyboard(self):
         rows, row = [], []
         for c in self.service.competitions():
-            row.append({"text": c["name"].split("—")[-1].strip(),
+            row.append({"text": self.TILES.get(c["code"]) or c["name"],
                         "callback_data": f"c:{c['code']}"})
             if len(row) == 2:
                 rows.append(row)
@@ -171,7 +193,12 @@ class Bot:
                 pass
             if not self._ok(user, chat):
                 return
-            self._safe(chat, self.on_callback, chat, q.get("data", ""))
+            mid = (q.get("message") or {}).get("message_id")
+            self._tl.edit = (chat, mid) if mid else None
+            try:
+                self._safe(chat, self.on_callback, chat, q.get("data", ""))
+            finally:
+                self._tl.edit = None
             return
         msg = upd.get("message") or {}
         chat = (msg.get("chat") or {}).get("id")
@@ -493,6 +520,7 @@ class Bot:
             picks.record_card(picks.connect(), d, cp["picks"] + cp["combos"])
         except Exception as e:
             print(f"picks: {e}")
+        self.last_back[chat] = back
         self.send(chat, match_card(d),
                   [[{"text": "📊 Подробный разбор", "callback_data": "full"}]] + back)
 
@@ -503,7 +531,17 @@ class Bot:
             if d is None:
                 self.send(chat, "Разбор устарел — открой матч ещё раз.", self.back("menu"))
             else:
-                self.send(chat, format_text(d), self.back("menu", "🏠 Меню"))
+                self.send(chat, format_text(d), [[{"text": "⬅️ К карточке", "callback_data": "card"}]]
+                          + (self.last_back.get(chat) or self.back("menu", "🏠 Меню")))
+            return
+        if parts[0] == "card":
+            from .cards import match_card
+            d = self.last.get(chat)
+            if d is None:
+                self.send(chat, "Разбор устарел — открой матч ещё раз.", self.back("menu"))
+            else:
+                self.send(chat, match_card(d), [[{"text": "📊 Подробный разбор", "callback_data": "full"}]]
+                          + (self.last_back.get(chat) or self.back("menu", "🏠 Меню")))
             return
         if parts[0] == "menu":
             self.send(chat, "Выбери турнир или напиши матч: <code>Arsenal - Chelsea</code>",
