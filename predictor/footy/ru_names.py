@@ -181,7 +181,7 @@ def to_cyrillic(name: str) -> str:
     return " ".join(out)
 
 
-@lru_cache(maxsize=2048)
+@lru_cache(maxsize=None)   # 2048 мало: за день ~3300 команд, и LRU по кругу не попадал
 def ru(name: str) -> str:
     from .style import short
     key = tm.best_match(name, RU, threshold=0.85)

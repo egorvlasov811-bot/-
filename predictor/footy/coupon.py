@@ -16,6 +16,7 @@ COMBO_ADJ при «победе».
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -457,6 +458,7 @@ def render(c: Coupon) -> str:
     return "\n".join(x for x in out if x is not None)
 
 
+@lru_cache(maxsize=1 << 18)   # расчёт итогов сверяет каждую ставку со всеми матчами дня
 def team_score(text: str, name: str) -> float:
     """Насколько текст («Ливерпуль», «Боруссия Дортмунд», «Liverpool») похож на
     команду: 0..1. Русские названия — через ru_names, транслит и корни слов."""

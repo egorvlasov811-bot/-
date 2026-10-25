@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 import unicodedata
 from difflib import SequenceMatcher
 from typing import Dict, Iterable, Optional
@@ -189,6 +190,7 @@ def translit(name: str) -> str:
                    for c in name)
 
 
+@lru_cache(maxsize=None)
 def normalize(name: str) -> str:
     """Каноническая форма названия для сравнения."""
     s = _strip_accents(name or "").lower()
@@ -215,6 +217,24 @@ def similarity(a: str, b: str) -> float:
     return max(SequenceMatcher(None, na, nb).ratio(), jacc)
 
 
+def _similarity_above(a: str, b: str, threshold: float) -> float:
+    """similarity, но без точного SequenceMatcher, когда даже верхняя оценка
+    ниже порога (тогда значение неважно — оно всё равно отсекается)."""
+    na, nb = normalize(a), normalize(b)
+    if na == nb:
+        return 1.0
+    ta, tb = set(na.split()), set(nb.split())
+    if ta and tb and (ta <= tb or tb <= ta):
+        return 0.92
+    jacc = len(ta & tb) / len(ta | tb) if ta and tb else 0.0
+    if jacc >= threshold:
+        return max(jacc, SequenceMatcher(None, na, nb).ratio())
+    sm = SequenceMatcher(None, na, nb)
+    if sm.real_quick_ratio() < threshold or sm.quick_ratio() < threshold:
+        return jacc
+    return max(sm.ratio(), jacc)
+
+
 def best_match(name: str, candidates: Iterable[str],
                threshold: float = 0.85) -> Optional[str]:
     """Лучшее совпадение среди кандидатов или None (если неуверенно).
@@ -222,7 +242,7 @@ def best_match(name: str, candidates: Iterable[str],
     None также при ничьей двух разных кандидатов: лучше не склеить, чем
     склеить «Manchester United» с «Manchester City».
     """
-    scored = sorted(((similarity(name, c), c) for c in candidates),
+    scored = sorted(((_similarity_above(name, c, threshold), c) for c in candidates),
                     key=lambda x: -x[0])
     if not scored or scored[0][0] < threshold:
         return None
