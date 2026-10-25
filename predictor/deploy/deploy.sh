@@ -30,7 +30,7 @@ ssh "$HOST" 'set -e
   systemctl enable -q footy-bot footy-web footy-miniapp
   systemctl restart footy-bot footy-web footy-miniapp
   # HTTPS для мини-аппа (Telegram открывает только https): Caddy + Lets Encrypt (без апострофа: скрипт внутри одинарных кавычек)
-  command -v caddy >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq caddy >/dev/null
+  command -v caddy >/dev/null || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq caddy >/dev/null; }
   if ! cmp -s /opt/footy/app/deploy/Caddyfile /etc/caddy/Caddyfile; then
     cp /opt/footy/app/deploy/Caddyfile /etc/caddy/Caddyfile
     systemctl reload caddy || systemctl restart caddy
