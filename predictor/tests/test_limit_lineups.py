@@ -153,3 +153,15 @@ def test_price_now_translates_team_names():
           "odds": {"reg": {"spreads": {"home": {"1.5": 1.7}, "away": {"-1.5": 1.95}}}}}
     assert lineup_watch.price_now(ev, "Фора Colorado Avalanche -1.5 (осн. время)",
                                   "Nashville Predators", "Colorado Avalanche") == 1.95
+
+
+def test_day_text_shows_prob():
+    from footy import picks
+    db = picks.connect(":memory:")
+    db.execute("INSERT INTO picks (source, kickoff, home, away, bet, prob, price, status, result) "
+               "VALUES ('footy','2026-10-26T18:00:00Z','Sevilla','Osasuna','ТБ (1.5)',0.74,1.38,'PLAY',1)")
+    db.execute("INSERT INTO picks (source, kickoff, home, away, bet, prob, price, status, result) "
+               "VALUES ('footy','2026-10-26T20:00:00Z','PSG','Lyon','ИТБ2 (0.5)',0.66,1.53,'PLAY',0)")
+    t = picks.day_text(db, "2026-10-26")
+    assert "@ 1.38 · 74% [PLAY]" in t and "· 66%" in t
+    assert "1 из 2</b> (ждали ~1.4 по моим %)" in t

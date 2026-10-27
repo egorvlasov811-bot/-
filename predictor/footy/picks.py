@@ -658,12 +658,16 @@ def day_text(db, day: str) -> str:
         if not rs:
             continue
         won = sum(1 for r in rs if r["result"] == 1)
-        out.append(f"<b>{title}: {won} из {len(rs)}</b>")
+        probs = [r["prob"] for r in rs if r["prob"]]
+        exp = (f" (ждали ~{sum(probs):.1f} по моим %)"
+               if len(probs) == len(rs) else "")
+        out.append(f"<b>{title}: {won} из {len(rs)}</b>{exp}")
         for r in rs[:15]:
             tag = f" [{r['status']}]" if r["status"] else ""
+            pr = f" · {r['prob'] * 100:.0f}%" if r["prob"] else ""
             out.append(f"{mark.get(r['result'], '•')} " + _esc(
                 f"{ru(r['home'])} — {ru(r['away'])}: {r['bet']}"
-                + (f" @ {r['price']:g}" if r["price"] else "") + tag))
+                + (f" @ {r['price']:g}" if r["price"] else "") + pr + tag))
     out.append("<i>Сводка по рынкам — /mybets</i>")
     return "\n".join(out)
 
