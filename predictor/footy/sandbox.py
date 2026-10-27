@@ -280,7 +280,8 @@ class Catalog:
             out[ev["id"]] = ev
         for e in self.rb.events(BOOK):
             short = league_short(e.league)
-            if short and "(ж)" not in e.home:
+            # «Хозяева - Гости» — служебное событие Пари (спецставки на тур), не матч
+            if short and "(ж)" not in e.home and e.home != "Хозяева":
                 put("football", short, e)
         for sport, short in (("hockey", "НХЛ"), ("basketball", "НБА")):
             for e in self.rb.us_events(BOOK, sport):
