@@ -165,3 +165,19 @@ def test_day_text_shows_prob():
     t = picks.day_text(db, "2026-10-26")
     assert "@ 1.38 · 74% [PLAY]" in t and "· 66%" in t
     assert "1 из 2</b> (ждали ~1.4 по моим %)" in t
+
+
+def test_split_advice():
+    from footy.coupon import Coupon, Priced, split_advice
+    good = lambda p, k: Priced("A — B", ["ТМ 3.5"], k, p)
+    # три ноги около честной, экспресс заходит в ~27% — советуем разбить
+    c = Coupon([good(0.65, 1.55), good(0.66, 1.50), good(0.64, 1.53)])
+    t = split_advice(c)
+    assert "Разбей на одинары" in t and "2.0 из 3" in t
+    # слабая нога — называем её
+    c = Coupon([good(0.80, 1.30), good(0.55, 1.60)])
+    t = split_advice(c)
+    assert "Слабые ноги" in t and "Разбей" not in t
+    # два хороших события с перевесом — молчим
+    assert split_advice(Coupon([good(0.70, 1.50), good(0.72, 1.45)])) is None
+    assert split_advice(Coupon([good(0.6, 1.7)])) is None

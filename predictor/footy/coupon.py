@@ -408,6 +408,53 @@ def _verdict(ret: Optional[float]) -> str:
     return f"❌ кэф занижен — в среднем {(ret - 1) * 100:+.0f}% от суммы"
 
 
+SPLIT_WIN = 0.35        # экспресс заходит реже — советуем подумать об одинарах
+WEAK_RET = 0.97         # нога, которая сама по себе в среднем −3% и хуже
+
+
+def split_advice(c: Coupon) -> Optional[str]:
+    """Совет «разбей купон / убери ногу», когда так правильнее; None — купон нормальный.
+
+    Без жёсткого правила на число событий: смотрим, теряет ли экспресс в
+    среднем больше, чем те же ставки одинарами, и не тянет ли его вниз одна нога.
+    """
+    from . import style as st
+    if len(c.bets) < 2:
+        return None
+    ps = [b.win for b in c.bets]
+    one_miss = sum((1 - ps[i]) * _prod(ps[:i] + ps[i + 1:]) for i in range(len(ps)))
+    weak = [b for b in c.bets if b.ret is not None and b.ret < WEAK_RET]
+    rets = [b.ret for b in c.bets if b.ret is not None]
+    singles_ret = sum(rets) / len(rets) if len(rets) == len(c.bets) else None
+    express_ok = c.ret is not None and c.ret >= 1.01 and not weak
+    if express_ok or (c.ret is None and c.win >= SPLIT_WIN):
+        return None
+    if c.ret is not None and c.ret >= 0.985 and c.win >= SPLIT_WIN and not weak:
+        return None
+    out = ["💡 <b>Мой совет</b>"]
+    if weak:
+        out.append("Слабые ноги (кэф ниже честного): "
+                   + "; ".join(f"{st.esc(b.match)} — {st.esc(' и '.join(b.legs))}" for b in weak)
+                   + ". Без них купон честнее.")
+    if c.win < SPLIT_WIN or (singles_ret is not None and c.ret is not None
+                             and singles_ret - c.ret >= 0.02):
+        line = (f"Разбей на одинары: экспресс зайдёт в {st.pct(c.win)}, "
+                f"а ровно одна нога подведёт в {st.pct(one_miss)} — так и сгорает купон. "
+                f"Одинарами в среднем зайдёт {sum(ps):.1f} из {len(ps)}")
+        if singles_ret is not None and c.ret is not None:
+            line += (f", возврат {(singles_ret - 1) * 100:+.0f}% против "
+                     f"{(c.ret - 1) * 100:+.0f}% у экспресса")
+        out.append(line + ".")
+    return "\n".join(out) if len(out) > 1 else None
+
+
+def _prod(xs) -> float:
+    x = 1.0
+    for v in xs:
+        x *= v
+    return x
+
+
 def render(c: Coupon) -> str:
     from . import style as st
     if not c.bets:
@@ -451,6 +498,9 @@ def render(c: Coupon) -> str:
                        "ниже честной, потери перемножаются.</i>")
     elif c.total_price and c.bets:
         out.append(_verdict(c.ret))
+    tip = split_advice(c)
+    if tip:
+        out += ["", tip]
     if c.errors:
         out += [""] + ["⚠️ " + st.esc(e) for e in c.errors]
     out += ["", "<i>Шанс — из честной линии (Pinnacle) и матрицы счёта; "
