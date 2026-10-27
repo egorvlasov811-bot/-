@@ -177,7 +177,7 @@ def test_split_advice():
     # слабая нога — называем её
     c = Coupon([good(0.80, 1.30), good(0.55, 1.60)])
     t = split_advice(c)
-    assert "Слабые ноги" in t and "Разбей" not in t
+    assert "Слабые ноги" in t and "-8% у экспресса" in t
     # два хороших события с перевесом — молчим
     assert split_advice(Coupon([good(0.70, 1.50), good(0.72, 1.45)])) is None
     assert split_advice(Coupon([good(0.6, 1.7)])) is None
