@@ -284,8 +284,13 @@ def settle_us(bet: str, home: str, away: str, hg: int, ag: int,
         hg, ag = reg
         if t.lower() == "ничья":
             return 1.0 if hg == ag else 0.0
-        if t.lower() == "не будет ничьей":
+        if t.lower() in ("не будет ничьей", "12"):
             return 1.0 if hg != ag else 0.0
+        if t.upper() in ("1X", "1Х"):          # двойной шанс, как пишет Пари
+            return 1.0 if hg >= ag else 0.0
+        if t.upper() in ("X2", "Х2"):
+            return 1.0 if hg <= ag else 0.0
+        t = re.sub(r"^(фора\s+.+?\s+)0$", r"\1+0", t, flags=re.I)   # «Фора X 0» = «+0»
         m = re.match(r"^(.+?)\s+не проиграет$", t, re.I)
         if m:
             sh, sa = team_score(m.group(1), home), team_score(m.group(1), away)

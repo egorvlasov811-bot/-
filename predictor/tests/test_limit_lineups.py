@@ -181,3 +181,10 @@ def test_split_advice():
     # два хороших события с перевесом — молчим
     assert split_advice(Coupon([good(0.70, 1.50), good(0.72, 1.45)])) is None
     assert split_advice(Coupon([good(0.6, 1.7)])) is None
+
+
+def test_settle_us_double_chance_and_zero_handicap():
+    from footy.picks import settle_us, REG_MARK
+    assert settle_us(f"1X {REG_MARK}", "Вегас", "Оттава", 3, 3, (2, 2)) == 1.0
+    assert settle_us(f"X2 {REG_MARK}", "Вегас", "Оттава", 3, 1, (3, 1)) == 0.0
+    assert settle_us(f"Фора Баффало 0 {REG_MARK}", "Сан-Хосе", "Баффало", 3, 2, (2, 2)) == 0.5
