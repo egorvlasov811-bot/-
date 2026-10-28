@@ -188,3 +188,8 @@ def test_settle_us_double_chance_and_zero_handicap():
     assert settle_us(f"1X {REG_MARK}", "Вегас", "Оттава", 3, 3, (2, 2)) == 1.0
     assert settle_us(f"X2 {REG_MARK}", "Вегас", "Оттава", 3, 1, (3, 1)) == 0.0
     assert settle_us(f"Фора Баффало 0 {REG_MARK}", "Сан-Хосе", "Баффало", 3, 2, (2, 2)) == 0.5
+
+
+def test_combos_off_in_advice_by_default():
+    from footy import cards
+    assert cards.COMBOS_ON is False      # включаются только FOOTY_COMBOS=1

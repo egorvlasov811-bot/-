@@ -63,8 +63,8 @@ def record_football(d: dict, db=None) -> int:
     rec = cp.get("recommended")
     if rec is not None and (cp.get("likely") is None or rec["label"] != cp["likely"]["label"]):
         items.append(item("PRICE", rec))     # совпало с TOP — не задваиваем
-    if cp.get("combos"):
-        c = cp["combos"][0]
+    if cp.get("combos_lab"):     # бумага меряет комбо и когда они выключены в советах
+        c = cp["combos_lab"][0]
         items.append(("COMBO", c["bet"], c["prob"], None, ""))
     n = 0
     for status, bet, p, price, book in items:

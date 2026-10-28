@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from datetime import datetime
 from typing import List, Optional
@@ -293,8 +294,11 @@ def card_picks(d: dict) -> dict:
     # самый вероятный разумный исход (без «железа» дороже 1.14)
     likely_c = [r for r in rows if not is_prop(r) and 0.6 <= r["prob"] <= 0.88]
     likely = max(likely_c, key=lambda r: r["prob"]) if likely_c else None
+    lab = [c for c in _combos(d) if combo_favors(c["bet"]) not in rot]
     return {"rows": rows, "has_ru": has_ru, "price": price, "cheap": cheap, "recommended": rec,
-            "likely": likely, "combos": [c for c in _combos(d) if combo_favors(c["bet"]) not in rot],
+            "likely": likely,
+            # комбо в советах выключены (COMBOS_ON): шанс верный, но цены только Марафона
+            "combos": lab if COMBOS_ON else [], "combos_lab": lab,
             "combos_all": [c for c in _combos_all(d) if combo_favors(c["bet"]) not in rot],
             "blocked": blocked, "rotated": rot,
             "picks": [item(r, "VALUE") for r in good] + [item(r, "PLAY") for r in play]
@@ -308,6 +312,13 @@ PLAY_PROB = 0.55
 LEAN_MIN_PROB = 0.40
 # исходы (1X2/двойной шанс) в LEAN ниже 65% заходили 2 из 8 — только от 65%
 LEAN_OUTCOME_MIN = 0.65
+
+
+# Комбо «исход + тотал» в советах. Шансы считаются по общей матрице счёта и на
+# архиве точные (144 зашло при 143.9 ожидаемых, 221 комбо), но в минус (−11% на
+# 114 с ценой): Пари свои комбо не отдаёт расшифрованными, цена — только
+# Марафона, и маржа в комбо выше. Включать (FOOTY_COMBOS=1) — когда будет цена Пари.
+COMBOS_ON = os.environ.get("FOOTY_COMBOS", "") == "1"
 
 
 def _combos(d: dict) -> list:
