@@ -55,3 +55,13 @@ def test_run_text_and_auto_limit(tmp_path):
     t = review.run(db, NOW)
     assert "Почему не зашло" in t and ("Arsenal" in t or "Арсенал" in t)
     assert "банк 5000₽" in t and picks.get_limit(db) is not None
+
+
+def test_pushes_left_out_of_calibration():
+    from footy import review
+    rows = [{"prob": 0.7, "result": 1.0, "price": 1.5, "status": "PLAY", "grp": "handicap"},
+            {"prob": 0.7, "result": 0.5, "price": 1.5, "status": "PLAY", "grp": "handicap"}]
+    name, n, exp, act = review.calibration(rows)[0]
+    assert n == 1 and act == 1.0
+    seg = review.segments(rows)["handicap|65–75%"]
+    assert seg["n"] == 2 and seg["act"] == 1.0

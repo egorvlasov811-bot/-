@@ -708,9 +708,12 @@ def lab_report(db) -> str:
         n = len(rs)
         won = sum(1.0 if r["result"] == 1 else 0.0 for r in rs)
         push = sum(1 for r in rs if r["result"] == 0.5)
-        exp = sum(r["prob"] for r in rs)
+        # шанс целых линий — без учёта возврата, поэтому и заход — среди ставок без возврата
+        dec = [r for r in rs if r["result"] != 0.5] or rs
+        exp = sum(r["prob"] for r in dec)
         ret = sum(r["price"] if r["result"] == 1 else 1.0 if r["result"] == 0.5 else 0.0 for r in rs)
-        return (f"{name:<22} {n:>4} | зашло {won / n * 100:3.0f}% (ждали {exp / n * 100:3.0f}%)"
+        return (f"{name:<22} {n:>4} | зашло {won / len(dec) * 100:3.0f}% "
+                f"(ждали {exp / len(dec) * 100:3.0f}%)"
                 f"{f' возвр {push}' if push else ''} | ROI {(ret - n) / n * 100:+6.1f}%")
     names = {**{u: x[0] for u, x in LAB.items()}, **{u: x[0] for u, x in LAB_NHL.items()}}
     for uid, name in names.items():

@@ -62,7 +62,9 @@ def _settled(db, since: str, sources: Sequence[str]) -> list:
 def calibration(rows) -> List[Tuple[str, int, float, float]]:
     out = []
     for lo, hi, name in BUCKETS:
-        rs = [r for r in rows if r["prob"] is not None and lo <= r["prob"] < hi]
+        # возвраты (целые линии) — вне калибровки: шанс у них без учёта возврата
+        rs = [r for r in rows if r["prob"] is not None and lo <= r["prob"] < hi
+              and r["result"] != 0.5]
         if rs:
             out.append((name, len(rs), sum(r["prob"] for r in rs) / len(rs),
                         sum(1.0 if r["result"] == 1 else 0.0 for r in rs) / len(rs)))
@@ -80,9 +82,10 @@ def segments(rows) -> Dict[str, dict]:
     out = {}
     for k, rs in seg.items():
         n = len(rs)
+        dec = [r for r in rs if r["result"] != 0.5] or rs
         out[k] = {"n": n, "roi": sum(_ret(r) for r in rs) / n - 1,
-                  "exp": sum(r["prob"] for r in rs) / n,
-                  "act": sum(1.0 if r["result"] == 1 else 0.0 for r in rs) / n}
+                  "exp": sum(r["prob"] for r in dec) / len(dec),
+                  "act": sum(1.0 if r["result"] == 1 else 0.0 for r in dec) / len(dec)}
     return out
 
 
