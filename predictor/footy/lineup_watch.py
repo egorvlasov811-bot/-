@@ -290,7 +290,15 @@ def run(db, send: Callable[[int, str], None], chats: Sequence[int], src=None,
             ready = bool(goalies and goalies["confirmed"])
         if not ready and left > LAST_CALL_MIN:
             continue
-        text = render(m, now, sides, goalies, pari_event(rubooks, m))
+        ev = pari_event(rubooks, m)
+        text = render(m, now, sides, goalies, ev)
+        for r in m["legs"]:      # кэф Пари перед стартом — для CLV в разборе
+            try:
+                x = price_now(ev, r["bet"], r["home"], r["away"])
+                if x:
+                    db.execute("UPDATE picks SET close_price=? WHERE id=?", (x, r["id"]))
+            except Exception:
+                pass
         for c in chats:
             try:
                 send(c, text)

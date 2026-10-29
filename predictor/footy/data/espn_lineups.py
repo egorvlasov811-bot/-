@@ -67,11 +67,16 @@ class EspnLineups:
                 comp = (e.get("competitions") or [{}])[0]
                 side = {c.get("homeAway"): c for c in comp.get("competitors", [])}
                 if "home" in side and "away" in side:
+                    st = (comp.get("status") or e.get("status") or {}).get("type") or {}
                     out.append({"id": e.get("id"), "utc": e.get("date", ""),
                                 "home": side["home"]["team"]["displayName"],
                                 "away": side["away"]["team"]["displayName"],
                                 "home_id": side["home"]["team"]["id"],
-                                "away_id": side["away"]["team"]["id"]})
+                                "away_id": side["away"]["team"]["id"],
+                                # матч в двух встречах (плей-офф): 1 / 2, иначе None
+                                "leg": (comp.get("leg") or {}).get("value"),
+                                "final": bool(st.get("completed")),
+                                "hs": side["home"].get("score"), "as": side["away"].get("score")})
             return out
         try:
             return self._cached(f"day_{lg}_{day}.json", DAY_TTL, fetch) or []

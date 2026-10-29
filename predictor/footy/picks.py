@@ -55,6 +55,12 @@ def connect(path: Optional[str] = None) -> sqlite3.Connection:
     from .journal import _wal
     _wal(db)
     db.executescript(SCHEMA)
+    if "close_price" not in {r[1] for r in db.execute("PRAGMA table_info(picks)")}:
+        try:   # кэф Пари перед стартом (проверка за 40–75 мин) — для CLV
+            db.execute("ALTER TABLE picks ADD COLUMN close_price REAL")
+            db.commit()
+        except sqlite3.OperationalError:
+            pass
     return db
 
 

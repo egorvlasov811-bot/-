@@ -326,6 +326,7 @@ class Coupon:
     bets: List[Priced]
     total_price: Optional[float] = None
     errors: List[str] = field(default_factory=list)
+    warnings: List[str] = field(default_factory=list)
 
     @property
     def win(self) -> float:
@@ -378,7 +379,7 @@ def evaluate(service, text: str) -> Coupon:
     """Текст купона -> Coupon. Матч ищем в ближайших турнирах (service.find_match)."""
     lines = [l for l in (text or "").splitlines() if l.strip()]
     total = None
-    bets, errors = [], []
+    bets, errors, pairs = [], [], []
     for line in lines:
         m = re.match(r"^\s*(?:итого|общий кэф|кэф экспресса|экспресс)\s*[:=]?\s*" + NUM + r"\s*$",
                      line.lower())
@@ -392,9 +393,11 @@ def evaluate(service, text: str) -> Coupon:
             if d is None:
                 raise CouponError(f"не нашёл матч «{h} - {a}» в ближайшие дни")
             bets.append(price_bet(d, parse_bet(bet, d), price))
+            pairs.append((h, a))
         except CouponError as e:
             errors.append(f"{line.strip()[:60]} — {e}")
-    return Coupon(bets, total, errors)
+    from .theory import correlated
+    return Coupon(bets, total, errors, correlated(pairs))
 
 
 # ------------------------------------------------------------------ текст
@@ -505,6 +508,8 @@ def render(c: Coupon) -> str:
     tip = split_advice(c)
     if tip:
         out += ["", tip]
+    if c.warnings:
+        out += [""] + ["🔗 " + st.esc(w) for w in c.warnings]
     if c.errors:
         out += [""] + ["⚠️ " + st.esc(e) for e in c.errors]
     out += ["", "<i>Шанс — из честной линии (Pinnacle) и матрицы счёта; "

@@ -161,8 +161,11 @@ def tune(db, seg: Dict[str, dict], today: str) -> List[str]:
     """Блокирует стабильно сливающие сегменты и снимает блок с выправившихся."""
     b = blocked(db)
     changes = []
+    from .theory import shrink, shrink_roi
     for k, s in seg.items():
-        bad = s["n"] >= BLOCK_MIN_N and s["roi"] <= BLOCK_ROI and s["act"] - s["exp"] <= BLOCK_GAP
+        # малые выборки тянем к ожиданию (байес): блок — только если и после сжатия плохо
+        bad = s["n"] >= BLOCK_MIN_N and shrink_roi(s["roi"], s["n"]) <= BLOCK_ROI \
+            and shrink(s["act"], s["exp"], s["n"]) - s["exp"] <= BLOCK_GAP
         if bad and k not in b:
             b[k] = {"since": today, "n": s["n"], "roi": round(s["roi"], 3)}
             changes.append(f"⛔ перестаю советовать: {_seg_name(k)} — {s['n']} ставок, ROI "
@@ -290,6 +293,9 @@ def run(db, now: Optional[datetime] = None) -> str:
     if b:
         out.append("сейчас не советую: " + ", ".join(esc(_seg_name(k)) for k in b))
 
+    # 4б. теории: CLV, серии, перекос конторы, сигнал «Пари отстала»
+    out += theory_lines(db, advice, since)
+
     # 5. лимиты
     ok = [r for r in advice if r["price"] and r["prob"] and r["status"] != "COMBO"
           and not is_blocked(db, r["grp"], r["prob"]) and r["prob"] * r["price"] >= 0.98]
@@ -312,3 +318,43 @@ def run(db, now: Optional[datetime] = None) -> str:
         out.append("задай банк: <code>/bankroll 3000</code> (или <code>/bankroll 3000 auto</code> — "
                    "дневной лимит буду ставить сам)")
     return "\n".join(out)
+
+
+def theory_lines(db, advice, since: str) -> List[str]:
+    from . import theory as th
+    esc = picks._esc
+    out = ["", "<b>Теории</b>"]
+    c = th.clv([r for r in advice if "close_price" in r.keys()])
+    if c and c["n"] >= 5:
+        out.append(f"CLV по Пари: брали в среднем на {c['mean'] * 100:+.1f}% к кэфу перед стартом, "
+                   f"лучше закрытия в {c['beat'] * 100:.0f}% ({c['n']} ставок)"
+                   + (" — цену берём правильно" if c["mean"] > 0.005 else
+                      " — ставим раньше, чем стоило бы: кэф к старту растёт" if c["mean"] < -0.005 else ""))
+    else:
+        out.append("CLV: копится (кэф Пари перед стартом пишет проверка составов)")
+    real = sorted((r for r in advice if r["status"] in ("VALUE", "PLAY") and r["prob"]),
+                  key=lambda r: r["kickoff"])
+    if len(real) >= 10:
+        cur = th.current_streak([r["result"] for r in real])
+        st = th.streaks([r["prob"] for r in real], cur)
+        line = (f"серии: на {st['n']} ставках «ставь» обычно бывает до {st['median']} проигрышей "
+                f"подряд, редко до {st['p95']}")
+        if cur:
+            line += f"; сейчас {cur} подряд"
+            if st["p_current"] < 0.05:
+                line += " — <b>необычно</b>, проверь, не сломалось ли что-то (линия, составы)"
+            else:
+                line += " — в пределах нормы, правила не меняем"
+        out.append(line)
+    rows = [r for r in db.execute(
+        "SELECT * FROM picks WHERE source IN ('footy','paper','sandbox') AND result IN (0,0.5,1) "
+        "AND price IS NOT NULL AND prob IS NOT NULL AND substr(kickoff,1,10) >= ?", (since,))]
+    sh = th.shading(rows)
+    if sh:
+        out.append("где Пари режет: " + " · ".join(
+            f"{esc(k)} {m * 100:.1f}%" for k, n, m, a, e in sh) + " <i>(меньше — выгоднее)</i>")
+    sg = th.signals(db)
+    if sg:
+        out.append(f"сигнал «Пари отстала»: {sg['n']} ставок, ROI {sg['roi'] * 100:+.0f}%, "
+                   f"заходят {_pct(sg['act'])} (обещали {_pct(sg['exp'])})")
+    return out

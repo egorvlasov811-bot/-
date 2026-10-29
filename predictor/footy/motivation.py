@@ -138,6 +138,15 @@ def flags(d: dict, espn=None, now: Optional[datetime] = None) -> List[dict]:
                + ("фаворит может беречь основу: ставки на их победу и голы рискованнее"
                   if fav else "возможна ротация"))
         out.append({"code": "euro_next", "side": side, "text": txt})
+    if e:
+        try:
+            out += _leg_flags(espn, e, ko, names)
+        except Exception as ex:
+            print(f"motivation legs: {ex}")
+        try:
+            out += _table_flags(espn, e, names)
+        except Exception as ex:
+            print(f"motivation table: {ex}")
     _cache[key] = ((now or datetime.now(timezone.utc)).timestamp(), out)
     return out
 
@@ -158,3 +167,104 @@ def record(db, d: dict, fl: List[dict]) -> None:
         db.execute("INSERT OR IGNORE INTO motivation_flags VALUES (?,?,?,?,?,?)",
                    (d["home"], d["away"], d.get("kickoff", "")[:10], f["code"], f["side"], f["text"]))
     db.commit()
+
+
+# ------------------------------------------------------------------ две встречи
+LEG_BACK = range(5, 10)          # первая игра — за 5–9 дней до ответной
+
+
+def _leg_flags(espn, e: dict, ko: datetime, names: dict) -> List[dict]:
+    """Плей-офф в две встречи: первая игра — осторожнее (меньше голов), во второй
+    ведущий по сумме обороняется, догоняющий рискует (голы в конце, фора)."""
+    me = next((x for x in espn._day(e["league"], ko.date().isoformat())
+               if str(x.get("id")) == str(e["id"])), None)
+    leg = (me or {}).get("leg")
+    if leg == 1:
+        return [{"code": "leg1", "side": "", "text":
+                 "первая игра из двух — обычно осторожнее: меньше голов, ничья чаще; "
+                 "ТБ и победа фаворита рискованнее"}]
+    if leg != 2:
+        return []
+    first = None
+    for dd in LEG_BACK:
+        for x in espn._day(e["league"], (ko - timedelta(days=dd)).date().isoformat()):
+            if {str(x.get("home_id")), str(x.get("away_id"))} == {str(e["home_id"]), str(e["away_id"])} \
+                    and x.get("final"):
+                first = x
+                break
+        if first:
+            break
+    if not first:
+        return [{"code": "leg2", "side": "", "text": "ответная игра — счёт первой не нашёл, "
+                 "проверь сумму двух встреч"}]
+    try:
+        hs, as_ = int(first["hs"]), int(first["as"])
+    except (TypeError, ValueError):
+        return []
+    # сумма для хозяев ответной: в первой они были гостями
+    me_first_home = str(first["home_id"]) == str(e["home_id"])
+    agg = (hs - as_) if me_first_home else (as_ - hs)
+    if agg == 0:
+        txt = f"ответная игра, по сумме ничья ({hs}:{as_}) — обеим нужно забивать"
+        return [{"code": "leg2_level", "side": "", "text": txt}]
+    lead, trail = ("home", "away") if agg > 0 else ("away", "home")
+    gap = abs(agg)
+    txt = (f"ответная игра: {names[lead]} ведут по сумме +{gap} (первая {hs}:{as_}) — "
+           + ("будут обороняться, " if gap <= 2 else "вопрос почти решён, возможна ротация у лидера, ")
+           + f"{names[trail]} пойдут вперёд — голы в концовке и контратаки; "
+           "линия это обычно учитывает, сверь составы")
+    return [{"code": "leg2_lead" if gap <= 2 else "leg2_decided", "side": lead, "text": txt}]
+
+
+# ------------------------------------------------------------------ таблица
+ESPN_STANDINGS = "https://site.api.espn.com/apis/v2/sports/soccer/{}/standings"
+TABLE_LEFT = 6           # туров до конца — с этого момента смотрим мотивацию
+EURO_ZONE, RELEG_ZONE = 6, 3
+
+
+def _standings(espn, lg: str) -> List[dict]:
+    def fetch():
+        d = espn.get(ESPN_STANDINGS.format(lg), {})
+        rows = []
+        for ch in d.get("children") or [d]:
+            for en in ((ch.get("standings") or {}).get("entries") or []):
+                st = {x.get("name"): x.get("value") for x in en.get("stats") or []}
+                rows.append({"id": str((en.get("team") or {}).get("id")),
+                             "pts": st.get("points"), "gp": st.get("gamesPlayed"),
+                             "rank": st.get("rank")})
+        return rows
+    return espn._cached(f"table_{lg}.json", 6 * 3600, fetch) or []
+
+
+def _table_flags(espn, e: dict, names: dict) -> List[dict]:
+    """Конец сезона: кому матч ничего не даёт (и вверх не дотянуться, и вниз не упасть)
+    и кто бьётся за выживание. Только лиги (не кубки), за TABLE_LEFT туров до конца."""
+    if e["league"].startswith(("uefa.", "conmebol.")):
+        return []
+    rows = [r for r in _standings(espn, e["league"]) if r["pts"] is not None and r["gp"]]
+    n = len(rows)
+    if n < 10:
+        return []
+    total = 2 * (n - 1)
+    rows.sort(key=lambda r: -r["pts"])
+    out = []
+    for side in ("home", "away"):
+        me = next((r for r in rows if r["id"] == str(e[f"{side}_id"])), None)
+        if not me:
+            continue
+        left = total - int(me["gp"])
+        if left > TABLE_LEFT or left <= 0:
+            continue
+        cap = 3 * left
+        up = rows[EURO_ZONE - 1]["pts"]          # последнее еврокубковое место
+        down = rows[n - RELEG_ZONE]["pts"]       # первое место вылета
+        pos = rows.index(me) + 1
+        if pos > EURO_ZONE and me["pts"] + cap < up and me["pts"] - down > cap:
+            out.append({"code": "nothing_to_play", "side": side, "text":
+                        f"{names[side]}: до конца {left} туров, ни еврокубков, ни вылета — "
+                        "играть не за что, мотивация ниже"})
+        elif pos >= n - RELEG_ZONE - 1 and me["pts"] - down <= 3:
+            out.append({"code": "survival", "side": side, "text":
+                        f"{names[side]} бьются за выживание (до конца {left} туров) — "
+                        "мотивация максимальная"})
+    return out

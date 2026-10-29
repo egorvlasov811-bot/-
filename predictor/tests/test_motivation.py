@@ -57,3 +57,58 @@ def test_hockey_params_match_history():
             c[min(abs(i - j), 4)] += m[i][j]
     fact = {0: 0.221, 1: 0.177, 2: 0.198, 3: 0.236}
     assert all(abs(c[k] - v) < 0.03 for k, v in fact.items())
+
+
+class LegEspn(FakeEspn):
+    def _summary(self, lg, eid, final):
+        return {"last5": []}
+
+    def _day(self, lg, day):
+        if lg != "uefa.champions":
+            return []
+        if day == "2027-03-11":
+            return [{"id": "1", "home_id": "10", "away_id": "20", "leg": 2, "final": False}]
+        if day == "2027-03-04":     # первая игра: гости ответной (20) дома выиграли 2:0
+            return [{"id": "0", "home_id": "20", "away_id": "10", "leg": 1, "final": True,
+                     "hs": "2", "as": "0"}]
+        return []
+
+    def find(self, home, away, kickoff):
+        return {"league": "uefa.champions", "id": "1", "home_id": "10", "away_id": "20"}
+
+
+def test_second_leg_aggregate(monkeypatch):
+    monkeypatch.setenv("FOOTY_MOTIVATION", "1")
+    mv._cache.clear()
+    fl = mv.flags({"home": "Inter Milan", "away": "Genoa", "kickoff": "2027-03-11T20:00:00Z"},
+                  espn=LegEspn())
+    leg = next(f for f in fl if f["code"].startswith("leg2"))
+    assert leg["code"] == "leg2_lead" and leg["side"] == "away" and "+2" in leg["text"]
+
+
+class TableEspn(FakeEspn):
+    def find(self, home, away, kickoff):
+        return {"league": "ita.1", "id": "1", "home_id": "10", "away_id": "20"}
+
+    def _summary(self, lg, eid, final):
+        return {"last5": []}
+
+    def _day(self, lg, day):
+        return []
+
+    def get(self, url, params):
+        rows = [{"team": {"id": str(i)}, "stats": [{"name": "points", "value": 80 - 4 * i},
+                                                  {"name": "gamesPlayed", "value": 34}]}
+                for i in range(20)]
+        rows[10]["team"]["id"] = "10"      # середина таблицы: 40 очков, 4 тура до конца
+        return {"children": [{"standings": {"entries": rows}}]}
+
+    def _cached(self, name, ttl, fetch):
+        return fetch()
+
+
+def test_nothing_to_play(monkeypatch):
+    monkeypatch.setenv("FOOTY_MOTIVATION", "1")
+    mv._cache.clear()
+    fl = mv.flags({"home": "A", "away": "B", "kickoff": "2027-05-10T18:00:00Z"}, espn=TableEspn())
+    assert any(f["code"] == "nothing_to_play" and f["side"] == "home" for f in fl)

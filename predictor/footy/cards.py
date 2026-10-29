@@ -424,6 +424,17 @@ def _move(r: dict, book: str) -> str:
     return f" {'⬆️' if x > x0 else '⬇️'} было {_price(x0)}"
 
 
+def _stake_line(p: float, price) -> List[str]:
+    """«сколько ставить» по Келли, если задан банк (/bankroll)."""
+    try:
+        from . import picks, review, theory
+        bank, _ = review.get_bankroll(picks.connect())
+        st = theory.kelly_stake(p, price, bank)
+    except Exception:
+        return []
+    return [f"<i>💰 ставка ~{st[0]:g}₽ ({st[1]})</i>"] if st else []
+
+
 def match_card(d: dict) -> str:
     """Короткий прогноз по матчу: шапка + ставки со статусом VALUE / LEAN / PASS."""
     cp = card_picks(d)
@@ -474,6 +485,7 @@ def match_card(d: dict) -> str:
                          + _move(r, b))
             lines.append(f"<i>шанс {pct_range(r)}{_hist_txt(r)} · брать от {mp:.2f} · "
                          f"{_ru_line(r, mp)}</i>")
+            lines += _stake_line(r["prob"], x)
         else:
             lines.append(f"✅ <b>VALUE · {name} {_price(r['best'])}</b>")
             lines.append(f"<i>шанс {pct_range(r)} · брать от {mp:.2f}</i>")
@@ -484,6 +496,7 @@ def match_card(d: dict) -> str:
                      + _move(r, b))
         lines.append(f"<i>шанс {pct_range(r)}{_hist_txt(r)} · честно от {mp:.2f} · "
                      f"{(r['prob'] * x - 1) * 100:+.0f}% — маржа конторы, только одинаром</i>")
+        lines += _stake_line(r["prob"], x)
     for p in picked:
         r, mp = p["row"], p["need"]
         lines.append(f"🔎 <b>LEAN · {st.esc(p['bet'])} от {mp:.2f}</b>")

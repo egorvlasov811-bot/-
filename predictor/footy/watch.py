@@ -108,6 +108,18 @@ def fresh_price(rubooks, row) -> Optional[tuple]:
     return book, x, q
 
 
+def _record_signal(db, r, p: float, x: float, book: str, need: float) -> None:
+    """Сигнал «Пари отстала» — в архив (source='signal'), чтобы разбор мерил, работает ли он."""
+    from . import picks
+    if db.execute("SELECT 1 FROM picks WHERE source='signal' AND home=? AND away=? AND bet=? "
+                  "AND substr(kickoff,1,10)=?", (r["home"], r["away"], r["bet"],
+                                                 (r["kickoff"] or "")[:10])).fetchone():
+        return
+    picks.add_pick(db, source="signal", sport=r["sport"] or "football", home=r["home"],
+                   away=r["away"], kickoff=r["kickoff"], competition=r["competition"] or "",
+                   bet=r["bet"], prob=p, need=need, price=x, book=book, status="LAG")
+
+
 def scan(db, rubooks, now: Optional[datetime] = None) -> List[dict]:
     from .value import min_price
     from . import vbank
@@ -142,6 +154,7 @@ def scan(db, rubooks, now: Optional[datetime] = None) -> List[dict]:
             db.execute("UPDATE vbank_cands SET alerted=? WHERE rowid=?", (x, r["rowid"]))
             hits.append({**dict(r), "prob": p, "drift": drift, "now": x, "book": book,
                          "need": need, "was": r["price"], "gk": gk_note})
+            _record_signal(db, r, p, x, book, need)
     db.commit()
     return hits
 
