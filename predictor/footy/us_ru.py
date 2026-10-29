@@ -76,6 +76,16 @@ PLAYABLE_EV = -0.02      # 🟡 «можно»: Пари ниже честног
 PLAYABLE_PROB = 0.55
 
 
+# «надёжные» тоталы НХЛ (ТБ 3.5 / ТБ 4 за 1.13–1.16): в лаборатории шанс 75%+
+# заходил 74% при ожидании 82% (−13%) — берём только по честной цене и выше
+CHEAP_TOTAL_PROB = 0.75
+
+
+def cheap_total(b, ev: float) -> bool:
+    return bool(b.key) and b.key[0] in ("totals", "regtot") and b.prob >= CHEAP_TOTAL_PROB \
+        and ev < 0
+
+
 def repick(v, conf_of, min_ev: float = 0.01, min_prob: float = 0.35,
            slack: float = 0.03) -> bool:
     """Совет по кэфу Пари/Фонбета — там, где ставит пользователь. Зарубежные
@@ -100,6 +110,8 @@ def repick(v, conf_of, min_ev: float = 0.01, min_prob: float = 0.35,
         if b.model is not None and b.model < b.prob - slack:
             continue
         ev = b.prob * b.ru - 1
+        if cheap_total(b, ev):
+            continue
         b.pick_price, b.pick_book = b.ru, b.ru_book
         if ev >= min_ev and b.prob >= min_prob:
             good.append((b, conf_of(b, ev)))

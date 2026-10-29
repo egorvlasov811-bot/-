@@ -193,3 +193,27 @@ def test_settle_us_double_chance_and_zero_handicap():
 def test_combos_off_in_advice_by_default():
     from footy import cards
     assert cards.COMBOS_ON is False      # включаются только FOOTY_COMBOS=1
+
+
+def test_market_rules():
+    from footy.cards import market_ok
+    assert not market_ok({"group": "1x2", "prob": 0.70})
+    assert market_ok({"group": "dc", "prob": 0.80})
+    assert not market_ok({"group": "btts", "prob": 0.66})
+    assert market_ok({"group": "btts", "prob": 0.71})
+    assert not market_ok({"group": "goals", "prob": 0.60})
+    assert market_ok({"group": "corners", "prob": 0.50})
+    assert not market_ok({"group": "cards", "prob": 0.60}, "PLAY")
+    from footy.us_ru import cheap_total
+
+    class B:
+        key, prob = ("regtot", "over", "3.5"), 0.85
+    assert cheap_total(B(), -0.03) and not cheap_total(B(), 0.0)
+
+
+def test_split_advice_three_legs_even_if_fair():
+    from footy.coupon import Coupon, Priced, split_advice
+    c = Coupon([Priced("A — B", ["x"], 1.50, 0.70), Priced("C — D", ["y"], 1.50, 0.70),
+                Priced("E — F", ["z"], 1.50, 0.70)])          # каждая нога +5%
+    t = split_advice(c)
+    assert t and "пары по 2 события" in t

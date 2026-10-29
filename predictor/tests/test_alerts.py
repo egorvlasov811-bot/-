@@ -34,7 +34,8 @@ def test_recommends_value_when_sources_agree():
     assert "Ничья" not in labels           # 0.27·3.6 < 1.01
     assert v.likely is not None
     text = alerts.render_view(v)
-    assert "✅" in text and "Депортиво" in text
+    # правила рынков (29.10): исход 45% и ТБ 52% в карточке не советуем
+    assert "Депортиво" in text and "VALUE · П1" not in text and "VALUE · ТБ" not in text
 
 
 def test_model_against_line_blocks_pick_and_warns():

@@ -206,6 +206,23 @@ def _seg_blocked(r: dict) -> bool:
     return bool(k) and f"{group_of(bet_name(r['label'], r.get('side')))}|{k}" in b
 
 
+# Какие рынки футбола вообще советуем (итоги ~1700 ставок к 29.10): исходы
+# −44%, «обе забьют» −40%, инд. тоталы −9%, тоталы +8%, шанс 75%+ — 19 из 19,
+# шанс 55–65% −22%. Порог — шанс, ниже которого рынок не советуем ни в каком статусе.
+MARKET_MIN = {"1x2": 0.75, "dc": 0.75, "btts": 0.70, "team": 0.75, "goals": 0.65}
+
+
+def market_ok(r: dict, status: str = "") -> bool:
+    """Рынок проходит правила: шанс не ниже порога рынка; карточки — только по
+    честной цене и выше (VALUE / LEAN «ждём от»), угловые 🟡 — не ниже честной."""
+    g = r.get("group")
+    if r["prob"] < MARKET_MIN.get(g, 0.0):
+        return False
+    if g == "cards" and status == "PLAY":
+        return False
+    return True
+
+
 def card_picks(d: dict) -> dict:
     """Что советует карточка матча: VALUE (кэф не ниже порога), LEAN (склоняюсь,
     нужен кэф от …), иначе PASS. Есть линия Пари/Фонбета/Марафона — VALUE
@@ -235,6 +252,7 @@ def card_picks(d: dict) -> dict:
     # карточки/угловые — слабый рынок с поправкой на правила подсчёта: им нужен
     # перевес побольше и не больше одной ставки; основные рынки — первыми
     good = [r for r in rows if price(r) and r["prob"] >= MIN_PROB and _agrees(r)
+            and market_ok(r, "VALUE")
             and r["prob"] * price(r) - 1 >= (PROP_MIN_EV if is_prop(r) else MIN_EV)
             and (not is_prop(r) or r["prob"] >= PROP_MIN_PROB)
             # по нашей истории в этом сегменте ставка в минусе — не VALUE
@@ -251,7 +269,9 @@ def card_picks(d: dict) -> dict:
         # угловые — единственный доп. рынок, где LEAN по цене Пари был в плюсе
         # (31 ставка: 55% при ожидании 48%, +5%); карточки — только от порога
         play = [r for r in rows if (not is_prop(r) or r["group"] == "corners")
-                and r["label"] not in shown and price(r)
+                and r["label"] not in shown and price(r) and market_ok(r, "PLAY")
+                # угловые 🟡 — только по честной цене (плюс был там, ниже — минус)
+                and (r["group"] != "corners" or r["prob"] * price(r) >= 1.0)
                 and PLAY_PROB <= r["prob"] <= 0.9 and _agrees(r)
                 and r["prob"] * price(r) - 1 >= PLAY_EV
                 and (hist_prob(r) is None or hist_prob(r)[0] * price(r) >= 1 + PLAY_EV)]
@@ -268,6 +288,7 @@ def card_picks(d: dict) -> dict:
         return (sum(xs) / len(xs) - r["prob"]) * SKILL.get(r["group"], 1.0)
 
     cands = [r for r in rows if r["label"] not in shown and r["model"] is not None
+             and market_ok(r, "LEAN")
              and LEAN_MIN_PROB <= r["prob"] <= 0.85 and _agrees(r) and not cheap(r)
              and (r["group"] not in ("1x2", "dc") or r["prob"] >= LEAN_OUTCOME_MIN)
              and (not has_ru or _ru_best(r))]     # линии нет в Пари — не предлагаем

@@ -251,8 +251,9 @@ class HockeyService:
         from .picks import group_of
         from .review import _bucket
         off = _blocked_segments()     # сегменты, снятые ежедневным разбором
+        from .us_ru import cheap_total
         for b in v.bets:
-            if b.ev is None or b.ev < MIN_EV or b.prob < MIN_PROB:
+            if b.ev is None or b.ev < MIN_EV or b.prob < MIN_PROB or cheap_total(b, b.ev):
                 continue
             if off and f"{group_of(b.label)}|{_bucket(b.prob)}" in off:
                 continue

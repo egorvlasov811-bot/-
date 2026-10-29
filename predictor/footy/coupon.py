@@ -409,6 +409,7 @@ def _verdict(ret: Optional[float]) -> str:
 
 
 SPLIT_WIN = 0.35        # экспресс заходит реже — советуем подумать об одинарах
+SPLIT_LEGS = 3          # с 3 событий — всегда предлагаем одинары или пары
 WEAK_RET = 0.97         # нога, которая сама по себе в среднем −3% и хуже
 
 
@@ -426,24 +427,27 @@ def split_advice(c: Coupon) -> Optional[str]:
     weak = [b for b in c.bets if b.ret is not None and b.ret < WEAK_RET]
     rets = [b.ret for b in c.bets if b.ret is not None]
     singles_ret = sum(rets) / len(rets) if len(rets) == len(c.bets) else None
+    many = len(c.bets) >= SPLIT_LEGS     # 3+ событий: по архиву именно они съедают плюс ног
     express_ok = c.ret is not None and c.ret >= 1.01 and not weak
-    if express_ok or (c.ret is None and c.win >= SPLIT_WIN):
+    if not many and (express_ok or (c.ret is None and c.win >= SPLIT_WIN)):
         return None
-    if c.ret is not None and c.ret >= 0.985 and c.win >= SPLIT_WIN and not weak:
+    if not many and c.ret is not None and c.ret >= 0.985 and c.win >= SPLIT_WIN and not weak:
         return None
     out = ["💡 <b>Мой совет</b>"]
     if weak:
         out.append("Слабые ноги (кэф ниже честного): "
                    + "; ".join(f"{st.esc(b.match)} — {st.esc(' и '.join(b.legs))}" for b in weak)
                    + ". Без них купон честнее.")
-    if c.win < SPLIT_WIN or (singles_ret is not None and c.ret is not None
-                             and singles_ret - c.ret >= 0.02):
+    if many or c.win < SPLIT_WIN or (singles_ret is not None and c.ret is not None
+                                     and singles_ret - c.ret >= 0.02):
         line = (f"Разбей на одинары: экспресс зайдёт в {st.pct(c.win)}, "
                 f"а ровно одна нога подведёт в {st.pct(one_miss)} — так и сгорает купон. "
                 f"Одинарами в среднем зайдёт {sum(ps):.1f} из {len(ps)}")
         if singles_ret is not None and c.ret is not None:
             line += (f", возврат {(singles_ret - 1) * 100:+.0f}% против "
                      f"{(c.ret - 1) * 100:+.0f}% у экспресса")
+        if many:
+            line += ". Либо пары по 2 события — максимум"
         out.append(line + ".")
     return "\n".join(out) if len(out) > 1 else None
 
