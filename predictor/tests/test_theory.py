@@ -40,3 +40,9 @@ def test_correlated():
     assert any("дважды" in x for x in w)
     w = th.correlated([("Ливерпуль", "Челси"), ("Арсенал", "Ливерпуль")])
     assert any("двух событиях" in x for x in w)
+
+
+def test_side_class_edge_cases():
+    assert th.side_class("Победа Tampa Bay Lightning (с ОТ)", 0.69) == "фаворит"
+    assert th.side_class("Ж/К ТБ (3.5)", 0.5) == "карточки/угловые"
+    assert th.side_class("Обе забьют — да", 0.6) == "обе забьют"

@@ -119,14 +119,14 @@ def clv(rows) -> Optional[Dict[str, float]]:
 def side_class(bet: str, prob: float) -> str:
     """Класс ставки для перекоса: фаворит/аутсайдер (исходы, форы), больше/меньше."""
     t = bet.lower()
+    if re.search(r"ж/к|углов", t):          # раньше тоталов: «Ж/К ТБ 3.5» — не голы
+        return "карточки/угловые"
+    if re.search(r"(?<!\w)обе(?!\w)", t):    # не «Победа»
+        return "обе забьют"
     if re.search(r"\bтб\b|больше|итб", t):
         return "больше"
     if re.search(r"\bтм\b|меньше|итм", t):
         return "меньше"
-    if re.search(r"обе", t):
-        return "обе забьют"
-    if re.search(r"ж/к|углов", t):
-        return "карточки/угловые"
     return "фаворит" if prob >= 0.5 else "аутсайдер"
 
 
