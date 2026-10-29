@@ -230,6 +230,13 @@ def render(m: dict, now: datetime, sides: Optional[dict] = None,
                 out.append(f"• {name}: основу сравнить не с чем (не топ-5 лига)")
     elif m["sport"] == "football":
         out.append("📋 Составов пока нет — проверка по кэфу")
+    if m["sport"] == "football":
+        try:   # усталость, ротация перед еврокубком (флаги, шанс не меняем)
+            from . import motivation
+            for f in motivation.flags(m):
+                out.append(f"🧠 {_esc(f['text'])}")
+        except Exception as e:
+            print(f"motivation: {e}")
     if goalies:
         out.append(f"🥅 {_esc(goalies['text'])}"
                    + ("" if goalies["confirmed"] else " — не все подтверждены, шанс считан на прогноз"))

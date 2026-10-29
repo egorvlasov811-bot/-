@@ -527,6 +527,11 @@ class Bot:
             picks.record_card(picks.connect(), d, cp["picks"] + cp["combos"])
         except Exception as e:
             print(f"picks: {e}")
+        try:   # флаги мотивации — в архив, разбор сравнит заход с флагом и без
+            from . import motivation, picks
+            motivation.record(picks.connect(), d, motivation.flags(d))
+        except Exception as e:
+            print(f"motivation: {e}")
         try:   # после игры пришлём «📋 Итог матча»: что советовали и что зашло
             from . import match_recap, picks
             match_recap.remember(picks.connect(), chat, "football", d.get("home", ""),

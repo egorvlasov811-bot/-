@@ -413,6 +413,13 @@ def match_card(d: dict) -> str:
     shown = {p["row"]["label"] for p in good + play}
 
     lines = ["🟢 <b>Прогноз footy</b>", ""] + header(d) + overview(d)
+    try:   # теория игр: усталость, ротация перед еврокубком — только флаги
+        from . import motivation
+        ml = motivation.lines(motivation.flags(d))
+        if ml:
+            lines += [""] + ml
+    except Exception as e:
+        print(f"motivation: {e}")
     def outcome_lines(icon, title, r):
         x = price(r)
         b = _ru_best(r) if has_ru else None
