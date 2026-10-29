@@ -214,6 +214,11 @@ def run(db, rubooks, send: Callable[[int, str], None], chats: Sequence[int],
         lineup_watch.run(db, send, chats, now=now, rubooks=rubooks)
     except Exception as e:
         print(f"lineups: {e}")
+    try:   # сыгранные матчи, которые открывали в боте — «📋 Итог матча»
+        from . import match_recap
+        match_recap.run(db, send, now)
+    except Exception as e:
+        print(f"recap: {e}")
     if hits:
         text = render(hits)
         for c in chats:

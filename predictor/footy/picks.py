@@ -65,7 +65,7 @@ def _now() -> str:
 def group_of(bet: str) -> str:
     """Рынок ставки для разреза: outcome/goals/btts/team/handicap/cards/corners."""
     t = bet.lower()
-    if re.search(r"\s+и\s+|\+|&|;", t):
+    if re.search(r"\s+и\s+|\s\+\s|&|;", t):     # «+2» у форы — не комбо
         return "combo"
     if re.search(r"ж/к|карт|желт", t):
         return "cards"

@@ -242,9 +242,16 @@ class Bot:
             self._basketball = BasketballService(getattr(self.service, "odds_provider", None))
         return self._basketball
 
-    def _hockey_analyze(self, g):
+    def _hockey_analyze(self, g, chat: Optional[int] = None):
         """Разбор NHL + запись в журнал (из тех же кэфов, без лишних кредитов)."""
         v = self.hockey.analyze(g)
+        if chat is not None:
+            try:   # после игры — «📋 Итог матча»
+                from . import match_recap, picks
+                match_recap.remember(picks.connect(), chat, "hockey", g.home, g.away, g.start,
+                                     match_recap.hockey_items(v))
+            except Exception as e:
+                print(f"recap: {e}")
         try:
             from . import hockey_journal as hj
             if v.bets:
@@ -466,7 +473,7 @@ class Bot:
                 self.send(chat, "Не нашёл такой матч NHL в ближайшие 3 дня.")
                 return
             self.send(chat, f"Считаю {g.home} — {g.away}…")
-            self.send(chat, render(self._hockey_analyze(g)), self.back("hl", "⬅️ Матчи NHL"))
+            self.send(chat, render(self._hockey_analyze(g, chat)), self.back("hl", "⬅️ Матчи NHL"))
             return
         self.send(chat, f"Считаю {home} — {away}…")
         d = self.service.analyze(code, home, away, with_props=True)
@@ -520,6 +527,13 @@ class Bot:
             picks.record_card(picks.connect(), d, cp["picks"] + cp["combos"])
         except Exception as e:
             print(f"picks: {e}")
+        try:   # после игры пришлём «📋 Итог матча»: что советовали и что зашло
+            from . import match_recap, picks
+            match_recap.remember(picks.connect(), chat, "football", d.get("home", ""),
+                                 d.get("away", ""), d.get("kickoff", ""),
+                                 match_recap.football_items(d))
+        except Exception as e:
+            print(f"recap: {e}")
         self.last_back[chat] = back
         self.send(chat, match_card(d),
                   [[{"text": "📊 Подробный разбор", "callback_data": "full"}]] + back)
@@ -592,7 +606,7 @@ class Bot:
                 self.send(chat, "Матч уже начался или не найден.", self.back("hl"))
                 return
             self.send(chat, "Считаю модель NHL… (первый раз до минуты)")
-            self.send(chat, render(self._hockey_analyze(g)), self.back("hl", "⬅️ Матчи NHL"))
+            self.send(chat, render(self._hockey_analyze(g, chat)), self.back("hl", "⬅️ Матчи NHL"))
             return
         if parts[0] == "c" and len(parts) == 2:
             fx = self.service.upcoming(parts[1], days=10)[:20]
