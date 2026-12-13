@@ -398,6 +398,25 @@ def cmd_sgp_us(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_import_archive(args: argparse.Namespace) -> int:
+    """Импорт текстовой выгрузки ТГ-бота в архив picks."""
+    _load_dotenv()
+    from . import import_archive
+    with open(args.file, encoding="utf-8") as f:
+        recs = import_archive.parse(f.read())
+    settled = sum(1 for r in recs if r.result is not None)
+    withprob = sum(1 for r in recs if r.prob is not None)
+    if args.dry_run:
+        print(f"распознано записей: {len(recs)} · с итогом: {settled} · со шансом: {withprob}")
+        return 0
+    from . import picks
+    db = picks.connect(args.db)
+    added, graded = import_archive.to_db(db, recs)
+    print(f"добавлено: {added} (итоги проставлены: {graded}) · распознано всего: {len(recs)}, "
+          f"с итогом {settled}, со шансом {withprob}")
+    return 0
+
+
 def cmd_nba_journal(args: argparse.Namespace) -> int:
     _load_dotenv()
     from . import basketball_journal as bj
@@ -1174,6 +1193,13 @@ def build_parser() -> argparse.ArgumentParser:
                          "team:home:over:115.5")
     sp.add_argument("--odds", type=float, default=None, help="кэф комбо у букмекера")
     sp.set_defaults(func=cmd_sgp_us, sport="nba")
+
+    sp = sub.add_parser("import-archive", parents=[common],
+                        help="импорт текстовой выгрузки ТГ-бота (советы/итоги) в архив picks")
+    sp.add_argument("file", help="файл с выгрузкой переписки")
+    sp.add_argument("--dry-run", action="store_true", help="только посчитать, не вливать")
+    sp.add_argument("--db", default=None)
+    sp.set_defaults(func=cmd_import_archive)
 
     sp = sub.add_parser("nba-journal", parents=[common],
                         help="журнал NBA: run — итоги (+снимок), report — метрики и CLV")
