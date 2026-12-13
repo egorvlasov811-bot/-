@@ -440,6 +440,12 @@ def run(service, db: sqlite3.Connection, send, recipients: Sequence[int],
         hj.update_results(hj.connect(), HockeyService().data)
     except Exception as e:
         print(f"nhl results: {e}")
+    try:   # итоги NBA для журнала баскетбола (ESPN, бесплатно)
+        from . import basketball_journal as bj
+        from .basketball_service import BasketballService
+        bj.update_results(bj.connect(), BasketballService().data)
+    except Exception as e:
+        print(f"nba results: {e}")
     try:   # веса оценки footy по журналу (бесплатно)
         from . import weights
         weights.save(db)

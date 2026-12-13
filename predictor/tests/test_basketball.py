@@ -129,3 +129,72 @@ def test_service_lineup_shift_and_picks():
     (b, conf), = [p for p in v.picks if p[0].key == ("ml", "home")]
     assert b.ev > 0.01 and conf.startswith("средняя")
     assert "Хоме Теам" in render(v)
+
+
+def test_service_includes_alternate_lines():
+    """Форы/тоталы за пределами бывшего 0.35–0.65 попадают в карточку для сверки с Пари."""
+    from datetime import datetime, timezone
+    from footy.basketball_service import BasketballService
+    from footy.data.oddsapi import EventOdds
+
+    g = NbaGame(10, "2026-10-21", "2026-10-21T23:00:00Z", "Home Team", "Away Team",
+                "HOM", "AWY", "pre")
+
+    class Odds:
+        def events(self, sport, markets=""):
+            return [EventOdds("Home Team", "Away Team", g.start,
+                              odds={"ml": {"home": 1.95, "away": 2.0},
+                                    "spreads": {"home": {"-1.5": 1.95, "-15.5": 1.3},
+                                                "away": {"1.5": 1.9, "15.5": 3.9}},
+                                    "totals": {"220.5": {"over": 1.9, "under": 1.9},
+                                               "195.5": {"over": 1.3, "under": 3.2}}},
+                              fair={"ml": {"home": 1.87, "away": 2.07},
+                                    "spreads": {"home": {"-1.5": 1.95, "-15.5": 1.3},
+                                                "away": {"1.5": 1.95, "15.5": 3.9}},
+                                    "totals": {"220.5": {"over": 1.95, "under": 1.95},
+                                               "195.5": {"over": 1.35, "under": 3.3}}})]
+
+    class M:
+        sigma, sigma_t = 12.0, 18.0
+        def predict(self, h, a, bh=False, ba=False):
+            return {"pts_home": 112, "pts_away": 110, "margin": 2.0, "total": 222,
+                    "p_home": bb._phi(2 / 12), "sigma": 12.0, "sigma_t": 18.0}
+        p_cover = bb.NbaModel.p_cover
+        p_over = bb.NbaModel.p_over
+
+    svc = BasketballService(Odds(), get=lambda url: {})
+    svc._model, svc._av = M(), bb.Availability()
+    svc._day = datetime.now(timezone.utc).date().isoformat()
+    v = svc.analyze(g)
+    keys = {b.key for b in v.bets}
+    assert ("spreads", "home", "-15.5") in keys      # честный шанс 0.75 — раньше отсекалось
+    assert ("totals", "over", "195.5") in keys       # честный шанс 0.71 — раньше отсекалось
+
+
+def test_team_total_model_and_bets():
+    """Инд. тоталы: модель (симметрия вокруг ожидаемых очков) + исходы из линий Пари."""
+    from footy.basketball_service import BasketballService, BView
+    games = _season(120)
+    m = bb.NbaModel(games, "2026-03-01", bb.NbaParams(prior_games=2, half_life_days=1000))
+    p = m.predict("Strong", "Weak")
+    assert abs(m.p_team_over(p, p["pts_home"], "home") - 0.5) < 1e-9
+    assert abs(m.p_team_over(p, p["pts_away"], "away") - 0.5) < 1e-9
+    assert m.p_team_over(p, p["pts_home"] - 5, "home") > 0.5
+    assert m.p_team_over(p, p["pts_away"] + 5, "away") < 0.5
+
+    g = NbaGame(11, "2026-10-21", "2026-10-21T23:00:00Z", "Home Team", "Away Team",
+                "HOM", "AWY", "pre")
+
+    class M:
+        def p_team_over(self, pred, line, side):
+            return 0.6 if side == "home" else 0.4
+
+    v = BView(g, {})
+    v.ru_odds = {"pari": {"team1": {"115.5": {"over": 1.9, "under": 1.9}},
+                          "team2": {"110.5": {"over": 1.9, "under": 1.9}}}}
+    BasketballService()._team_total_bets(v, M(), g)
+    keys = {b.key for b in v.bets}
+    assert ("team", "home", "over", 115.5) in keys
+    assert ("team", "away", "over", 110.5) in keys
+    home_bet = next(b for b in v.bets if b.key[1] == "home")
+    assert abs(home_bet.prob - 0.6) < 1e-9 and home_bet.best is None

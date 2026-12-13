@@ -181,6 +181,8 @@ def record_us(sport: str, v, db=None) -> int:
     db.executescript(SCHEMA)
     _migrate(db)
     seg = learn(db)
+    from . import roles
+    lroles = roles.learn_roles(db)
     g = v.game
     for b in v.bets:
         price = getattr(b, "ru", None)
@@ -188,6 +190,9 @@ def record_us(sport: str, v, db=None) -> int:
             continue
         grp = picks.group_of(b.label)
         pa = adjust(b.prob, grp, seg, sport)
+        if b.key and len(b.key) > 1 and b.key[1] in ("home", "away"):
+            team = g.home if b.key[1] == "home" else g.away
+            pa, _ = roles.adjust_prob(pa, sport, g.home, g.away, team, lroles)
         refd = {"k": "us", "sp": sport, "key": list(b.key)}
         if sport == "hockey":       # вратари на момент разбора (см. goalies_ok)
             gl = getattr(v, "goalies", None) or (None, None)

@@ -260,6 +260,17 @@ class Bot:
             print(f"nhl journal: {e}")
         return v
 
+    def _basketball_analyze(self, g):
+        """Разбор NBA + запись в журнал (из тех же кэфов, без лишних кредитов)."""
+        v = self.basketball.analyze(g)
+        try:
+            from . import basketball_journal as bj
+            if v.bets:
+                bj.record(bj.connect(), v)
+        except Exception as e:
+            print(f"nba journal: {e}")
+        return v
+
     def on_text(self, chat: int, text: str) -> None:
         low = text.lower()
         if low.startswith(("/bet", "/ставка", "/mybet")):
@@ -396,16 +407,23 @@ class Bot:
         if text.startswith("/stats"):
             from . import journal
             from . import hockey_journal as hj
+            from . import basketball_journal as bj
             db = journal.connect()
             hdb = hj.connect()
+            bdb = bj.connect()
             try:
                 hj.update_results(hdb, self.hockey.data)
             except Exception as e:
                 print(f"nhl results: {e}")
+            try:
+                bj.update_results(bdb, self.basketball.data)
+            except Exception as e:
+                print(f"nba results: {e}")
             text = journal.render_report(journal.report(db)) + "\n\n" + \
                 journal.render_picks_clv(journal.picks_clv(db)) + "\n\n" + \
                 journal.render_calibration(journal.calibration(db)) + "\n\n" + \
-                hj.render_report(hj.report(hdb))
+                hj.render_report(hj.report(hdb)) + "\n\n" + \
+                bj.render_report(bj.report(bdb))
             self.send(chat, "<pre>" + text.replace("&", "&amp;").replace("<", "&lt;")
                       + "</pre>")
             return
@@ -464,7 +482,7 @@ class Bot:
                 self.send(chat, "Не нашёл такой матч NBA в ближайшие 3 дня.", self.back("bl"))
                 return
             self.send(chat, f"Считаю {g.home} — {g.away}… (первый раз до минуты)")
-            self.send(chat, brender(self.basketball.analyze(g)), self.back("bl", "⬅️ Матчи NBA"))
+            self.send(chat, brender(self._basketball_analyze(g)), self.back("bl", "⬅️ Матчи NBA"))
             return
         if code == "NHL":
             from .hockey_service import render
@@ -590,7 +608,7 @@ class Bot:
                 self.send(chat, "Матч уже начался или не найден.", self.back("bl"))
                 return
             self.send(chat, "Считаю модель NBA и составы… (первый раз до минуты)")
-            self.send(chat, brender(self.basketball.analyze(g)), self.back("bl", "⬅️ Матчи NBA"))
+            self.send(chat, brender(self._basketball_analyze(g)), self.back("bl", "⬅️ Матчи NBA"))
             return
         if parts[0] == "hl":
             from .hockey_service import MSK

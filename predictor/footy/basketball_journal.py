@@ -1,0 +1,302 @@
+"""Журнал NBA: прогнозы, ставки бота, итоги и CLV — как hockey_journal.
+
+В отличие от NHL, закрывающая линия (ESPN BET, запасной вариант — DraftKings
+из сводки матча) уже кэшируется в hist/nba для сыгранных матчей, поэтому CLV
+считается для каждой сыгранной ставки без повторных снимков:
+  * победа — ценовой CLV (кэф совета × честная вероятность закрытия − 1);
+  * фора/тотал — ESPN отдаёт только линию (очки), не цены, поэтому считаем
+    движение закрытия в очках: положительное = наш кэф был лучше закрытия.
+
+Итоги — бесплатно из scoreboard ESPN (data — NbaData).
+"""
+
+from __future__ import annotations
+
+import math
+import sqlite3
+from datetime import datetime, timedelta, timezone
+from typing import Dict, List, Optional
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS nba_snapshots (
+  id INTEGER PRIMARY KEY, taken_at TEXT, game_id INTEGER, home TEXT, away TEXT,
+  start TEXT, m_home REAL, f_home REAL
+);
+CREATE TABLE IF NOT EXISTS nba_lines (
+  snapshot_id INTEGER, game_id INTEGER, market TEXT, side TEXT, point TEXT,
+  fair REAL, best REAL, ru REAL
+);
+CREATE TABLE IF NOT EXISTS nba_picks (
+  snapshot_id INTEGER, game_id INTEGER, label TEXT, market TEXT, side TEXT,
+  point TEXT, price REAL, prob REAL, model REAL, ev REAL, confidence TEXT
+);
+CREATE TABLE IF NOT EXISTS nba_results (
+  game_id INTEGER PRIMARY KEY, hs INTEGER, as_ INTEGER,
+  close_ml_h REAL, close_ml_a REAL, close_spread REAL, close_total REAL
+);
+"""
+
+
+def connect(path: Optional[str] = None) -> sqlite3.Connection:
+    from . import journal
+    db = journal.connect(path or journal.DEFAULT_DB)
+    db.executescript(SCHEMA)
+    return db
+
+
+def _key(b) -> tuple:
+    k = tuple(b.key)
+    if len(k) == 4:          # инд. тотал: ('team', home, over, 2.5)
+        return k[0], f"{k[1]}_{k[2]}", str(k[3])
+    k = k + ("",) * (3 - len(k))
+    return k[0], k[1], str(k[2])
+
+
+MARKETS = {"ml": "Победа", "spreads": "Фора", "totals": "Тотал", "team": "Инд. тотал"}
+
+
+def record(db: sqlite3.Connection, v, now: Optional[datetime] = None) -> Optional[int]:
+    """Снимок разбора (BView). Без линии не пишется — сравнивать не с чем."""
+    if not v.line.get("ml") and not v.bets:
+        return None
+    now = now or datetime.now(timezone.utc)
+    g, m = v.game, v.model
+    ml = v.line.get("ml") or {}
+    cur = db.execute(
+        "INSERT INTO nba_snapshots (taken_at, game_id, home, away, start, m_home, f_home) "
+        "VALUES (?,?,?,?,?,?,?)",
+        (now.isoformat(), g.id, g.home, g.away, g.start, m["p_home"], ml.get("home")))
+    sid = cur.lastrowid
+    for b in v.bets:
+        db.execute("INSERT INTO nba_lines (snapshot_id, game_id, market, side, point, fair, "
+                   "best, ru) VALUES (?,?,?,?,?,?,?,?)",
+                   (sid, g.id, *_key(b), b.prob, b.best, getattr(b, "ru", None)))
+    for b, c in v.picks:      # цена — та, по которой советовали (Пари, иначе зарубежная)
+        pr = getattr(b, "pick_price", None) or b.best
+        db.execute("INSERT INTO nba_picks VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                   (sid, g.id, b.label, *_key(b), pr, b.prob, b.model,
+                    b.prob * pr - 1 if pr else None, c))
+    db.commit()
+    return sid
+
+
+# ------------------------------------------------------------------ итоги
+def _parse(ts: str) -> datetime:
+    return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+
+
+def update_results(db: sqlite3.Connection, data, now: Optional[datetime] = None) -> int:
+    """Счёт и закрывающая линия сыгранных матчей журнала (data — NbaData).
+    Закрытие кэшируется навсегда, поэтому каждый матч дотащивается один раз."""
+    now = now or datetime.now(timezone.utc)
+    rows = db.execute(
+        "SELECT game_id, MIN(start) AS start FROM nba_snapshots WHERE game_id NOT IN "
+        "(SELECT game_id FROM nba_results) GROUP BY game_id").fetchall()
+    if not rows:
+        return 0
+    want = {r["game_id"] for r in rows}
+    d0 = min(_parse(r["start"]) for r in rows).date() - timedelta(days=1)
+    done = 0
+    for i in range(4):                    # окно 4 дня; не найдётся — доживёт в след. запуск
+        d = d0 + timedelta(days=i)
+        if d > now.date():
+            break
+        try:
+            games = data.day(d)
+        except Exception as e:
+            print(f"NBA {d}: результаты недоступны ({e})")
+            continue
+        for g in games:
+            if g.id not in want or not g.finished:
+                continue
+            ln = None
+            try:
+                ln = data.line(g)
+            except Exception:
+                pass
+            db.execute("INSERT OR REPLACE INTO nba_results VALUES (?,?,?,?,?,?,?)",
+                       (g.id, g.hs, g.as_,
+                        getattr(ln, "ml_home", None), getattr(ln, "ml_away", None),
+                        getattr(ln, "spread", None), getattr(ln, "total", None)))
+            done += 1
+        db.commit()
+    return done
+
+
+def outcome(market: str, side: str, point: str, hs: int, as_: int) -> Optional[int]:
+    """+1 выигрыш, 0 возврат (целая линия), −1 проигрыш. ОТ включён в счёт."""
+    sgn = lambda x: (x > 0) - (x < 0)
+    if market == "ml":
+        return 1 if (hs > as_) == (side == "home") else -1
+    if market == "totals":
+        return sgn(hs + as_ - float(point)) * (1 if side == "over" else -1)
+    if market == "spreads":
+        diff = hs - as_ if side == "home" else as_ - hs
+        return sgn(diff + float(point))
+    if market == "team":
+        team, ou = side.split("_")
+        return sgn((hs if team == "home" else as_) - float(point)) * (1 if ou == "over" else -1)
+    return None
+
+
+def _novig(h: float, a: float) -> float:
+    return (1 / h) / (1 / h + 1 / a)
+
+
+# ------------------------------------------------------------------ отчёт
+def report(db: sqlite3.Connection) -> dict:
+    """Log-loss победы (первый снимок по матчу) и итоги ставок бота.
+
+    Ставка по матчу учитывается один раз — первая рекомендация (как в журнале
+    футбола и NHL: прогноз, доступный заранее)."""
+    rows = db.execute(
+        "SELECT s.*, r.hs, r.as_ FROM nba_snapshots s JOIN nba_results r USING (game_id) "
+        "WHERE s.id = (SELECT MIN(id) FROM nba_snapshots s2 WHERE s2.game_id = s.game_id)"
+    ).fetchall()
+    ll: Dict[str, list] = {"model": [], "line": []}
+    for r in rows:
+        y = r["hs"] > r["as_"]
+        for k, col in (("model", "m_home"), ("line", "f_home")):
+            p = r[col]
+            if p is not None:
+                p = min(max(p, 1e-6), 1 - 1e-6)
+                ll[k].append(-math.log(p if y else 1 - p))
+    picks = db.execute(
+        "SELECT p.*, s.taken_at, s.start, r.hs, r.as_, r.close_ml_h, r.close_ml_a, "
+        "r.close_spread, r.close_total FROM nba_picks p "
+        "JOIN nba_snapshots s ON s.id = p.snapshot_id JOIN nba_results r USING (game_id) "
+        "WHERE p.snapshot_id = (SELECT MIN(p2.snapshot_id) FROM nba_picks p2 "
+        "WHERE p2.game_id = p.game_id AND p2.market = p.market AND p2.side = p.side "
+        "AND p2.point = p.point)").fetchall()
+    pnl, clv, moves, by_conf = [], [], [], {}
+    for p in picks:
+        o = outcome(p["market"], p["side"], p["point"], p["hs"], p["as_"])
+        if o is None or not p["price"]:
+            continue
+        r = p["price"] - 1 if o > 0 else 0.0 if o == 0 else -1.0
+        pnl.append(r)
+        cf0 = p["confidence"] or ""
+        c = "средняя" if cf0.startswith("средняя") else "можно (маржа)" if \
+            cf0.startswith("можно") else "низкая"
+        by_conf.setdefault(c, []).append(r)
+        if p["market"] == "ml" and p["close_ml_h"] and p["close_ml_a"]:
+            q = _novig(p["close_ml_h"], p["close_ml_a"])
+            clv.append(p["price"] * (q if p["side"] == "home" else 1 - q) - 1)
+        elif p["market"] == "spreads" and p["close_spread"] is not None:
+            pt = float(p["point"])
+            moves.append(pt - p["close_spread"] if p["side"] == "home"
+                         else pt + p["close_spread"])
+        elif p["market"] == "totals" and p["close_total"] is not None:
+            pt = float(p["point"])
+            moves.append(p["close_total"] - pt if p["side"] == "over"
+                         else pt - p["close_total"])
+
+    def avg(xs):
+        return sum(xs) / len(xs) if xs else None
+    return {
+        "markets": by_market(db),
+        "matches": len(rows),
+        "logloss": {k: avg(v) for k, v in ll.items()},
+        "logloss_n": {k: len(v) for k, v in ll.items()},
+        "picks": len(pnl), "roi": avg(pnl),
+        "by_conf": {k: (len(v), avg(v)) for k, v in by_conf.items()},
+        "clv_n": len(clv), "clv_mean": avg(clv),
+        "clv_beat": (sum(1 for c in clv if c > 0) / len(clv)) if clv else None,
+        "move_n": len(moves), "move_mean": avg(moves),
+        "move_beat": (sum(1 for m in moves if m > 0) / len(moves)) if moves else None,
+        "snapshots": db.execute("SELECT COUNT(*) FROM nba_snapshots").fetchone()[0],
+        "picks_total": db.execute("SELECT COUNT(*) FROM nba_picks").fetchone()[0],
+    }
+
+
+def by_market(db: sqlite3.Connection, lo: float = 0.5, hi: float = 0.9) -> Dict[str, dict]:
+    """Разрез по рынкам (первый снимок матча с кэфом конторы):
+      * калибровка: средний честный шанс против доли выигрышей на линиях lo–hi;
+      * тень Пари: ставка 1 ед. на каждый исход, где кэф Пари/Фонбета ≥ «брать от»
+        (как у банка), — ROI против закрывающей линии ESPN BET/DraftKings."""
+    from .value import min_price
+    rows = db.execute(
+        "SELECT l.*, s.taken_at, s.start, r.hs, r.as_ FROM nba_lines l "
+        "JOIN nba_snapshots s ON s.id = l.snapshot_id JOIN nba_results r USING (game_id) "
+        "WHERE l.snapshot_id = (SELECT MIN(s2.id) FROM nba_snapshots s2 "
+        "WHERE s2.game_id = l.game_id)").fetchall()
+    out: Dict[str, dict] = {}
+    for r in rows:
+        p = r["fair"]
+        if p is None or not lo <= p <= hi:
+            continue
+        o = outcome(r["market"], r["side"], r["point"], r["hs"], r["as_"])
+        if o is None:
+            continue
+        m = out.setdefault(r["market"], {"n": 0, "p": 0.0, "w": 0.0, "bets": [], "clv": []})
+        if o != 0:
+            m["n"] += 1
+            m["p"] += p
+            m["w"] += 1 if o > 0 else 0
+        ru = r["ru"]
+        if ru and ru >= min_price(p):
+            m["bets"].append(ru - 1 if o > 0 else 0.0 if o == 0 else -1.0)
+    res = {}
+    for k, m in out.items():
+        b = m["bets"]
+        res[k] = {"n": m["n"], "pred": m["p"] / m["n"] if m["n"] else None,
+                  "hit": m["w"] / m["n"] if m["n"] else None,
+                  "bets": len(b), "roi": sum(b) / len(b) if b else None}
+    return res
+
+
+def render_markets(ms: Dict[str, dict]) -> List[str]:
+    if not ms:
+        return []
+    pc = lambda x: "—" if x is None else f"{x * 100:+.1f}%"
+    out = ["", "По рынкам (линии с шансом 50–90%):",
+           "  рынок      линий  шанс→факт   ставок Пари  ROI"]
+    for k in MARKETS:
+        m = ms.get(k)
+        if not m:
+            continue
+        ph = (f"{m['pred'] * 100:.0f}→{m['hit'] * 100:.0f}%" if m["n"] else "—")
+        out.append(f"  {MARKETS[k]:<10} {m['n']:>5}  {ph:<10} {m['bets']:>6}       {pc(m['roi'])}")
+    return out
+
+
+def render_report(rep: dict) -> str:
+    f = lambda x: "—" if x is None else f"{x:.4f}"
+    pc = lambda x: "—" if x is None else f"{x * 100:+.1f}%"
+    lines = ["ЖУРНАЛ NBA",
+             f"Снимков: {rep['snapshots']}, сыгранных матчей: {rep['matches']}"]
+    if rep["matches"]:
+        ll, n = rep["logloss"], rep["logloss_n"]
+        lines += ["", "Победа (log-loss, меньше — лучше):",
+                  f"  модель            {f(ll['model'])}  [{n['model']}]",
+                  f"  линия на снимке   {f(ll['line'])}  [{n['line']}]"]
+    lines += ["", f"Ставки бота (✅): записано {rep['picks_total']}, сыграно {rep['picks']}, "
+                  f"ROI {pc(rep['roi'])}"]
+    for c, (k, r) in sorted(rep["by_conf"].items()):
+        lines.append(f"  уверенность {c}: {k} ставок, ROI {pc(r)}")
+    if rep["clv_n"]:
+        lines.append(f"CLV по победе: {rep['clv_mean'] * 100:+.2f}% в среднем, лучше закрытия в "
+                     f"{rep['clv_beat'] * 100:.0f}% случаев ({rep['clv_n']} ставок)")
+    if rep["move_n"]:
+        lines.append(f"Движение закрытия по форам/тоталам: в среднем {rep['move_mean']:+.2f} "
+                     f"очка, наш кэф лучше закрытия в {rep['move_beat'] * 100:.0f}% случаев "
+                     f"({rep['move_n']} ставок)")
+    lines += render_markets(rep.get("markets") or {})
+    return "\n".join(lines)
+
+
+def snapshot_all(service, db: sqlite3.Connection, hours: float = 30.0,
+                 now: Optional[datetime] = None) -> int:
+    """Снимок всех матчей в ближайшие hours часов: один запрос линии (3 кредита)."""
+    now = now or datetime.now(timezone.utc)
+    n = 0
+    for g in service.upcoming(days=2):
+        st = _parse(g.start)
+        if not now < st <= now + timedelta(hours=hours):
+            continue
+        try:
+            if record(db, service.analyze(g), now):
+                n += 1
+        except Exception as e:
+            print(f"NBA {g.home} — {g.away}: {e}")
+    return n

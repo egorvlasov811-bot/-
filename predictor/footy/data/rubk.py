@@ -133,6 +133,11 @@ def parse_us_factors(factors: List[dict], sport: int) -> dict:
                 sp.setdefault(side, {})[pt] = fs[f]["v"]
     if sp:
         out["spreads"] = sp
+    if sport == BASKETBALL:           # инд. тоталы НБА (если есть в линии)
+        for key, pairs in (("team1", TEAM1), ("team2", TEAM2)):
+            x = _pairs(fs, pairs)
+            if x:
+                out.setdefault(key, x)
     if sport == HOCKEY:
         reg = parse_reg(fs)
         if reg:
@@ -325,9 +330,12 @@ class RuBooks:
                     best, best_s = e, s
             if best is not None and best_s >= 0.6:
                 out[book] = best.odds
-                if sport == "hockey" and best.odds.get("eid"):
+                if best.odds.get("eid"):
                     try:   # инд. тоталы есть только в росписи матча — один запрос
-                        self._add_team_totals(book, best.odds)
+                        if sport == "hockey":
+                            self._add_team_totals(book, best.odds)
+                        else:
+                            self._add_bb_team_totals(book, best.odds)
                     except Exception:
                         pass
         return out
@@ -366,6 +374,17 @@ class RuBooks:
                 reg.setdefault(k, {})
                 for kk, vv in v.items():
                     reg[k].setdefault(kk, vv)
+
+    def _add_bb_team_totals(self, book: str, odds: dict) -> None:
+        """Инд. тоталы НБА из росписи матча — отдельно, без reg-рынков хоккея."""
+        if odds.get("team1") or odds.get("team2"):
+            return
+        fs = {int(k): v for k, v in self.event_factors(book, odds["eid"]).items()}
+        fsv = {f: fs[f] for f in fs if fs[f].get("v")}
+        for key, pairs in (("team1", TEAM1), ("team2", TEAM2)):
+            x = _pairs(fsv, pairs)
+            if x:
+                odds.setdefault(key, x)
 
     def find(self, book: str, home: str, away: str, kickoff: str) -> Optional[RuEvent]:
         """Матч конторы для нашего (англ. названия) по времени ±3 ч и названиям."""

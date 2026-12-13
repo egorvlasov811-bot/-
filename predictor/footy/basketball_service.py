@@ -28,6 +28,9 @@ from .value import remove_margin
 MSK = timezone(timedelta(hours=3))
 SPORT_KEY = "basketball_nba"
 MIN_EV, MIN_PROB, MODEL_SLACK, DISAGREE = 0.01, 0.35, 0.03, 0.08
+# неосновные линии фор/тоталов (|цена дальше ~±10 очков) — показываем в карточке
+# для сверки с Пари, но совет (✅/🟡) по-прежнему требует MIN_PROB / PLAYABLE_PROB
+LINE_MIN, LINE_MAX = 0.15, 0.85
 # сила поправки на состав (подобрано на 2024/25, проверено на 2025/26)
 BETA, GAMMA = 0.153, 0.124
 # вероятность выхода по статусу травмы ESPN
@@ -102,6 +105,23 @@ class BasketballService:
             self._av = av
             self._day = today
         return self._model, self._av
+
+    def _team_total_bets(self, v: BView, model, g: NbaGame) -> None:
+        """Инд. тоталы по линиям Пари/Фонбета: честная вероятность — из модели
+        (у Pinnacle этого рынка нет, поэтому в совет не идут — sharp()=False).
+        Пишутся в журнал и лабораторию: меряем рынок, прежде чем советовать,
+        как когда-то COMBO. team1 у Пари — хозяева (как в НХЛ)."""
+        seen = {b.key for b in v.bets}
+        for odds in (getattr(v, "ru_odds", {}) or {}).values():
+            for side_key, side in (("team1", "home"), ("team2", "away")):
+                team = g.home if side == "home" else g.away
+                for ln in (odds.get(side_key) or {}):
+                    key = ("team", side, "over", float(ln))
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    p = model.p_team_over(v.model, float(ln), side)
+                    v.bets.append(HBet(f"ИТБ {team} {float(ln):g}", p, None, None, p, key))
 
     def upcoming(self, days: int = 2) -> List[NbaGame]:
         return self.data.upcoming(days)
@@ -224,8 +244,8 @@ class BasketballService:
             if not opp:
                 continue
             p = remove_margin({"h": price, "a": opp})
-            if not 0.35 <= p["h"] <= 0.65:
-                continue                       # только основные линии форы
+            if not LINE_MIN <= p["h"] <= LINE_MAX:
+                continue                       # экзотику не показываем
             v.line.setdefault("spread", (float(pt), p["h"]))
             ph = model.p_cover(m, float(pt))
             for side, team, point, pp, mp in (("home", g.home, pt, p["h"], ph),
@@ -238,7 +258,7 @@ class BasketballService:
             if not (sides.get("over") and sides.get("under")):
                 continue
             p = remove_margin({"over": sides["over"], "under": sides["under"]})
-            if not 0.35 <= p["over"] <= 0.65:
+            if not LINE_MIN <= p["over"] <= LINE_MAX:
                 continue
             v.line.setdefault("total", (float(ln), p["over"]))
             mo = model.p_over(m, float(ln))
@@ -266,6 +286,8 @@ class BasketballService:
         try:   # кэфы Пари/Фонбета (бесплатно)
             from . import us_ru
             us_ru.attach(v, "basketball")
+            self._team_total_bets(v, model, g)   # ИТБ НБА: линии Пари -> вероятности модели
+            us_ru.attach(v, "basketball")        # цены на добавленные исходы
 
             def conf_of(b, ev):
                 c = "средняя" if ev >= 0.02 else "низкая"
@@ -275,6 +297,11 @@ class BasketballService:
             us_ru.repick(v, conf_of)
         except Exception as e:
             print(f"ru: {e}")
+        try:   # ролевые метки: анти-роль снимает с совета, золотая — пометка
+            from . import roles
+            roles.apply_to_view(v, "basketball", g.home, g.away)
+        except Exception as e:
+            print(f"roles: {e}")
         try:   # бумажная ставка footy (без кредитов)
             from . import paper
             paper.record_us("basketball", v)

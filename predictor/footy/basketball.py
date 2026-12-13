@@ -124,6 +124,14 @@ class NbaModel:
     def p_over(self, pred: dict, line: float) -> float:
         return 1 - _phi((line - pred["total"]) / pred["sigma_t"])
 
+    def p_team_over(self, pred: dict, line: float, side: str) -> float:
+        """P(инд. тотал команды больше line): очки ~ N((тотал ± разница)/2, ...).
+        Разница и тотал независимы: σ_команды = √(σ² + σ_t²) / 2."""
+        mean = (pred["total"] + pred["margin"]) / 2 if side == "home" \
+            else (pred["total"] - pred["margin"]) / 2
+        sd = math.hypot(pred["sigma"], pred["sigma_t"]) / 2
+        return 1 - _phi((line - mean) / sd)
+
 
 # ------------------------------------------------------------------ составы
 class Availability:

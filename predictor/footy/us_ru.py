@@ -30,7 +30,8 @@ def _price(odds: dict, key: tuple) -> Optional[float]:
     if key[0] == "regsp":
         return ((reg.get("spreads") or {}).get(key[1]) or {}).get(f"{float(key[2]):g}")
     if key[0] == "team":
-        src = reg.get("team1" if key[1] == "home" else "team2") or {}
+        src = (reg.get("team1" if key[1] == "home" else "team2")
+               or odds.get("team1" if key[1] == "home" else "team2") or {})
         return (src.get(f"{float(key[3]):g}") or {}).get(key[2])
     return None
 

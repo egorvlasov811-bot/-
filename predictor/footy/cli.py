@@ -366,6 +366,57 @@ def cmd_nhl_journal(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_sgp_us(args: argparse.Namespace) -> int:
+    """SGP НБА/НХЛ: совместная вероятность 2–4 ног одного матча."""
+    _load_dotenv()
+    from . import us_sgp
+    legs = [tuple(p.split(":")) for p in args.pick]
+    if args.sport == "nhl":
+        from .hockey_service import HockeyService
+        svc = HockeyService()
+        mdl = svc.model()                      # заодно оценит ot_home
+        g = svc.find(args.home, args.away)
+        if g is None:
+            print("матч NHL не найден в ближайших — проверь названия")
+            return 1
+        v = svc.analyze(g)
+        lh, la = v.reg_lams or (v.model["lam_home"], v.model["lam_away"])
+        res = us_sgp.nhl_sgp(mdl.matrix(lh, la), svc.params.ot_home,
+                             legs, args.odds)
+        print(us_sgp.render_us(g.home, g.away, res, args.bankroll))
+    else:
+        from .basketball_service import BasketballService
+        svc = BasketballService()
+        model, _ = svc.model()
+        g = svc.find(args.home, args.away)
+        if g is None:
+            print("матч NBA не найден в ближайших — проверь названия")
+            return 1
+        v = svc.analyze(g)
+        res = us_sgp.nba_sgp(v.model, legs, model, args.odds)
+        print(us_sgp.render_us(g.home, g.away, res, args.bankroll))
+    return 0
+
+
+def cmd_nba_journal(args: argparse.Namespace) -> int:
+    _load_dotenv()
+    from . import basketball_journal as bj
+    from .basketball_service import BasketballService
+    db = bj.connect(args.db)
+    if args.action == "run":
+        svc = BasketballService()
+        n = 0
+        if args.snapshot:
+            from .service import FootyService
+            svc.odds_provider = FootyService().odds_provider
+            n = bj.snapshot_all(svc, db, hours=args.window)
+        r = bj.update_results(db, svc.data)
+        print(f"Снимков NBA записано: {n}, результатов обновлено: {r}")
+    else:
+        print(bj.render_report(bj.report(db)))
+    return 0
+
+
 def cmd_journal(args: argparse.Namespace) -> int:
     _load_dotenv()
     from . import journal
@@ -1103,6 +1154,38 @@ def build_parser() -> argparse.ArgumentParser:
                     help="матчи, начинающиеся в ближайшие N часов")
     sp.add_argument("--db", default=None, help="путь к SQLite (деф. footy.db)")
     sp.set_defaults(func=cmd_nhl_journal)
+
+    sp = sub.add_parser("sgp-nhl", parents=[common],
+                        help="SGP НХЛ: совместная вероятность ног одного матча (корреляция через счёт+ОТ)")
+    sp.add_argument("home")
+    sp.add_argument("away")
+    sp.add_argument("--pick", action="append", required=True,
+                    help="нога в виде ключей: ml:home, totals:over:5.5, spreads:away:1.5, "
+                         "reg1x2:draw, regdc:X2, regtot:under:4.5, team:home:over:2.5")
+    sp.add_argument("--odds", type=float, default=None, help="кэф комбо у букмекера")
+    sp.add_argument("--bankroll", type=float, default=None)
+    sp.set_defaults(func=cmd_sgp_us, sport="nhl")
+
+    sp = sub.add_parser("sgp-nba", parents=[common],
+                        help="SGP НБА: совместная вероятность ног одного матча (модель независима)")
+    sp.add_argument("home")
+    sp.add_argument("away")
+    sp.add_argument("--pick", action="append", required=True,
+                    help="нога в виде ключей: ml:home, spreads:away:5.5, totals:over:220.5, "
+                         "team:home:over:115.5")
+    sp.add_argument("--odds", type=float, default=None, help="кэф комбо у букмекера")
+    sp.add_argument("--bankroll", type=float, default=None)
+    sp.set_defaults(func=cmd_sgp_us, sport="nba")
+
+    sp = sub.add_parser("nba-journal", parents=[common],
+                        help="журнал NBA: run — итоги (+снимок), report — метрики и CLV")
+    sp.add_argument("action", choices=["run", "report"])
+    sp.add_argument("--snapshot", action="store_true",
+                    help="снять линию по матчам окна (3 кредита The Odds API)")
+    sp.add_argument("--window", type=float, default=30.0,
+                    help="матчи, начинающиеся в ближайшие N часов")
+    sp.add_argument("--db", default=None, help="путь к SQLite (деф. footy.db)")
+    sp.set_defaults(func=cmd_nba_journal)
 
     sp = sub.add_parser("express", parents=[common],
                         help="экспрессы с макс. шансом захода (итог от линии)")

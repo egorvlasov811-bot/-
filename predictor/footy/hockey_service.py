@@ -285,6 +285,11 @@ class HockeyService:
             us_ru.repick(v, conf_of)
         except Exception as e:
             print(f"ru: {e}")
+        try:   # ролевые метки: анти-роль снимает с совета, золотая — пометка
+            from . import roles
+            roles.apply_to_view(v, "hockey", v.game.home, v.game.away)
+        except Exception as e:
+            print(f"roles: {e}")
         try:   # бумажная ставка footy (без кредитов)
             from . import paper
             paper.record_us("hockey", v)
