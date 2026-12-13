@@ -57,6 +57,19 @@ def _picks(db) -> dict:
                          for k, v in by_sport.items()}}
 
 
+def _my_sandbox(db) -> dict:
+    """Песочница пользователя (miniapp): счета и ставки виртуальными монетами."""
+    from .sandbox import START as SB_START
+    accs = [{"name": r["name"], "balance": r["balance"], "resets": r["resets"]}
+            for r in db.execute("SELECT name, balance, resets FROM sb_accounts "
+                                "ORDER BY balance DESC")]
+    st = {r["status"]: {"n": r["n"], "stake": r["stake"] or 0, "payout": r["payout"] or 0}
+          for r in db.execute("SELECT status, COUNT(*) n, SUM(stake) stake, "
+                              "SUM(payout) payout FROM sb_bets GROUP BY status")}
+    return {"start": SB_START, "accounts": accs, "by_status": st,
+            "bets": sum(s["n"] for s in st.values())}
+
+
 def _roles() -> dict:
     from . import roles
     cfg = roles.load()
@@ -93,6 +106,7 @@ def collect(db_path: Optional[str] = None) -> dict:
     out["nba"] = _safe(lambda: bj.report(bdb))
 
     out["vbank"] = _safe(lambda: _vbank(path))
+    out["my_sandbox"] = _safe(lambda: _my_sandbox(db))
     out["picks"] = _safe(lambda: _picks(db))
 
     from . import sandbox

@@ -2,115 +2,170 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>footy — дашборд</title>
 <style>
   :root { color-scheme: dark; }
-  body { background:#11141a; color:#d7dce3; font:14px/1.45 -apple-system, "SF Mono", monospace; margin:0; padding:16px; }
-  h1 { font-size:18px; margin:0 0 4px; }
-  h2 { font-size:14px; margin:18px 0 6px; color:#8ab4f8; text-transform:uppercase; letter-spacing:.06em; }
+  * { box-sizing: border-box; }
+  body { background:#0e1116; color:#d7dce3; font:14px/1.45 -apple-system, "SF Mono", ui-monospace, monospace; margin:0; padding:20px 28px 60px; }
+  h1 { font-size:20px; margin:0 0 2px; }
+  h2 { font-size:15px; margin:30px 0 4px; color:#8ab4f8; letter-spacing:.05em; display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; }
+  h2 .desc { color:#7d8590; font-size:12px; font-weight:400; text-transform:none; letter-spacing:0; }
   .muted { color:#7d8590; font-size:12px; }
-  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); gap:10px; }
-  .card { background:#1a1f27; border:1px solid #2a313c; border-radius:8px; padding:10px 12px; }
-  .big { font-size:22px; font-weight:700; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(270px, 1fr)); gap:12px; margin-top:10px; }
+  .grid2 { display:grid; grid-template-columns:repeat(auto-fit, minmax(430px, 1fr)); gap:12px; margin-top:10px; }
+  .card { background:#171c24; border:1px solid #262e3a; border-radius:10px; padding:12px 14px; }
+  .big { font-size:26px; font-weight:700; }
   .pos { color:#4ade80; } .neg { color:#f87171; } .zero { color:#9aa4b2; }
-  table { border-collapse:collapse; width:100%; font-size:13px; }
-  td, th { padding:3px 8px 3px 0; text-align:left; border-bottom:1px solid #232a34; }
-  .bar { height:8px; background:#2a313c; border-radius:4px; overflow:hidden; margin-top:6px; }
-  .bar > div { height:100%; background:#4ade80; }
-  pre { white-space:pre-wrap; background:#1a1f27; border:1px solid #2a313c; border-radius:8px; padding:10px; font-size:12px; }
+  table { border-collapse:collapse; width:100%; font-size:12.5px; }
+  td, th { padding:4px 10px 4px 0; text-align:left; border-bottom:1px solid #212935; vertical-align:top; }
+  th { color:#7d8590; font-weight:400; }
+  .bar { height:10px; background:#262e3a; border-radius:5px; overflow:hidden; margin-top:8px; }
+  .bar > div { height:100%; background:linear-gradient(90deg,#4ade80,#a3e635); }
+  pre { white-space:pre-wrap; background:#171c24; border:1px solid #262e3a; border-radius:10px; padding:12px; font-size:12px; margin:0; }
   .err { color:#f87171; font-size:12px; }
-  button { background:#2a313c; color:#d7dce3; border:0; border-radius:6px; padding:6px 12px; cursor:pointer; }
+  button { background:#2a3442; color:#d7dce3; border:0; border-radius:7px; padding:7px 16px; cursor:pointer; font:inherit; }
+  button:hover { background:#344052; }
+  .zone { border-top:1px solid #1c232e; margin-top:14px; }
+  .pill { display:inline-block; border-radius:20px; padding:2px 10px; font-size:12px; }
+  .pill.g { background:#14532d; color:#86efac; } .pill.r { background:#7f1d1d; color:#fca5a5; }
+  .nowrap { white-space:nowrap; }
+  .rules td { border-bottom:1px solid #1c232e; padding:5px 12px 5px 0; font-size:13px; }
+  .rules td:first-child { width:50%; }
 </style>
 </head>
 <body>
 <h1>🏀🏒⚽ footy — дашборд</h1>
 <div class="muted" id="stamp"></div>
-<p><button onclick="load()">Обновить</button> <span class="muted">обновляется при открытии; данные — локальный footy.db</span></p>
+<p style="margin:8px 0 0"><button onclick="load()">Обновить</button> <span class="muted">метрики считаются при открытии · данные — локальный footy.db</span></p>
 
-<h2>Банк (виртуальный): путь 5 000 → 100 000</h2>
+<!-- ============================ 1. ПЕСОЧНИЦА БОТА ============================ -->
+<div class="zone">
+<h2>🤖 Песочница бота — модель ставит сама и обучается <span class="desc">виртуальный банк 5 000 → 100 000 · кандидаты из карточек по линии Пари · шанс правится обучением (сегменты «рынок × корзина» + роли) · одинары EV≥+3%, экспрессы 2–3 ноги EV≥+6% · сумма ¼ Келли, максимум 5% банка · ставки пишутся в общий архив и рассчитываются тем же grader'ом</span></h2>
 <div class="grid" id="vbank"></div>
+</div>
 
-<h2>Журналы</h2>
+<!-- ============================ 2. МОЯ ПЕСОЧНИЦА ============================ -->
+<div class="zone">
+<h2>🎰 Моя песочница <span class="desc">ваши виртуальные ставки (10 000 монет на старте) — без денег, для проверки идей</span></h2>
+<div class="grid" id="mysb"></div>
+</div>
+
+<!-- ============================ 3. ОСНОВНАЯ СТАТИСТИКА ============================ -->
+<div class="zone">
+<h2>📊 Основная статистика <span class="desc">журналы трёх видов спорта, архив советов, калибровка, лаборатория</span></h2>
 <div class="grid" id="journals"></div>
-
-<h2>Архив советов и ставок</h2>
 <div class="grid" id="picks"></div>
-
-<h2>Роли: золотые / анти</h2>
-<div class="grid"><div class="card" id="roles-golden"></div><div class="card" id="roles-anti"></div></div>
-
-<h2>Калибровка (заход vs обещание)</h2>
+<h2 style="margin-top:22px">Калибровка линии <span class="desc">обещанный шанс → фактический заход по корзинам</span></h2>
 <div class="card" id="calibration"></div>
-
-<h2>Заблокированные сегменты</h2>
-<div class="card" id="blocked"></div>
-
-<h2>Лаборатория</h2>
+<h2 style="margin-top:22px">Лаборатория <span class="desc">тестовые счета по 100 на каждую линию рынка по цене Пари — что реально в плюсе</span></h2>
 <pre id="lab">—</pre>
+</div>
+
+<!-- ============================ 4. РОЛИ И ПРАВИЛА ============================ -->
+<div class="zone">
+<h2>🧠 Роли <span class="desc">слов «команда × площадка × фаворит/аутсайдер»: золотые — берём смелее, анти — не берём вообще</span></h2>
+<div class="grid2">
+  <div class="card"><div class="muted">🟢 золотые слоты</div><table id="roles-golden"></table></div>
+  <div class="card"><div class="muted">🔴 анти-слоты (не брать)</div><table id="roles-anti"></table></div>
+</div>
+
+<h2>Правила контура <span class="desc">что берём и что не берём — единое правило отбора</span></h2>
+<div class="card rules"><table>
+<tr><td>✅ EV ≥ +1% против честной линии; совет при шансе ≥ 35%, 🟡 от 55% в пределах маржи</td>
+    <td>❌ Против линии по мнению модели — линия точнее во всех проверках</td></tr>
+<tr><td>✅ Футбол: исходы и инд. тоталы от 75%, BTTS от 70%, голевые тоталы от 65%</td>
+    <td>❌ Исходы с шансом &lt; 65% — на истории ROI −44%</td></tr>
+<tr><td>✅ h2h-коридор 1.50–1.64 (86%), форы &lt;1.50, ИТБ гостей &lt;1.65 (НХЛ)</td>
+    <td>❌ Комбо в одном матче — −17.5% на истории</td></tr>
+<tr><td>✅ НХЛ: вратарь подтверждён · НБА: составы учтены</td>
+    <td>❌ Ставка при ротации, смене вратаря, ключевой игрок «под вопросом»</td></tr>
+<tr><td>✅ Одинары — основа; экспресс 2–3 ноги, ноги только ✅/🟡, один матч — один купон</td>
+    <td>❌ «Железные» ноги 1.05–1.15, андеры в один купон</td></tr>
+<tr><td>✅ Сумма: ¼ Келли (макс 3%) для ✅, 1% фикс для 🟡, дневной лимит проигрыша</td>
+    <td>❌ Отыгрыш и догон — всегда</td></tr>
+<tr><td>✅ Ставка только по линии Пари (Марафон — сравнение)</td>
+    <td>❌ Карточки никогда 🟡 · угловые только по честной цене</td></tr>
+<tr><td>✅ ИТБ НБА и SGP — пока замер в журнале, не совет</td>
+    <td>❌ Тоталы НХЛ 75%+ по цене ниже честной (маржа)</td></tr>
+</table></div>
+<div class="card" style="margin-top:12px"><div class="muted">Заблокированные сегменты (бот сам снял по итогам, ROI ≤ −10% на 25+ ставках)</div><div id="blocked">—</div></div>
+</div>
 
 <script>
 const pc = x => x == null ? "—" : (x*100).toFixed(1) + "%";
 const cls = x => x == null ? "zero" : x > 0.001 ? "pos" : x < -0.001 ? "neg" : "zero";
 const num = (x, d=2) => x == null ? "—" : (+x).toFixed(d);
 const err = b => b && b.error ? `<span class="err">${b.error}</span>` : null;
-
+const row = (k, v, c="") => `<div>${k}: <b class="${c}">${v}</b></div>`;
 function card(title, big, lines) {
   return `<div class="card"><div class="muted">${title}</div><div class="big">${big}</div>${lines.join("")}</div>`;
 }
-const row = (k, v, c="") => `<div>${k}: <b class="${c}">${v}</b></div>`;
-
 function journalCard(name, j) {
   if (!j || j.error) return card(name, "—", [err(j) || ""]);
-  let lines = [row("снимков", j.snapshots ?? "—"), row("матчей", j.matches ?? "—")];
-  if (j.logloss) lines.push(row("log-loss модель", num(j.logloss.model, 4)));
-  if (j.logloss && j.logloss.line != null) lines.push(row("log-loss линия", num(j.logloss.line, 4)));
+  let lines = [row("снимков", j.snapshots ?? "—"), row("матчей сыграно", j.matches ?? "—")];
+  if (j.logloss) lines.push(row("log-loss модель", num(j.logloss.model, 4)),
+                            row("log-loss линия", num(j.logloss.line, 4)));
   if (j.roi !== undefined) lines.push(row("ROI ставок", pc(j.roi), cls(j.roi)));
-  if (j.clv_mean != null) lines.push(row("CLV", pc(j.clv_mean), cls(j.clv_mean)), row("CLV n", j.clv_n));
-  if (j.move_mean != null) lines.push(row("движение закрытия", num(j.move_mean) + " очка"));
-  return card(name, j.roi !== undefined ? pc(j.roi) : (j.logloss ? num(j.logloss.line, 4) : "—"), lines);
+  if (j.clv_mean != null) lines.push(row("CLV", pc(j.clv_mean), cls(j.clv_mean)), row("CLV, ставок", j.clv_n));
+  if (j.move_mean != null) lines.push(row("движение закрытия", (j.move_mean>=0?"+":"") + num(j.move_mean) + " очка"));
+  return card(name, j.roi !== undefined ? pc(j.roi) : "—", lines);
 }
 
 function render(d) {
   document.getElementById("stamp").textContent = "db: " + d.db + " · обновлено " + new Date().toLocaleString("ru-RU");
+  // 1. песочница бота
   const vb = d.vbank || {};
   document.getElementById("vbank").innerHTML = err(vb) || [
-    card("Банк сейчас", num(vb.bank, 0) + " ₽", [
+    card("Банк бота сейчас", num(vb.bank, 0) + " ₽", [
       row("цель", num(vb.target, 0) + " ₽"), row("старт", num(vb.start, 0) + " ₽"),
       row("свободно", num(vb.free, 0) + " ₽"), row("в игре", num(vb.locked, 0) + " ₽")]),
-    card("Прогресс", pc(vb.progress), [
+    card("Прогресс к цели", pc(vb.progress), [
       `<div class="bar"><div style="width:${Math.min(100, (vb.progress||0)*100)}%"></div></div>`,
       row("ставок рассчитано", vb.settled), row("в ожидании", vb.pending)]),
     card("P/L банка", (vb.pnl >= 0 ? "+" : "") + num(vb.pnl, 0) + " ₽", [
       row("оборот", num(vb.turnover, 0) + " ₽"), row("ROI", pc(vb.roi), cls(vb.roi))]),
   ].join("");
+  // 2. моя песочница
+  const ms = d.my_sandbox || {};
+  document.getElementById("mysb").innerHTML = err(ms) || (ms.accounts && ms.accounts.length ? [
+    card("Счета песочницы", ms.bets + " ставок", [
+      row("стартовый балланс", num(ms.start, 0) + " 🪙"),
+      ...(ms.accounts || []).map(a => row(a.name, num(a.balance, 0) + " 🪙 · сбросов " + a.resets))]),
+    card("По статусам", "", Object.entries(ms.by_status || {}).map(([k, v]) =>
+      row(k, `${v.n} шт · оборот ${num(v.stake, 0)} · выплачено ${num(v.payout, 0)}`))),
+  ].join("") : card("Песочница", "—", ["<div class='muted'>счёт появится после первой ставки; история осталась в ТГ-боте — можно влить сюда текстом</div>")]);
+  // 3. статистика
   document.getElementById("journals").innerHTML =
     journalCard("⚽ Футбол", d.football) + journalCard("🏒 NHL", d.nhl) + journalCard("🏀 NBA", d.nba);
   const p = d.picks || {};
   document.getElementById("picks").innerHTML = err(p) || (p.n ? [
-    card("Всего рассчитано", p.n, [row("зашло", pc(p.hit)), row("обещали", pc(p.expected)),
+    card("Архив: рассчитано", p.n, [row("зашло", pc(p.hit)), row("обещали", pc(p.expected)),
       row("ROI", pc(p.roi), cls(p.roi)), row("Brier", num(p.brier, 4))]),
     card("По видам спорта", "", Object.entries(p.by_sport || {}).map(([k, v]) =>
-      row(k, `${v.n} шт · ${pc(v.hit)} при ${pc(v.expected)}`))),
-  ].join("") : "пусто — советы ещё не рассчитывались");
-  const rg = (d.roles || {}).golden || [], ra = (d.roles || {}).anti || [];
-  const roleRow = r => `<tr><td>${r.team}</td><td>${r.slot}</td><td>${pc(r.hit)}</td><td class="muted">${r.n || "ручн."}</td></tr>`;
-  document.getElementById("roles-golden").innerHTML = `<div class="muted">🟢 золотые слоты (${rg.length})</div><table>${rg.map(roleRow).join("") || "—"}</table>`;
-  document.getElementById("roles-anti").innerHTML = `<div class="muted">🔴 анти-слоты (${ra.length})</div><table>${ra.map(roleRow).join("") || "—"}</table>`;
+      row(k, `${v.n} шт · ${pc(v.hit)} при обещании ${pc(v.expected)}`))),
+  ].join("") : card("Архив советов", "пусто", ["<div class='muted'>советы ещё не рассчитывались — можно влить историю из ТГ-бота текстом</div>"]));
   const c = d.calibration;
   document.getElementById("calibration").innerHTML = err(c) || (c.reliability && c.reliability.length
-    ? `<table><tr><th>корзина</th><th>обещали → зашло</th><th>n</th></tr>${c.reliability
-        .map(([b, n, ps, w]) => `<tr><td>${b*100}%–${b*100+10}%</td><td>${pc(ps)} → ${pc(w)}</td><td>${n}</td></tr>`).join("")}</table>`
-    : "калибровка появится после 20+ матчей в корзине");
-  const b = d.blocked;
-  document.getElementById("blocked").innerHTML = err(b) || (b && Object.keys(b).length
-    ? `<table>${Object.entries(b).map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("")}</table>`
-    : "нет — все сегменты в игре");
+    ? `<table><tr><th>корзина шанса</th><th>обещали → зашло</th><th>n</th></tr>${c.reliability
+        .map(([b, n, ps, w]) => `<tr><td class="nowrap">${b*100}%–${b*100+10}%</td><td>${pc(ps)} → ${pc(w)}</td><td>${n}</td></tr>`).join("")}</table>`
+    : "<span class='muted'>появится после 20+ сыгранных матчей в корзине</span>");
   const lab = d.lab || {};
   document.getElementById("lab").textContent = lab.text || err(lab) || "пусто";
+  // 4. роли
+  const rg = (d.roles || {}).golden || [], ra = (d.roles || {}).anti || [];
+  const slotRu = s => s.replace("home_", "дома ").replace("away_", "в гостях ").replace("fav", "фаворит").replace("dog", "аутсайдер");
+  const roleRow = r => `<tr><td class="nowrap"><b>${r.team}</b></td><td class="nowrap">${slotRu(r.slot)}</td><td class="nowrap">${pc(r.hit)}</td><td class="muted nowrap">${r.n || "ручн."} · ${r.sport}</td></tr>`;
+  document.getElementById("roles-golden").innerHTML = rg.map(roleRow).join("") || "<tr><td>—</td></tr>";
+  document.getElementById("roles-anti").innerHTML = ra.map(roleRow).join("") || "<tr><td>—</td></tr>";
+  const b = d.blocked;
+  document.getElementById("blocked").innerHTML = err(b) || (b && Object.keys(b).length
+    ? `<table>${Object.entries(b).map(([k, v]) => `<tr><td class="nowrap">${k}</td><td>${v}</td></tr>`).join("")}</table>`
+    : "<span class='muted'>нет — все сегменты в игре</span>");
 }
 
 async function load() {
-  for (const id of ["vbank","journals","picks","calibration","blocked"])
+  for (const id of ["vbank","mysb","journals","picks","calibration"])
     document.getElementById(id).innerHTML = "…";
   try {
     const r = await fetch("/api/dashboard");
