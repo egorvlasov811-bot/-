@@ -19,6 +19,7 @@ from urllib.parse import parse_qs, urlparse
 from .service import FootyService, fixture_dict
 
 STATIC = os.path.join(os.path.dirname(__file__), "static", "index.html")
+DASHBOARD = os.path.join(os.path.dirname(__file__), "static", "dashboard.html")
 
 
 def make_handler(service: FootyService):
@@ -47,6 +48,12 @@ def make_handler(service: FootyService):
                 if url.path in ("/", "/index.html"):
                     with open(STATIC, "rb") as f:
                         self._send(200, f.read(), "text/html; charset=utf-8")
+                elif url.path in ("/dashboard", "/dashboard.html"):
+                    with open(DASHBOARD, "rb") as f:
+                        self._send(200, f.read(), "text/html; charset=utf-8")
+                elif url.path == "/api/dashboard":
+                    from . import dashboard
+                    self._json(dashboard.collect(q.get("db") or None))
                 elif url.path == "/api/competitions":
                     self._json(service.competitions())
                 elif url.path == "/api/upcoming":

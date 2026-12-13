@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>footy — дашборд</title>
+<style>
+  :root { color-scheme: dark; }
+  body { background:#11141a; color:#d7dce3; font:14px/1.45 -apple-system, "SF Mono", monospace; margin:0; padding:16px; }
+  h1 { font-size:18px; margin:0 0 4px; }
+  h2 { font-size:14px; margin:18px 0 6px; color:#8ab4f8; text-transform:uppercase; letter-spacing:.06em; }
+  .muted { color:#7d8590; font-size:12px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); gap:10px; }
+  .card { background:#1a1f27; border:1px solid #2a313c; border-radius:8px; padding:10px 12px; }
+  .big { font-size:22px; font-weight:700; }
+  .pos { color:#4ade80; } .neg { color:#f87171; } .zero { color:#9aa4b2; }
+  table { border-collapse:collapse; width:100%; font-size:13px; }
+  td, th { padding:3px 8px 3px 0; text-align:left; border-bottom:1px solid #232a34; }
+  .bar { height:8px; background:#2a313c; border-radius:4px; overflow:hidden; margin-top:6px; }
+  .bar > div { height:100%; background:#4ade80; }
+  pre { white-space:pre-wrap; background:#1a1f27; border:1px solid #2a313c; border-radius:8px; padding:10px; font-size:12px; }
+  .err { color:#f87171; font-size:12px; }
+  button { background:#2a313c; color:#d7dce3; border:0; border-radius:6px; padding:6px 12px; cursor:pointer; }
+</style>
+</head>
+<body>
+<h1>🏀🏒⚽ footy — дашборд</h1>
+<div class="muted" id="stamp"></div>
+<p><button onclick="load()">Обновить</button> <span class="muted">обновляется при открытии; данные — локальный footy.db</span></p>
+
+<h2>Банк (виртуальный): путь 5 000 → 100 000</h2>
+<div class="grid" id="vbank"></div>
+
+<h2>Журналы</h2>
+<div class="grid" id="journals"></div>
+
+<h2>Архив советов и ставок</h2>
+<div class="grid" id="picks"></div>
+
+<h2>Роли: золотые / анти</h2>
+<div class="grid"><div class="card" id="roles-golden"></div><div class="card" id="roles-anti"></div></div>
+
+<h2>Калибровка (заход vs обещание)</h2>
+<div class="card" id="calibration"></div>
+
+<h2>Заблокированные сегменты</h2>
+<div class="card" id="blocked"></div>
+
+<h2>Лаборатория</h2>
+<pre id="lab">—</pre>
+
+<script>
+const pc = x => x == null ? "—" : (x*100).toFixed(1) + "%";
+const cls = x => x == null ? "zero" : x > 0.001 ? "pos" : x < -0.001 ? "neg" : "zero";
+const num = (x, d=2) => x == null ? "—" : (+x).toFixed(d);
+const err = b => b && b.error ? `<span class="err">${b.error}</span>` : null;
+
+function card(title, big, lines) {
+  return `<div class="card"><div class="muted">${title}</div><div class="big">${big}</div>${lines.join("")}</div>`;
+}
+const row = (k, v, c="") => `<div>${k}: <b class="${c}">${v}</b></div>`;
+
+function journalCard(name, j) {
+  if (!j || j.error) return card(name, "—", [err(j) || ""]);
+  let lines = [row("снимков", j.snapshots ?? "—"), row("матчей", j.matches ?? "—")];
+  if (j.logloss) lines.push(row("log-loss модель", num(j.logloss.model, 4)));
+  if (j.logloss && j.logloss.line != null) lines.push(row("log-loss линия", num(j.logloss.line, 4)));
+  if (j.roi !== undefined) lines.push(row("ROI ставок", pc(j.roi), cls(j.roi)));
+  if (j.clv_mean != null) lines.push(row("CLV", pc(j.clv_mean), cls(j.clv_mean)), row("CLV n", j.clv_n));
+  if (j.move_mean != null) lines.push(row("движение закрытия", num(j.move_mean) + " очка"));
+  return card(name, j.roi !== undefined ? pc(j.roi) : (j.logloss ? num(j.logloss.line, 4) : "—"), lines);
+}
+
+function render(d) {
+  document.getElementById("stamp").textContent = "db: " + d.db + " · обновлено " + new Date().toLocaleString("ru-RU");
+  const vb = d.vbank || {};
+  document.getElementById("vbank").innerHTML = err(vb) || [
+    card("Банк сейчас", num(vb.bank, 0) + " ₽", [
+      row("цель", num(vb.target, 0) + " ₽"), row("старт", num(vb.start, 0) + " ₽"),
+      row("свободно", num(vb.free, 0) + " ₽"), row("в игре", num(vb.locked, 0) + " ₽")]),
+    card("Прогресс", pc(vb.progress), [
+      `<div class="bar"><div style="width:${Math.min(100, (vb.progress||0)*100)}%"></div></div>`,
+      row("ставок рассчитано", vb.settled), row("в ожидании", vb.pending)]),
+    card("P/L банка", (vb.pnl >= 0 ? "+" : "") + num(vb.pnl, 0) + " ₽", [
+      row("оборот", num(vb.turnover, 0) + " ₽"), row("ROI", pc(vb.roi), cls(vb.roi))]),
+  ].join("");
+  document.getElementById("journals").innerHTML =
+    journalCard("⚽ Футбол", d.football) + journalCard("🏒 NHL", d.nhl) + journalCard("🏀 NBA", d.nba);
+  const p = d.picks || {};
+  document.getElementById("picks").innerHTML = err(p) || (p.n ? [
+    card("Всего рассчитано", p.n, [row("зашло", pc(p.hit)), row("обещали", pc(p.expected)),
+      row("ROI", pc(p.roi), cls(p.roi)), row("Brier", num(p.brier, 4))]),
+    card("По видам спорта", "", Object.entries(p.by_sport || {}).map(([k, v]) =>
+      row(k, `${v.n} шт · ${pc(v.hit)} при ${pc(v.expected)}`))),
+  ].join("") : "пусто — советы ещё не рассчитывались");
+  const rg = (d.roles || {}).golden || [], ra = (d.roles || {}).anti || [];
+  const roleRow = r => `<tr><td>${r.team}</td><td>${r.slot}</td><td>${pc(r.hit)}</td><td class="muted">${r.n || "ручн."}</td></tr>`;
+  document.getElementById("roles-golden").innerHTML = `<div class="muted">🟢 золотые слоты (${rg.length})</div><table>${rg.map(roleRow).join("") || "—"}</table>`;
+  document.getElementById("roles-anti").innerHTML = `<div class="muted">🔴 анти-слоты (${ra.length})</div><table>${ra.map(roleRow).join("") || "—"}</table>`;
+  const c = d.calibration;
+  document.getElementById("calibration").innerHTML = err(c) || (c.reliability && c.reliability.length
+    ? `<table><tr><th>корзина</th><th>обещали → зашло</th><th>n</th></tr>${c.reliability
+        .map(([b, n, ps, w]) => `<tr><td>${b*100}%–${b*100+10}%</td><td>${pc(ps)} → ${pc(w)}</td><td>${n}</td></tr>`).join("")}</table>`
+    : "калибровка появится после 20+ матчей в корзине");
+  const b = d.blocked;
+  document.getElementById("blocked").innerHTML = err(b) || (b && Object.keys(b).length
+    ? `<table>${Object.entries(b).map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("")}</table>`
+    : "нет — все сегменты в игре");
+  const lab = d.lab || {};
+  document.getElementById("lab").textContent = lab.text || err(lab) || "пусто";
+}
+
+async function load() {
+  for (const id of ["vbank","journals","picks","calibration","blocked"])
+    document.getElementById(id).innerHTML = "…";
+  try {
+    const r = await fetch("/api/dashboard");
+    render(await r.json());
+  } catch (e) {
+    document.getElementById("journals").innerHTML = `<span class="err">${e}</span>`;
+  }
+}
+load();
+</script>
+</body>
+</html>

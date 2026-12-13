@@ -1163,7 +1163,6 @@ def build_parser() -> argparse.ArgumentParser:
                     help="нога в виде ключей: ml:home, totals:over:5.5, spreads:away:1.5, "
                          "reg1x2:draw, regdc:X2, regtot:under:4.5, team:home:over:2.5")
     sp.add_argument("--odds", type=float, default=None, help="кэф комбо у букмекера")
-    sp.add_argument("--bankroll", type=float, default=None)
     sp.set_defaults(func=cmd_sgp_us, sport="nhl")
 
     sp = sub.add_parser("sgp-nba", parents=[common],
@@ -1174,7 +1173,6 @@ def build_parser() -> argparse.ArgumentParser:
                     help="нога в виде ключей: ml:home, spreads:away:5.5, totals:over:220.5, "
                          "team:home:over:115.5")
     sp.add_argument("--odds", type=float, default=None, help="кэф комбо у букмекера")
-    sp.add_argument("--bankroll", type=float, default=None)
     sp.set_defaults(func=cmd_sgp_us, sport="nba")
 
     sp = sub.add_parser("nba-journal", parents=[common],

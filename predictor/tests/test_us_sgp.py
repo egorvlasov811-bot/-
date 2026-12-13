@@ -52,3 +52,14 @@ def test_sgp_rejects_single_leg():
     import pytest
     with pytest.raises(ValueError):
         us_sgp.nhl_sgp(M60, 0.5, [("ml", "home")])
+
+
+def test_cli_parser_builds():
+    """Регрессия: парсер CLI собирается со всеми подкомандами (sgp/nba-journal)."""
+    from footy.cli import build_parser
+    p = build_parser()
+    a = p.parse_args(["sgp-nhl", "Toronto", "Boston", "--pick", "ml:home",
+                      "--pick", "totals:over:5.5"])
+    assert a.sport == "nhl" and len(a.pick) == 2
+    b = p.parse_args(["nba-journal", "report"])
+    assert b.action == "report"
