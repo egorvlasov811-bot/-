@@ -197,6 +197,12 @@ class HockeyService:
         m = self.model().probs(g.home, g.away)
         v = HView(g, m)
         self.context(v)
+        try:
+            from . import context
+            v.context_lines = context.game_context(self.data.history(seasons_back=3),
+                                                   g.home, g.away, g.start)
+        except Exception:
+            v.context_lines = []
         e = self._line_for(g) if with_odds else None
         if e is None:
             v.warnings.append("линия ещё не выставлена (обычно появляется за сутки) — "
@@ -394,6 +400,8 @@ def render(v: HView) -> str:
     gl = goalie_lines(v)
     if gl:
         lines += [""] + gl
+    for cl in getattr(v, "context_lines", []) or []:
+        lines.append(cl)
     per_book = getattr(v, "per_book", {}) or {}
 
     def where(b):

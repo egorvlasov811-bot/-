@@ -218,6 +218,13 @@ class BasketballService:
         m["total"] += GAMMA * (xh + xa)
         m["p_home"] = bb._phi(m["margin"] / m["sigma"])
         v = BView(g, m, absent=(ah, aa), b2b=(bh, ba))
+        try:
+            from . import context
+            v.context_lines = context.game_context(self._games or [],
+                                                   g.home, g.away, g.start,
+                                                   win_pts=1, draw_pts=0)
+        except Exception:
+            v.context_lines = []
         e = self._line_for(g) if with_odds else None
         if e is None:
             v.warnings.append("линия ещё не выставлена — пока только модель, ставку не "
@@ -354,6 +361,8 @@ def render(v: BView) -> str:
         extra.append(f"😴 Вчера играли: {', '.join(_esc(x) for x in b2b)}")
     if extra:
         lines += [""] + extra
+    for cl in getattr(v, "context_lines", []) or []:
+        lines.append(cl)
     lines += ["", st.DIV] + bet_verdict(v) + [st.DIV]
     from .us_ru import lines as ru_lines
     lines += ru_lines(v)

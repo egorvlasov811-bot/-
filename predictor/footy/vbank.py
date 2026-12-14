@@ -122,6 +122,10 @@ def record_football(d: dict, db=None) -> int:
     """Кандидаты из разбора матча + решение по ставкам. Возвращает число новых ставок."""
     if not enabled() or not d.get("kickoff"):
         return 0
+    if os.environ.get("FOOTY_CL_ONLY"):
+        comp = (d.get("competition") or "").lower()
+        if "лига чемпионов" not in comp and "champions" not in comp:
+            return 0            # футбол вне ЛЧ в песочницу не берём
     from . import picks
     from .cards import card_picks, bet_name, _ru_best, consensus
     from .service import _agrees
