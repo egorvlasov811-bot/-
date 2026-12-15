@@ -150,7 +150,10 @@ def _selections(db) -> List[dict]:
                 continue
             taken = datetime.fromisoformat(live[0]["taken_at"].replace("Z", "+00:00"))
             age = max(0, int((now - taken).total_seconds() // 60))
-            main = max(live, key=lambda r: r["fair"])
+            # основной выбор — самый вероятный исход в рабочей зоне кэфа
+            # (1.20–2.50): сверху «железные» ноги с копеечной ценой не берём
+            pool = [r for r in live if r["ru"] and 1.2 <= r["ru"] <= 2.5]
+            main = max(pool or live, key=lambda r: r["fair"])
             ml = {r["side"]: r for r in rs if r["market"] == "ml" and r["fair"]}
             fav_side = max(ml, key=lambda s: ml[s]["fair"]) if ml else None
 

@@ -88,6 +88,8 @@ def test_selections_shadows_and_reasons(tmp_path):
     db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'team', 'home_over', '3.5', .70, 1.45, 1.40)")
     # рисковая — слабее по EV, чем value-нога
     db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'spreads', 'away', '+1.5', .50, 1.95, 1.95)")
+    # «железная» нога вне рабочей зоны (кэф 1.12): не должна стать основным выбором
+    db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'regdc', 'X2', '', .85, 1.12, 1.12)")
     db.commit()
     out = dashboard._selections(db)
     assert len(out) == 1
