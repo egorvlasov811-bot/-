@@ -168,6 +168,29 @@ def _selections(db) -> List[dict]:
     return out
 
 
+def _premium(db_path) -> dict:
+    """Премиум-контур: отдельный счёт, ноги от 80%, флэт 1% — «самое проходимое»."""
+    from . import vbank
+    db = vbank.connect(db_path)
+    st = vbank.premium_state(db)
+    settled = st["settled"]
+    won = sum(1 for c in settled if (c["result"] or 0) >= 1)
+    lost = sum(1 for c in settled if c["result"] == 0)
+    staked = sum(c["stake"] for c in settled)
+    pnl = sum((c["payout"] or 0) - c["stake"] for c in settled)
+    hist = []
+    for c in sorted(settled, key=lambda c: c["created_at"], reverse=True)[:10]:
+        legs = [dict(r) for r in db.execute(
+            "SELECT home, away, bet, price, prob FROM picks WHERE coupon_id=?", (c["id"],))]
+        hist.append({"legs": legs, "price": c["price"], "stake": c["stake"],
+                     "result": c["result"], "pnl": (c["payout"] or 0) - c["stake"]})
+    return {"bank": st["bank"], "start": vbank.PREMIUM_START,
+            "min_p": vbank.PREMIUM_MIN_P, "stake_pct": vbank.PREMIUM_STAKE,
+            "settled": len(settled), "pending": len(st["pending"]),
+            "w": won, "l": lost, "turnover": staked, "pnl": pnl,
+            "roi": pnl / staked if staked else None, "history": hist}
+
+
 def _markets_vb(db) -> dict:
     """Все время по рынкам и сторонам — закрытые ноги виртуальных билетов
     (песочница + банк). Одинары: P&L по stake ноги; экспрессы — отдельной
@@ -176,7 +199,8 @@ def _markets_vb(db) -> dict:
     legs = [dict(r) for r in db.execute(
         "SELECT p.*, c.stake AS c_stake, c.note AS c_kind FROM picks p "
         "JOIN coupons c ON c.id = p.coupon_id "
-        "WHERE p.source IN ('sandbox','bank') AND p.result IS NOT NULL AND p.price IS NOT NULL "
+        "WHERE p.source IN ('sandbox','bank') AND c.note != 'premium' "
+        "AND p.result IS NOT NULL AND p.price IS NOT NULL "
         "AND p.grp != ''").fetchall()]
     closed = [l for l in legs if l["result"] >= 0]     # −1 = не рассчитано → «аннулировано»
     agg: dict = {}
@@ -207,7 +231,8 @@ def _markets_vb(db) -> dict:
     # экспрессы целиком, одной строкой «экспресс»
     exps = [dict(r) for r in db.execute(
         "SELECT p.*, c.stake AS c_stake FROM picks p JOIN coupons c ON c.id = p.coupon_id "
-        "WHERE p.source IN ('sandbox','bank') AND p.result IS NOT NULL AND p.grp != '' "
+        "WHERE p.source IN ('sandbox','bank') AND c.note != 'premium' "
+        "AND p.result IS NOT NULL AND p.grp != '' "
         "AND p.coupon_id IN (SELECT coupon_id FROM picks WHERE source IN ('sandbox','bank') "
         "GROUP BY coupon_id HAVING COUNT(*) > 1)").fetchall()]
     by_c: dict = {}
@@ -240,8 +265,8 @@ def open_bets(db) -> List[dict]:
     rows = [dict(r) for r in db.execute(
         "SELECT p.sport, p.home, p.away, p.kickoff, p.bet, p.price, p.prob, p.stake, "
         "p.source, c.note AS kind FROM picks p JOIN coupons c ON c.id = p.coupon_id "
-        "WHERE p.source IN ('sandbox','bank') AND p.result IS NULL "
-        "ORDER BY p.kickoff").fetchall()]
+        "WHERE p.source IN ('sandbox','bank') AND c.note != 'premium' "
+        "AND p.result IS NULL ORDER BY p.kickoff").fetchall()]
     return rows
 
 
@@ -264,6 +289,7 @@ def collect(db_path: Optional[str] = None) -> dict:
     out["nba"] = _safe(lambda: bj.report(bdb))
 
     out["vbank"] = _safe(lambda: _vbank(path))
+    out["premium"] = _safe(lambda: _premium(path))
     out["my_sandbox"] = _safe(lambda: _my_sandbox(db))
     out["picks"] = _safe(lambda: _picks(db))
     out["markets"] = _safe(lambda: _markets(db))

@@ -21,13 +21,13 @@ def test_single_and_express_choice(tmp_path):
     _cand(db, "D", "ТБ (1.5)", 0.75, 1.37)     # +2.75% — в экспресс
     _cand(db, "E", "1X", 0.80, 1.28)           # +2.4% — в экспресс
     _cand(db, "F", "ТБ (1.5)", 0.82, 1.25)     # +2.5% — в экспресс (3 ноги ≈ +7.8%)
-    assert vbank.decide(db, NOW) == 3
+    assert vbank.decide(db, NOW) == 4
     cs = db.execute("SELECT note, stake, price FROM coupons WHERE source='bank'").fetchall()
     kinds = sorted(c["note"] for c in cs)
-    assert kinds == ["express", "single", "single"]
+    assert kinds == ["express", "premium", "single", "single"]      # премиум добавил двойник
     st = vbank.state(db)
     assert all(c["stake"] <= vbank.MAX_SHARE * vbank.START for c in cs)
-    assert st["locked"] == sum(c["stake"] for c in cs)
+    assert st["locked"] == sum(c["stake"] for c in cs if c["note"] != "premium")  # премиум — отдельный счёт
     assert vbank.decide(db, NOW) == 0                  # один матч — одна ставка
 
 
@@ -150,3 +150,42 @@ def test_us_ru_attach():
     assert us_ru.attach(v, "hockey", RB()) == 3
     assert [b.ru for b in bets] == [1.9, 1.7, 1.45]
     assert "✅ Победа A (с ОТ) — Пари 1.90" in "\n".join(us_ru.lines(v))
+
+
+def _pcand(db, home, away, padj, price, sport="hockey", day="2026-12-16", conf=True):
+    import json as j
+    db.execute("INSERT INTO vbank_cands (day, kickoff, competition, home, away, bet, grp, "
+               "sport, prob, padj, price, book, ev, ref, ts) VALUES (?,?,?,?,?,?,?,?,?,?,?,"
+               "'pari', 0.05, ?, '2026-12-15T00:00:00+00:00')",
+               (day, day + "T20:00:00Z", sport.upper(), home, away, f"ставка {home}",
+                "team", sport, padj, padj, price,
+                j.dumps({"k": "us", "conf": conf})))
+    db.commit()
+
+
+def test_premium_picks_double_from_high_prob_legs(tmp_path):
+    """Премиум: ноги от 80% → двойник из двух лучших разных матчей, флэт 1%."""
+    from footy import vbank
+    db = vbank.connect(str(tmp_path / "v.db"))
+    _pcand(db, "H1", "A1", 0.85, 1.25)
+    _pcand(db, "H2", "A2", 0.82, 1.28)
+    _pcand(db, "H3", "A3", 0.60, 2.10)            # ниже 80% — не берём
+    now = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
+    assert vbank.premium_decide(db, now) == 1
+    st = vbank.premium_state(db)
+    assert len(st["pending"]) == 1 and st["pending"][0]["stake"] == 100.0   # флэт 1% от 10 000
+    n_legs = db.execute("SELECT COUNT(*) FROM picks WHERE source='bank' AND status='PREMIUM'").fetchone()[0]
+    assert n_legs == 2                                                # двойник
+    assert vbank.premium_decide(db, now) == 0     # на матчи уже есть премиум-ставки
+    # основной банк премиум не трогает
+    assert vbank.state(db)["bank"] == vbank.START
+
+
+def test_premium_single_when_only_one_leg(tmp_path):
+    from footy import vbank
+    db = vbank.connect(str(tmp_path / "v.db"))
+    _pcand(db, "H1", "A1", 0.90, 1.20)
+    now = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
+    assert vbank.premium_decide(db, now) == 1
+    n_legs = db.execute("SELECT COUNT(*) FROM picks WHERE source='bank' AND status='PREMIUM'").fetchone()[0]
+    assert n_legs == 1                                                # одинар

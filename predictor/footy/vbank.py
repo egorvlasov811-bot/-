@@ -35,6 +35,9 @@ EXPRESS_EV = 0.06
 PRIOR = 15.0                 # сглаживание обучения: столько «ожидаемых» заходов
 P_LO, P_HI = 0.45, 0.90
 REPORT_DAYS = (0, 3)         # пн, чт
+PREMIUM_START = 10000.0      # премиум-контур: отдельный счёт, ноги от 80%
+PREMIUM_MIN_P = 0.80
+PREMIUM_STAKE = 0.01         # флэт 1% от премиум-банка
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS vbank_cands (
@@ -136,7 +139,7 @@ def _upsert_cand(db, row, src: str) -> None:
 
 # ------------------------------------------------------------------ банк
 def state(db) -> dict:
-    cs = db.execute("SELECT * FROM coupons WHERE source='bank'").fetchall()
+    cs = db.execute("SELECT * FROM coupons WHERE source='bank' AND note != 'premium'").fetchall()
     settled = [c for c in cs if c["result"] is not None]
     pending = [c for c in cs if c["result"] is None]
     bank = START + sum((c["payout"] or 0) - c["stake"] for c in settled)
@@ -345,7 +348,65 @@ def decide(db, now: Optional[datetime] = None, sport: Optional[str] = None) -> i
                 _place(db, legs, s, "express")
                 free -= s
                 n += 1
+    if sport is None:
+        n += premium_decide(db, now)
     return n
+
+
+# ------------------------------------------------------------------ премиум
+def premium_state(db) -> dict:
+    """Отдельный счёт премиум-контура (ноги от 80%, флэт 1%)."""
+    cs = db.execute("SELECT * FROM coupons WHERE source='bank' AND note='premium'").fetchall()
+    settled = [c for c in cs if c["result"] is not None]
+    pending = [c for c in cs if c["result"] is None]
+    bank = PREMIUM_START + sum((c["payout"] or 0) - c["stake"] for c in settled)
+    return {"bank": bank, "settled": settled, "pending": pending}
+
+
+def _premium_bet_exists(db, home: str, away: str, day: str) -> bool:
+    return db.execute(
+        "SELECT 1 FROM picks p JOIN coupons c ON c.id = p.coupon_id "
+        "WHERE c.note='premium' AND p.home=? AND p.away=? AND substr(p.kickoff,1,10)=?",
+        (home, away, day)).fetchone() is not None
+
+
+def premium_decide(db, now: Optional[datetime] = None) -> int:
+    """Премиум: самое проходимое — ноги padj ≥ 80% по цене не ниже честной.
+    Двойник из двух лучших ног разных матчей (если комбо не в минус),
+    иначе одинар лучшей ноги."""
+    from .value import min_price
+    now = now or _now()
+    st = premium_state(db)
+    if st["bank"] < MIN_STAKE:
+        return 0
+    rows = [dict(r) for r in db.execute(
+        "SELECT * FROM vbank_cands WHERE kickoff > ? AND padj >= ? AND price IS NOT NULL",
+        (now.isoformat(), PREMIUM_MIN_P)).fetchall()]
+    best: Dict[tuple, dict] = {}
+    for c in rows:
+        if c["price"] < min_price(c["padj"]):     # без минуса против честной цены
+            continue
+        if (c.get("sport") or "football") == "hockey" and not goalies_ok(c):
+            continue
+        if _premium_bet_exists(db, c["home"], c["away"], c["day"]):
+            continue
+        k = (c["day"], c["home"], c["away"])
+        if k not in best or c["padj"] > best[k]["padj"]:
+            best[k] = c
+    legs = sorted(best.values(), key=lambda c: -c["padj"])[:2]
+    if not legs:
+        return 0
+    stake = float(int(st["bank"] * PREMIUM_STAKE // 10 * 10))
+    if stake < MIN_STAKE:
+        return 0
+    if len(legs) == 2:
+        p = legs[0]["padj"] * legs[1]["padj"]
+        price = round(legs[0]["price"] * legs[1]["price"], 3)
+        if p * price - 1 >= 0:
+            _place(db, legs, stake, "premium")
+            return 1
+    _place(db, [legs[0]], stake, "premium")
+    return 1
 
 
 # ------------------------------------------------------------------ отчёт

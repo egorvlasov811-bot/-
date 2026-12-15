@@ -217,3 +217,49 @@ def test_advice_maps_archive_picks_to_line(env):
     assert a["key"] == "totals.2.5.over" and a["verdict"] == "✅ ставь" and a["ok"]
     h = adv[det["id"]][0]
     assert h["key"] == "reg.spreads.away.-1.5" and h["verdict"].startswith("⏳ ждём от") and not h["ok"]
+
+
+class CountingRB(RB):
+    def __init__(self):
+        super().__init__()
+        self.loads = 0
+
+    def events(self, book):
+        self.loads += 1
+        return super().events(book)
+
+    def us_events(self, book, sport):
+        self.loads += 1
+        return super().us_events(book, sport)
+
+
+def test_catalog_snapshots_on_schedule_not_ttl():
+    """Снимки: первый запрос, 20:00 МСК, за час до старта — не чаще."""
+    from footy import sandbox as _sb
+    ko = datetime(2026, 12, 15, 19, 0, tzinfo=timezone.utc)      # 22:00 МСК
+
+    class FixedRB(CountingRB):
+        def events(self, book):
+            self.loads += 1
+            return [RuEvent("Арсенал", "Челси", ko, "Англия. Премьер-Лига. Сезон 26/27",
+                            {"1x2": {"home": 2.0, "draw": 3.5, "away": 3.8}})]
+
+    rb = FixedRB()
+    cat = _sb.Catalog(rb, clock=lambda: 0)
+    SNAP = 3                                # один снимок = events + us_events×2
+
+    def tick(t):
+        before = rb.loads
+        cat.events(t)
+        return rb.loads - before
+
+    noon = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)     # 15:00 МСК
+    assert tick(noon) == SNAP                                     # первый снимок
+    assert tick(noon + timedelta(minutes=1)) == 0                 # обычные запросы не дёргают
+    assert tick(noon + timedelta(hours=2)) == 0
+    evening = datetime(2026, 12, 15, 17, 5, tzinfo=timezone.utc)  # 20:05 МСК
+    assert tick(evening) == SNAP                                  # вечерний снимок
+    assert tick(evening + timedelta(minutes=30)) == 0             # второй за день не нужен
+    pre = ko - timedelta(minutes=60)                              # за час до старта
+    assert tick(pre) == SNAP
+    assert tick(pre + timedelta(minutes=2)) == 0                  # свежее 5 мин — без повтора

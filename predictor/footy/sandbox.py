@@ -18,7 +18,7 @@ import hashlib
 import os
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Dict, List, Optional, Sequence
 
 from . import picks
@@ -249,25 +249,57 @@ def main_odds(ev: dict) -> List[Optional[float]]:
 
 
 class Catalog:
-    """События песочницы из линии Пари (кэш в памяти на ttl секунд)."""
+    """События песочницы из линии Пари. Снимки по расписанию (не чаще):
+    вечерний в 20:00 МСК раз в день + за час до старта каждой игры."""
+
+    SNAP_TZ = timezone(timedelta(hours=3))     # Europe/Moscow
+    EVENING = (20, 0)
+    PRE_START = timedelta(minutes=60)          # окно обновления перед стартом
+    PRE_WINDOW = timedelta(minutes=10)
+    FRESH = timedelta(minutes=5)               # повторно не дёргаем внутри окна
 
     def __init__(self, rubooks=None, ttl: float = 60, clock=time.time):
         if rubooks is None:
             from .data.rubk import RuBooks
             rubooks = RuBooks(books=BOOK)
         self.rb, self.ttl, self.clock = rubooks, ttl, clock
-        self._at, self._evs = -1e18, {}
+        self._evs: Dict[str, dict] = {}
+        self._snap_at: Optional[datetime] = None
+        self._evening_day: Optional[date] = None
         self._lock = threading.Lock()
 
     def events(self, now: Optional[datetime] = None) -> Dict[str, dict]:
         with self._lock:
-            if self.clock() - self._at > self.ttl:
+            if self._due(now):
                 self._evs = self._load()
-                self._at = self.clock()
+                taken = now or datetime.now(timezone.utc)
+                self._snap_at = taken
+                local = taken.astimezone(self.SNAP_TZ)
+                if (local.hour, local.minute) >= self.EVENING:
+                    self._evening_day = local.date()
             evs = self._evs
         now = now or datetime.now(timezone.utc)
         until = now + timedelta(days=HORIZON_D)
         return {k: e for k, e in evs.items() if now < e["start_dt"] <= until}
+
+    def _due(self, now: Optional[datetime]) -> bool:
+        """Снимок нужен, если: каталог пуст · не делали сегодняшний вечерний ·
+        ближайшая игра стартует примерно через час, а снимок старше 5 мин."""
+        if not self._evs:
+            return True
+        now = now or datetime.now(timezone.utc)
+        local = now.astimezone(self.SNAP_TZ)
+        today_20 = local.replace(hour=self.EVENING[0], minute=self.EVENING[1],
+                                 second=0, microsecond=0)
+        if local >= today_20 and self._evening_day != local.date():
+            return True
+        if self._snap_at is None or now - self._snap_at > self.FRESH:
+            for e in self._evs.values():
+                to_start = e["start_dt"] - now
+                if self.PRE_START - self.PRE_WINDOW <= to_start \
+                        <= self.PRE_START + self.PRE_WINDOW:
+                    return True
+        return False
 
     def _load(self) -> Dict[str, dict]:
         out = {}

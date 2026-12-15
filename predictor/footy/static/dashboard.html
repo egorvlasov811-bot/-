@@ -79,6 +79,9 @@
 <p style="margin:6px 0 0"><a class="btn" href="http://127.0.0.1:8060" target="_blank">🎰 Открыть песочницу — ставить здесь</a></p>
 <div class="grid" id="vbank"></div>
 <div class="grid" id="mysb"></div>
+<h2 style="margin-top:18px">🏆 Премиум <span class="desc">отдельный счёт — самое проходимое: ноги с шансом ≥ 80% по цене не ниже честной; двойник из двух лучших ног разных матчей, иначе одинар; флэт 1% премиум-банка</span></h2>
+<div class="grid" id="premium"></div>
+<div class="card" style="margin-top:10px"><div class="muted">История премиума (последние расчёты)</div><div id="premium-hist" style="margin-top:6px"></div></div>
 </div>
 
 <!-- ===================== ВСЕ ВРЕМЯ ПО РЫНКАМ ===================== -->
@@ -222,6 +225,26 @@ function render(d) {
     card("По статусам", "", Object.entries(ms.by_status || {}).map(([k, v]) =>
       row(k, `${v.n} шт · оборот ${num(v.stake, 0)} · выплачено ${num(v.payout, 0)}`))),
   ].join("") : card("Моя песочница", "—", ["<div class='muted'>счёт появится после первой ставки на странице песочницы</div>"]));
+  // премиум
+  const pr = d.premium || {};
+  document.getElementById("premium").innerHTML = err(pr) || [
+    card("🏆 Премиум-банк", num(pr.bank, 0) + " ₽", [
+      row("старт", num(pr.start, 0) + " ₽"),
+      row("ноги от", (pr.min_p * 100) + "% · флэт " + (pr.stake_pct * 100) + "%"),
+      row("в игре", pr.pending + " ставок")]),
+    card("Премиум P/L", (pr.pnl >= 0 ? "+" : "") + num(pr.pnl, 0) + " ₽", [
+      row("расчётов", (pr.w || 0) + "–" + (pr.l || 0)),
+      row("оборот", num(pr.turnover, 0) + " ₽"),
+      row("ROI", pc(pr.roi), cls(pr.roi))]),
+  ].join("");
+  const ph = pr.history || [];
+  document.getElementById("premium-hist").innerHTML = ph.length ? ph.map(h => {
+    const mark = h.result >= 1 ? "✅" : h.result == 0.5 ? "↩️" : "❌";
+    const legs = h.legs.map(l => `${l.home} — ${l.away} · ${l.bet}`).join(" <b>+</b> ");
+    return `<div class="open-bet"><span>${mark} ${h.legs.length > 1 ? "двойник" : "одинар"} · ${legs}
+        <span class="muted">· кф ${num(h.price)}</span></span>
+      <span class="price ${cls(h.pnl)}">${h.pnl >= 0 ? "+" : ""}${num(h.pnl, 0)} ₽</span></div>`;
+  }).join("") : "<span class='muted'>расчётов пока нет — премиум ставит на ближайших прогонах</span>";
   // все время по рынкам (виртуальные билеты)
   const MV = d.markets_vb || {};
   document.getElementById("mv-closed").textContent = (MV.closed ?? 0) + " закрыто";
@@ -272,7 +295,7 @@ function render(d) {
 }
 
 async function load() {
-  for (const id of ["vbank","mysb","journals","picks","calibration","selections","openbets","markets"])
+  for (const id of ["vbank","mysb","premium","journals","picks","calibration","selections","openbets","markets"])
     document.getElementById(id).innerHTML = "…";
   try {
     const r = await fetch("/api/dashboard");
