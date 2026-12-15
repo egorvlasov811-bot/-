@@ -6,9 +6,9 @@ def test_collect_returns_all_blocks(tmp_path):
     for key in ("football", "nhl", "nba", "vbank", "picks", "lab", "blocked",
                 "roles", "calibration"):
         assert key in d, key
-    assert d["vbank"]["bank"] == d["vbank"]["start"] == 5000.0
+    assert d["vbank"]["bank"] == d["vbank"]["start"] == 10000.0
     assert d["vbank"]["target"] == 100000.0
-    assert d["vbank"]["progress"] == 0.05
+    assert d["vbank"]["progress"] == 0.1
     # пустые журналы — без ошибок, просто нули
     assert d["nba"]["matches"] == 0 and d["nhl"]["matches"] == 0
     # роли читаются из конфига даже без базы

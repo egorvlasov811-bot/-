@@ -1,4 +1,4 @@
-"""Виртуальный банк footy: 5 000 → 100 000 без денег, ставки на выбор бота.
+"""Виртуальный банк footy: 10 000 → 100 000 без денег, ставки на выбор бота.
 
 Как ставит (на каждом разборе матча с линией российских контор — карточка,
 сборка дня, дайджест; лишних кредитов не тратит):
@@ -25,7 +25,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
 
-START = 5000.0
+START = 10000.0
 TARGET = 100000.0
 KELLY = 0.25
 MAX_SHARE = 0.05
