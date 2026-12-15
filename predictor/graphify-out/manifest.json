@@ -1,0 +1,951 @@
+{
+  "deploy/deploy.sh": {
+    "mtime": 1792926089.5557497,
+    "seen": 1797349328.9010549,
+    "ast_hash": "0b84d93adac159701263f359a21b831b",
+    "semantic_hash": "0b84d93adac159701263f359a21b831b"
+  },
+  "deploy/pull_backup.sh": {
+    "mtime": 1792827931.9021976,
+    "seen": 1797349328.901083,
+    "ast_hash": "e3fac144ca8b4e06c1e64a180993d1d2",
+    "semantic_hash": "e3fac144ca8b4e06c1e64a180993d1d2"
+  },
+  "examples/acca_slate.json": {
+    "mtime": 1791988500.1105387,
+    "seen": 1797349328.901103,
+    "ast_hash": "3e0825010b69477147e3d0b088d55733",
+    "semantic_hash": "3e0825010b69477147e3d0b088d55733",
+    "ast_empty": true
+  },
+  "examples/history_demo.json": {
+    "mtime": 1791987657.8828228,
+    "seen": 1797349328.9011042,
+    "ast_hash": "d7a846d3ac82ac859255df9426ee9d9e",
+    "semantic_hash": "d7a846d3ac82ac859255df9426ee9d9e",
+    "ast_empty": true
+  },
+  "examples/match_rma_mci.json": {
+    "mtime": 1791987657.8831801,
+    "seen": 1797349328.901105,
+    "ast_hash": "cad3fe269f40287b8af576a4762496c1",
+    "semantic_hash": "cad3fe269f40287b8af576a4762496c1",
+    "ast_empty": true
+  },
+  "examples/odds.json": {
+    "mtime": 1791987657.8833437,
+    "seen": 1797349328.901105,
+    "ast_hash": "64839f3ec29701d002569963c331d677",
+    "semantic_hash": "64839f3ec29701d002569963c331d677",
+    "ast_empty": true
+  },
+  "examples/round_odds.json": {
+    "mtime": 1791987657.8834739,
+    "seen": 1797349328.9011059,
+    "ast_hash": "d9d42b17232133551ae0468ce483320c",
+    "semantic_hash": "d9d42b17232133551ae0468ce483320c",
+    "ast_empty": true
+  },
+  "footy/__init__.py": {
+    "mtime": 1791987657.883678,
+    "seen": 1797349328.9011068,
+    "ast_hash": "ef14e26c28b166e67b86004843d39ab7",
+    "semantic_hash": "ef14e26c28b166e67b86004843d39ab7"
+  },
+  "footy/__main__.py": {
+    "mtime": 1791987657.883797,
+    "seen": 1797349328.9011269,
+    "ast_hash": "3a7af0b9c2d88b6e1527b7a273baef84",
+    "semantic_hash": "3a7af0b9c2d88b6e1527b7a273baef84"
+  },
+  "footy/accumulator.py": {
+    "mtime": 1791989114.8510077,
+    "seen": 1797349328.901144,
+    "ast_hash": "34abcd4439fa34c27be16447067c073e",
+    "semantic_hash": "34abcd4439fa34c27be16447067c073e"
+  },
+  "footy/alerts.py": {
+    "mtime": 1792323998.2522583,
+    "seen": 1797349328.901161,
+    "ast_hash": "ed5795b87da82d16699bad802d9348c3",
+    "semantic_hash": "ed5795b87da82d16699bad802d9348c3"
+  },
+  "footy/analysis.py": {
+    "mtime": 1792936647.9317982,
+    "seen": 1797349328.9011788,
+    "ast_hash": "2983095ecbd2491f3b2983c7f1f901e9",
+    "semantic_hash": "2983095ecbd2491f3b2983c7f1f901e9"
+  },
+  "footy/backtest.py": {
+    "mtime": 1792145093.550613,
+    "seen": 1797349328.901196,
+    "ast_hash": "32475493a417182e7de1632f8892bfaf",
+    "semantic_hash": "32475493a417182e7de1632f8892bfaf"
+  },
+  "footy/backup.py": {
+    "mtime": 1792827855.0764549,
+    "seen": 1797349328.901213,
+    "ast_hash": "4951093003d0f612732de30d5b482a69",
+    "semantic_hash": "4951093003d0f612732de30d5b482a69"
+  },
+  "footy/basketball.py": {
+    "mtime": 1797158628.5255287,
+    "seen": 1797349328.90123,
+    "ast_hash": "141923f11c9e610f9cce400c61e7247e",
+    "semantic_hash": "141923f11c9e610f9cce400c61e7247e"
+  },
+  "footy/basketball_journal.py": {
+    "mtime": 1797158696.0777712,
+    "seen": 1797349328.901247,
+    "ast_hash": "eb4caf15360d3c2695713359ebdb61d9",
+    "semantic_hash": "eb4caf15360d3c2695713359ebdb61d9"
+  },
+  "footy/basketball_service.py": {
+    "mtime": 1797322465.171211,
+    "seen": 1797349328.901264,
+    "ast_hash": "09978494974f5e1cf20b414eb6b5ab7f",
+    "semantic_hash": "09978494974f5e1cf20b414eb6b5ab7f"
+  },
+  "footy/calibrate.py": {
+    "mtime": 1792144282.3726587,
+    "seen": 1797349328.901281,
+    "ast_hash": "307db65e6952c9b969bff990b656e358",
+    "semantic_hash": "307db65e6952c9b969bff990b656e358"
+  },
+  "footy/cards.py": {
+    "mtime": 1793275801.598771,
+    "seen": 1797349328.9012969,
+    "ast_hash": "9ef8f6c8e54ec4bd595fa94a6a18e5ad",
+    "semantic_hash": "9ef8f6c8e54ec4bd595fa94a6a18e5ad"
+  },
+  "footy/cli.py": {
+    "mtime": 1797172739.762007,
+    "seen": 1797349328.901314,
+    "ast_hash": "d0ef1e3ac2176c9f95f5e8ad10c4c902",
+    "semantic_hash": "d0ef1e3ac2176c9f95f5e8ad10c4c902"
+  },
+  "footy/combos.py": {
+    "mtime": 1792751725.306741,
+    "seen": 1797349328.90133,
+    "ast_hash": "8c4e65ed45263a11c65bf336faa01edd",
+    "semantic_hash": "8c4e65ed45263a11c65bf336faa01edd"
+  },
+  "footy/context.py": {
+    "mtime": 1797242463.7587457,
+    "seen": 1797349328.9013472,
+    "ast_hash": "1faa5ec06ada5fa34df50962c6eb6b2e",
+    "semantic_hash": "1faa5ec06ada5fa34df50962c6eb6b2e"
+  },
+  "footy/coupon.py": {
+    "mtime": 1793275633.7346215,
+    "seen": 1797349328.901363,
+    "ast_hash": "72991953af12ee8d34a754b0b52f5ffd",
+    "semantic_hash": "72991953af12ee8d34a754b0b52f5ffd"
+  },
+  "footy/dashboard.py": {
+    "mtime": 1797348198.4674497,
+    "seen": 1797349328.901379,
+    "ast_hash": "7ace248214829e634e2f02bcfe275170",
+    "semantic_hash": "7ace248214829e634e2f02bcfe275170"
+  },
+  "footy/data/__init__.py": {
+    "mtime": 1792144552.835253,
+    "seen": 1797349328.9013948,
+    "ast_hash": "46994726ce3dc6b68fda87d32c73d4a5",
+    "semantic_hash": "46994726ce3dc6b68fda87d32c73d4a5"
+  },
+  "footy/data/apifootball.py": {
+    "mtime": 1791989511.575033,
+    "seen": 1797349328.901414,
+    "ast_hash": "769fcdb0f6c765facf1cccde8e89cccc",
+    "semantic_hash": "769fcdb0f6c765facf1cccde8e89cccc"
+  },
+  "footy/data/base.py": {
+    "mtime": 1791989630.1736956,
+    "seen": 1797349328.901433,
+    "ast_hash": "9551b94fc7e5c69c08e872f96ec0b8c2",
+    "semantic_hash": "9551b94fc7e5c69c08e872f96ec0b8c2"
+  },
+  "footy/data/clubelo.py": {
+    "mtime": 1792500113.740391,
+    "seen": 1797349328.901451,
+    "ast_hash": "fe0bb7107d326903a4a2243dad946e1e",
+    "semantic_hash": "fe0bb7107d326903a4a2243dad946e1e"
+  },
+  "footy/data/espn_lineups.py": {
+    "mtime": 1793275544.3018184,
+    "seen": 1797349328.901469,
+    "ast_hash": "48f31879fcb1837035fdbe3197ccc992",
+    "semantic_hash": "48f31879fcb1837035fdbe3197ccc992"
+  },
+  "footy/data/footballdata.py": {
+    "mtime": 1792147295.4353824,
+    "seen": 1797349328.901487,
+    "ast_hash": "f23ee506fe03e29da8de32444171a243",
+    "semantic_hash": "f23ee506fe03e29da8de32444171a243"
+  },
+  "footy/data/fpl.py": {
+    "mtime": 1792147545.431863,
+    "seen": 1797349328.901505,
+    "ast_hash": "9991219bc8a4b98bd5692910c7cca9e5",
+    "semantic_hash": "9991219bc8a4b98bd5692910c7cca9e5"
+  },
+  "footy/data/goalies.py": {
+    "mtime": 1792667714.3537006,
+    "seen": 1797349328.9015229,
+    "ast_hash": "08b4df65d12c348cabbf4483e9ff5e4b",
+    "semantic_hash": "08b4df65d12c348cabbf4483e9ff5e4b"
+  },
+  "footy/data/history.py": {
+    "mtime": 1792756284.2826822,
+    "seen": 1797349328.9015412,
+    "ast_hash": "fb0379f0625a9e1e85bb434ddb1205fa",
+    "semantic_hash": "fb0379f0625a9e1e85bb434ddb1205fa"
+  },
+  "footy/data/http.py": {
+    "mtime": 1792333904.8464231,
+    "seen": 1797349328.901559,
+    "ast_hash": "2f9abfac9ee084e66bfc9d9c5fdcf259",
+    "semantic_hash": "2f9abfac9ee084e66bfc9d9c5fdcf259"
+  },
+  "footy/data/lineups.py": {
+    "mtime": 1792938775.410702,
+    "seen": 1797349328.901576,
+    "ast_hash": "d08015a4107a53b093a8740f3f27eefe",
+    "semantic_hash": "d08015a4107a53b093a8740f3f27eefe"
+  },
+  "footy/data/moneypuck.py": {
+    "mtime": 1792667698.0193162,
+    "seen": 1797349328.9015942,
+    "ast_hash": "6e548c3fec002c7d38885808eb0cb022",
+    "semantic_hash": "6e548c3fec002c7d38885808eb0cb022"
+  },
+  "footy/data/nba.py": {
+    "mtime": 1792234695.0772529,
+    "seen": 1797349328.901612,
+    "ast_hash": "ffce043752c9aeb1e80b7d135d602a24",
+    "semantic_hash": "ffce043752c9aeb1e80b7d135d602a24"
+  },
+  "footy/data/nhl.py": {
+    "mtime": 1797331134.2209897,
+    "seen": 1797349328.90163,
+    "ast_hash": "f1de186acd79ec93f64b3aa2624bb82c",
+    "semantic_hash": "f1de186acd79ec93f64b3aa2624bb82c"
+  },
+  "footy/data/oddsapi.py": {
+    "mtime": 1792756284.2846491,
+    "seen": 1797349328.901647,
+    "ast_hash": "08cca38bc71f35f32755ee2e43493416",
+    "semantic_hash": "08cca38bc71f35f32755ee2e43493416"
+  },
+  "footy/data/results.py": {
+    "mtime": 1792827258.242956,
+    "seen": 1797349328.901665,
+    "ast_hash": "86209b17244fc47d2716cd5af14d21af",
+    "semantic_hash": "86209b17244fc47d2716cd5af14d21af"
+  },
+  "footy/data/rubk.py": {
+    "mtime": 1797324509.7820213,
+    "seen": 1797349328.9016829,
+    "ast_hash": "b5f539eab660cd4eb707efb5e3feef42",
+    "semantic_hash": "b5f539eab660cd4eb707efb5e3feef42"
+  },
+  "footy/data/rusnap.py": {
+    "mtime": 1792826238.7560658,
+    "seen": 1797349328.9017012,
+    "ast_hash": "8199188f85be09dc078630405d6e5a94",
+    "semantic_hash": "8199188f85be09dc078630405d6e5a94"
+  },
+  "footy/data/tipsources.py": {
+    "mtime": 1792153397.7185764,
+    "seen": 1797349328.901719,
+    "ast_hash": "1687c426c131f7b59aa3f05e4fcada58",
+    "semantic_hash": "1687c426c131f7b59aa3f05e4fcada58"
+  },
+  "footy/data/understat.py": {
+    "mtime": 1792147419.1165485,
+    "seen": 1797349328.901737,
+    "ast_hash": "5d10f2c6d712a11859db8a4cb8a44cfe",
+    "semantic_hash": "5d10f2c6d712a11859db8a4cb8a44cfe"
+  },
+  "footy/digest.py": {
+    "mtime": 1797157673.6061857,
+    "seen": 1797349328.9017549,
+    "ast_hash": "372b28d385bd6a2b5ad4ae9fe1dd4902",
+    "semantic_hash": "372b28d385bd6a2b5ad4ae9fe1dd4902"
+  },
+  "footy/euro.py": {
+    "mtime": 1792683885.7379856,
+    "seen": 1797349328.901771,
+    "ast_hash": "859714344db4feec6e92895a9ec722ab",
+    "semantic_hash": "859714344db4feec6e92895a9ec722ab"
+  },
+  "footy/examples_data.py": {
+    "mtime": 1791987657.8865361,
+    "seen": 1797349328.9017868,
+    "ast_hash": "96ac4eb28fa8de464450da9bf3aedd4c",
+    "semantic_hash": "96ac4eb28fa8de464450da9bf3aedd4c"
+  },
+  "footy/express.py": {
+    "mtime": 1792252921.4053216,
+    "seen": 1797349328.901804,
+    "ast_hash": "8fc16b1777dcee459556fbfeccaab42f",
+    "semantic_hash": "8fc16b1777dcee459556fbfeccaab42f"
+  },
+  "footy/form.py": {
+    "mtime": 1792683952.1189637,
+    "seen": 1797349328.90182,
+    "ast_hash": "fa689482a454a0663dd05e65a2941c0f",
+    "semantic_hash": "fa689482a454a0663dd05e65a2941c0f"
+  },
+  "footy/hockey.py": {
+    "mtime": 1792827731.2902558,
+    "seen": 1797349328.901836,
+    "ast_hash": "432d4b4603f5bf700514f69aaa2b6809",
+    "semantic_hash": "432d4b4603f5bf700514f69aaa2b6809"
+  },
+  "footy/hockey_journal.py": {
+    "mtime": 1797331182.2420354,
+    "seen": 1797349328.901854,
+    "ast_hash": "e1894e15fff3e84d7091fe1cedfc9758",
+    "semantic_hash": "e1894e15fff3e84d7091fe1cedfc9758"
+  },
+  "footy/hockey_service.py": {
+    "mtime": 1797324589.136842,
+    "seen": 1797349328.90187,
+    "ast_hash": "f5c96e0c7d2cf1a682dd7dbaecd4a5cd",
+    "semantic_hash": "f5c96e0c7d2cf1a682dd7dbaecd4a5cd"
+  },
+  "footy/import_archive.py": {
+    "mtime": 1797186746.5250034,
+    "seen": 1797349328.901886,
+    "ast_hash": "eb0a895182888867fd852c280d95cf54",
+    "semantic_hash": "eb0a895182888867fd852c280d95cf54"
+  },
+  "footy/journal.py": {
+    "mtime": 1792826238.7548542,
+    "seen": 1797349328.9019022,
+    "ast_hash": "58cab2fcf04b25b070305d5247ccc068",
+    "semantic_hash": "58cab2fcf04b25b070305d5247ccc068"
+  },
+  "footy/lineup_watch.py": {
+    "mtime": 1793275725.315088,
+    "seen": 1797349328.901918,
+    "ast_hash": "e85a87a039e1a89042b784fb6762eb5b",
+    "semantic_hash": "e85a87a039e1a89042b784fb6762eb5b"
+  },
+  "footy/manual_tips.py": {
+    "mtime": 1792756835.9209917,
+    "seen": 1797349328.9019341,
+    "ast_hash": "d4e5ae4c0850e0fd4fdbf85fced26a12",
+    "semantic_hash": "d4e5ae4c0850e0fd4fdbf85fced26a12"
+  },
+  "footy/market_model.py": {
+    "mtime": 1792149095.5582485,
+    "seen": 1797349328.90195,
+    "ast_hash": "b7d95eb2abdd7da9a9ab51c0d4c6d100",
+    "semantic_hash": "b7d95eb2abdd7da9a9ab51c0d4c6d100"
+  },
+  "footy/markets.py": {
+    "mtime": 1791987657.886816,
+    "seen": 1797349328.901966,
+    "ast_hash": "7a87349faf4c7ad654a0bca020e4e240",
+    "semantic_hash": "7a87349faf4c7ad654a0bca020e4e240"
+  },
+  "footy/match_recap.py": {
+    "mtime": 1793257734.9561481,
+    "seen": 1797349328.901982,
+    "ast_hash": "020f8c231bf7f391e45494161df696ee",
+    "semantic_hash": "020f8c231bf7f391e45494161df696ee"
+  },
+  "footy/miniapp.py": {
+    "mtime": 1797332084.2405853,
+    "seen": 1797349328.901998,
+    "ast_hash": "ec2b0025c31ff11760eb8513a583099a",
+    "semantic_hash": "ec2b0025c31ff11760eb8513a583099a"
+  },
+  "footy/motivation.py": {
+    "mtime": 1793275585.4537022,
+    "seen": 1797349328.902014,
+    "ast_hash": "92d97e5bff9d8a097b2c48f006dce7a8",
+    "semantic_hash": "92d97e5bff9d8a097b2c48f006dce7a8"
+  },
+  "footy/own_elo.py": {
+    "mtime": 1792756374.6208582,
+    "seen": 1797349328.90203,
+    "ast_hash": "6d1f4a1c0928d28174a426c25a73a2a4",
+    "semantic_hash": "6d1f4a1c0928d28174a426c25a73a2a4"
+  },
+  "footy/paper.py": {
+    "mtime": 1793187967.665312,
+    "seen": 1797349328.902046,
+    "ast_hash": "d28dc05d569c39e0112c5cc9628754fb",
+    "semantic_hash": "d28dc05d569c39e0112c5cc9628754fb"
+  },
+  "footy/pari_lag.py": {
+    "mtime": 1797323269.285992,
+    "seen": 1797349328.9020631,
+    "ast_hash": "66c12a9b12d01fbfbbc542f6fbe824d5",
+    "semantic_hash": "66c12a9b12d01fbfbbc542f6fbe824d5"
+  },
+  "footy/picks.py": {
+    "mtime": 1793275725.314732,
+    "seen": 1797349328.9020789,
+    "ast_hash": "3271284eeef02773a3f8e6687239eaac",
+    "semantic_hash": "3271284eeef02773a3f8e6687239eaac"
+  },
+  "footy/poisson.py": {
+    "mtime": 1791987657.8869653,
+    "seen": 1797349328.902095,
+    "ast_hash": "5e93550cf098797ba723949ec0141922",
+    "semantic_hash": "5e93550cf098797ba723949ec0141922"
+  },
+  "footy/profile.py": {
+    "mtime": 1792144282.3963358,
+    "seen": 1797349328.902111,
+    "ast_hash": "f88415629fce4af88081d8e9670d67d3",
+    "semantic_hash": "f88415629fce4af88081d8e9670d67d3"
+  },
+  "footy/profiles.py": {
+    "mtime": 1797322383.686429,
+    "seen": 1797349328.902127,
+    "ast_hash": "3c0a56d27bc7ab31cf98e1566fbd876e",
+    "semantic_hash": "3c0a56d27bc7ab31cf98e1566fbd876e"
+  },
+  "footy/props.py": {
+    "mtime": 1792682899.418885,
+    "seen": 1797349328.902142,
+    "ast_hash": "c0a07da8affca7baa9e716fdfc4195ae",
+    "semantic_hash": "c0a07da8affca7baa9e716fdfc4195ae"
+  },
+  "footy/ratings.py": {
+    "mtime": 1792252285.342003,
+    "seen": 1797349328.9021592,
+    "ast_hash": "e156eeb1f5a01899432109c94a84e6ac",
+    "semantic_hash": "e156eeb1f5a01899432109c94a84e6ac"
+  },
+  "footy/report.py": {
+    "mtime": 1792144641.0193703,
+    "seen": 1797349328.902174,
+    "ast_hash": "1bf4c5329bc2d63c53b219a8d7c8a483",
+    "semantic_hash": "1bf4c5329bc2d63c53b219a8d7c8a483"
+  },
+  "footy/review.py": {
+    "mtime": 1793275779.082191,
+    "seen": 1797349328.90219,
+    "ast_hash": "7408edb1e9fee6a7364a010db41b1347",
+    "semantic_hash": "7408edb1e9fee6a7364a010db41b1347"
+  },
+  "footy/roles.py": {
+    "mtime": 1797170192.8105752,
+    "seen": 1797349328.902206,
+    "ast_hash": "d8bc2c8b6e1233eeec1d3621d551b0c4",
+    "semantic_hash": "d8bc2c8b6e1233eeec1d3621d551b0c4"
+  },
+  "footy/round_analyzer.py": {
+    "mtime": 1792144552.834748,
+    "seen": 1797349328.9022222,
+    "ast_hash": "0d0c8c92b522e3715cffecf571c67c5c",
+    "semantic_hash": "0d0c8c92b522e3715cffecf571c67c5c"
+  },
+  "footy/ru_names.py": {
+    "mtime": 1792923458.3413064,
+    "seen": 1797349328.902238,
+    "ast_hash": "536a5fa09416b17f280a12926037bc74",
+    "semantic_hash": "536a5fa09416b17f280a12926037bc74"
+  },
+  "footy/sandbox.py": {
+    "mtime": 1797333006.0544047,
+    "seen": 1797349328.902254,
+    "ast_hash": "25b4cbf62f0eab46114eada70cfee83c",
+    "semantic_hash": "25b4cbf62f0eab46114eada70cfee83c"
+  },
+  "footy/service.py": {
+    "mtime": 1792938842.9001336,
+    "seen": 1797349328.9022698,
+    "ast_hash": "dcd52f6417738507e1aad5c66fa28a13",
+    "semantic_hash": "dcd52f6417738507e1aad5c66fa28a13"
+  },
+  "footy/sgp.py": {
+    "mtime": 1791989789.228433,
+    "seen": 1797349328.902285,
+    "ast_hash": "cb5fb8a7e9695e90a83381af017ef69b",
+    "semantic_hash": "cb5fb8a7e9695e90a83381af017ef69b"
+  },
+  "footy/style.py": {
+    "mtime": 1792251056.7482088,
+    "seen": 1797349328.9023008,
+    "ast_hash": "f10983833efa99d1780e57b0e10b6b79",
+    "semantic_hash": "f10983833efa99d1780e57b0e10b6b79"
+  },
+  "footy/teams.py": {
+    "mtime": 1792924193.39843,
+    "seen": 1797349328.902318,
+    "ast_hash": "355b170bef3a435d1d193570048678d8",
+    "semantic_hash": "355b170bef3a435d1d193570048678d8"
+  },
+  "footy/tgbot.py": {
+    "mtime": 1797157673.4031398,
+    "seen": 1797349328.902334,
+    "ast_hash": "664fdd3b045d0f2170dd5b3fc2fd6cf2",
+    "semantic_hash": "664fdd3b045d0f2170dd5b3fc2fd6cf2"
+  },
+  "footy/theory.py": {
+    "mtime": 1793275934.5679765,
+    "seen": 1797349328.9023502,
+    "ast_hash": "a2acb4c43d1a48d052511fac5e6c65f7",
+    "semantic_hash": "a2acb4c43d1a48d052511fac5e6c65f7"
+  },
+  "footy/tips_service.py": {
+    "mtime": 1792682899.419579,
+    "seen": 1797349328.9023669,
+    "ast_hash": "d2a8fe1d05ec4f1739457099f9cacd13",
+    "semantic_hash": "d2a8fe1d05ec4f1739457099f9cacd13"
+  },
+  "footy/tipsters.py": {
+    "mtime": 1792153397.7168524,
+    "seen": 1797349328.902389,
+    "ast_hash": "b91e8c4a170d5dc8f3d86d2ef66bc1d8",
+    "semantic_hash": "b91e8c4a170d5dc8f3d86d2ef66bc1d8"
+  },
+  "footy/tune.py": {
+    "mtime": 1792753932.5825331,
+    "seen": 1797349328.902407,
+    "ast_hash": "b38a61570caca0686a8a223815f71ad4",
+    "semantic_hash": "b38a61570caca0686a8a223815f71ad4"
+  },
+  "footy/us_ru.py": {
+    "mtime": 1797324509.7881417,
+    "seen": 1797349328.9024231,
+    "ast_hash": "7b7df7ee7c8c9994b39a4f5fd89ced72",
+    "semantic_hash": "7b7df7ee7c8c9994b39a4f5fd89ced72"
+  },
+  "footy/us_sgp.py": {
+    "mtime": 1797163005.5097983,
+    "seen": 1797349328.902441,
+    "ast_hash": "e5847c1cf00ad10bc67e241e028e5d3e",
+    "semantic_hash": "e5847c1cf00ad10bc67e241e028e5d3e"
+  },
+  "footy/value.py": {
+    "mtime": 1792250389.68694,
+    "seen": 1797349328.902457,
+    "ast_hash": "fbbd5fce6a4c85a75ac0cc44d83d4d0e",
+    "semantic_hash": "fbbd5fce6a4c85a75ac0cc44d83d4d0e"
+  },
+  "footy/vbank.py": {
+    "mtime": 1797348154.6484523,
+    "seen": 1797349328.902474,
+    "ast_hash": "93619f1b71e790d02c8f7fce59227554",
+    "semantic_hash": "93619f1b71e790d02c8f7fce59227554"
+  },
+  "footy/watch.py": {
+    "mtime": 1793275747.0321457,
+    "seen": 1797349328.9024918,
+    "ast_hash": "74db6d10d2631882c3d75c5797663cab",
+    "semantic_hash": "74db6d10d2631882c3d75c5797663cab"
+  },
+  "footy/web.py": {
+    "mtime": 1797170908.6636188,
+    "seen": 1797349328.9025111,
+    "ast_hash": "6bcbae5e2b2d12d0a04d407e42bdd0b4",
+    "semantic_hash": "6bcbae5e2b2d12d0a04d407e42bdd0b4"
+  },
+  "footy/weights.py": {
+    "mtime": 1792751862.1860716,
+    "seen": 1797349328.902528,
+    "ast_hash": "3d03aa2d15dba702c8e5e10d2bc9da4d",
+    "semantic_hash": "3d03aa2d15dba702c8e5e10d2bc9da4d"
+  },
+  "roles_config.json": {
+    "mtime": 1797163233.4492128,
+    "seen": 1797349328.9025438,
+    "ast_hash": "9c5c193cad754c5f2f6860ebf81977e7",
+    "semantic_hash": "9c5c193cad754c5f2f6860ebf81977e7",
+    "ast_empty": true
+  },
+  "run_daily.sh": {
+    "mtime": 1797242462.782216,
+    "seen": 1797349328.902545,
+    "ast_hash": "04573849615176689e2b04bb0ef78c94",
+    "semantic_hash": "04573849615176689e2b04bb0ef78c94"
+  },
+  "tests/conftest.py": {
+    "mtime": 1793268131.8781958,
+    "seen": 1797349328.90256,
+    "ast_hash": "afce869ce78711eca89196bc6bd869b3",
+    "semantic_hash": "afce869ce78711eca89196bc6bd869b3"
+  },
+  "tests/test_accumulator.py": {
+    "mtime": 1791989167.7313561,
+    "seen": 1797349328.902577,
+    "ast_hash": "1707bdacc9a516f83d9a897b80fe5a7c",
+    "semantic_hash": "1707bdacc9a516f83d9a897b80fe5a7c"
+  },
+  "tests/test_alerts.py": {
+    "mtime": 1793274912.0463433,
+    "seen": 1797349328.9025931,
+    "ast_hash": "6d7e571fc2dbfa3b43308e62e9839fa9",
+    "semantic_hash": "6d7e571fc2dbfa3b43308e62e9839fa9"
+  },
+  "tests/test_analysis.py": {
+    "mtime": 1791987657.8882253,
+    "seen": 1797349328.9026098,
+    "ast_hash": "092cc5eeac269823345686d97af883ac",
+    "semantic_hash": "092cc5eeac269823345686d97af883ac"
+  },
+  "tests/test_backtest.py": {
+    "mtime": 1791990050.138314,
+    "seen": 1797349328.902627,
+    "ast_hash": "6fd3518c4e5f83f75e2ba566af037a9d",
+    "semantic_hash": "6fd3518c4e5f83f75e2ba566af037a9d"
+  },
+  "tests/test_backup.py": {
+    "mtime": 1792827872.7456944,
+    "seen": 1797349328.902643,
+    "ast_hash": "484877006ccdaeead7a6be7d5c556395",
+    "semantic_hash": "484877006ccdaeead7a6be7d5c556395"
+  },
+  "tests/test_basketball.py": {
+    "mtime": 1797158725.8093736,
+    "seen": 1797349328.9026601,
+    "ast_hash": "bb7a507aaf136e50e2e36c7e63cd6463",
+    "semantic_hash": "bb7a507aaf136e50e2e36c7e63cd6463"
+  },
+  "tests/test_basketball_journal.py": {
+    "mtime": 1797158725.8181033,
+    "seen": 1797349328.902677,
+    "ast_hash": "f0a03d5271e5ef97026a947332e207b1",
+    "semantic_hash": "f0a03d5271e5ef97026a947332e207b1"
+  },
+  "tests/test_calibrate.py": {
+    "mtime": 1791988678.0488327,
+    "seen": 1797349328.902694,
+    "ast_hash": "3069730a1f563e08168b46dcdf653e56",
+    "semantic_hash": "3069730a1f563e08168b46dcdf653e56"
+  },
+  "tests/test_cards.py": {
+    "mtime": 1792829761.539434,
+    "seen": 1797349328.90271,
+    "ast_hash": "de359d70d524ae0e7d1f3a1e0bd5c07f",
+    "semantic_hash": "de359d70d524ae0e7d1f3a1e0bd5c07f"
+  },
+  "tests/test_clubelo.py": {
+    "mtime": 1792148231.3239472,
+    "seen": 1797349328.902727,
+    "ast_hash": "49b20670fcd5a1d08ad1cc38190e8b5a",
+    "semantic_hash": "49b20670fcd5a1d08ad1cc38190e8b5a"
+  },
+  "tests/test_combos.py": {
+    "mtime": 1792753424.9381018,
+    "seen": 1797349328.902743,
+    "ast_hash": "3cc2763b89d67916cfe45d6b3423f6e5",
+    "semantic_hash": "3cc2763b89d67916cfe45d6b3423f6e5"
+  },
+  "tests/test_context.py": {
+    "mtime": 1797242704.5540159,
+    "seen": 1797349328.9027588,
+    "ast_hash": "44cd15219d9b91ea937f4539c6287fc4",
+    "semantic_hash": "44cd15219d9b91ea937f4539c6287fc4"
+  },
+  "tests/test_coupon.py": {
+    "mtime": 1792590275.7816312,
+    "seen": 1797349328.902774,
+    "ast_hash": "76f303e21f1aeae2f810252ab3d0b619",
+    "semantic_hash": "76f303e21f1aeae2f810252ab3d0b619"
+  },
+  "tests/test_dashboard.py": {
+    "mtime": 1797332797.890409,
+    "seen": 1797349328.9027898,
+    "ast_hash": "7d0dba3427a0b7b42239974dabe543cc",
+    "semantic_hash": "7d0dba3427a0b7b42239974dabe543cc"
+  },
+  "tests/test_digest.py": {
+    "mtime": 1792323983.0026758,
+    "seen": 1797349328.902806,
+    "ast_hash": "2e39fa5cbd45cc84ac5c72a9498682a5",
+    "semantic_hash": "2e39fa5cbd45cc84ac5c72a9498682a5"
+  },
+  "tests/test_espn_lineups.py": {
+    "mtime": 1792938842.905635,
+    "seen": 1797349328.902821,
+    "ast_hash": "b234c5aecd578e5fa131bc746615452a",
+    "semantic_hash": "b234c5aecd578e5fa131bc746615452a"
+  },
+  "tests/test_express.py": {
+    "mtime": 1792252684.2489548,
+    "seen": 1797349328.902837,
+    "ast_hash": "ee631ce047d7f50fcea6dec04cc363df",
+    "semantic_hash": "ee631ce047d7f50fcea6dec04cc363df"
+  },
+  "tests/test_fpl_xg.py": {
+    "mtime": 1792147560.141152,
+    "seen": 1797349328.902853,
+    "ast_hash": "d6169e1102ab4ed568ffec1a5c75bb92",
+    "semantic_hash": "d6169e1102ab4ed568ffec1a5c75bb92"
+  },
+  "tests/test_hockey.py": {
+    "mtime": 1792683501.1781216,
+    "seen": 1797349328.902869,
+    "ast_hash": "37dda8bcf702aa14229db82b1b376b45",
+    "semantic_hash": "37dda8bcf702aa14229db82b1b376b45"
+  },
+  "tests/test_hockey_goalies_journal.py": {
+    "mtime": 1792164484.42608,
+    "seen": 1797349328.9028852,
+    "ast_hash": "32b5755fb3afff19691529c17d5c6813",
+    "semantic_hash": "32b5755fb3afff19691529c17d5c6813"
+  },
+  "tests/test_hockey_reg.py": {
+    "mtime": 1792829507.4699044,
+    "seen": 1797349328.902901,
+    "ast_hash": "b83a4bb0a111bf7f923242cef12f1cae",
+    "semantic_hash": "b83a4bb0a111bf7f923242cef12f1cae"
+  },
+  "tests/test_http.py": {
+    "mtime": 1791989529.8212192,
+    "seen": 1797349328.9029171,
+    "ast_hash": "485d7d94432fc0beea753e491ef00f54",
+    "semantic_hash": "485d7d94432fc0beea753e491ef00f54"
+  },
+  "tests/test_import_archive.py": {
+    "mtime": 1797186854.2442448,
+    "seen": 1797349328.902933,
+    "ast_hash": "b4b7fa578213cfcc15bc5195014cbee3",
+    "semantic_hash": "b4b7fa578213cfcc15bc5195014cbee3"
+  },
+  "tests/test_journal.py": {
+    "mtime": 1792153582.9771528,
+    "seen": 1797349328.902949,
+    "ast_hash": "7d36a2a9ff27a34fde5301816659a467",
+    "semantic_hash": "7d36a2a9ff27a34fde5301816659a467"
+  },
+  "tests/test_journal_auto.py": {
+    "mtime": 1792753280.4932823,
+    "seen": 1797349328.902965,
+    "ast_hash": "415507b2c83ec92ed9d4d82fdd93ed34",
+    "semantic_hash": "415507b2c83ec92ed9d4d82fdd93ed34"
+  },
+  "tests/test_limit_lineups.py": {
+    "mtime": 1793275137.2862687,
+    "seen": 1797349328.902981,
+    "ast_hash": "ab51b3a691ee0d307c604c16fbc2c4d0",
+    "semantic_hash": "ab51b3a691ee0d307c604c16fbc2c4d0"
+  },
+  "tests/test_lineups.py": {
+    "mtime": 1792683501.1785123,
+    "seen": 1797349328.902997,
+    "ast_hash": "ff4ef8787f67655163d041f352904335",
+    "semantic_hash": "ff4ef8787f67655163d041f352904335"
+  },
+  "tests/test_manual_tips.py": {
+    "mtime": 1792756835.9669533,
+    "seen": 1797349328.9030132,
+    "ast_hash": "7e4b5b0b5645a5955d30b3ecce7a10ff",
+    "semantic_hash": "7e4b5b0b5645a5955d30b3ecce7a10ff"
+  },
+  "tests/test_market_model.py": {
+    "mtime": 1792153531.8235755,
+    "seen": 1797349328.903029,
+    "ast_hash": "730b736f2d2b125365408b33469a0b5c",
+    "semantic_hash": "730b736f2d2b125365408b33469a0b5c"
+  },
+  "tests/test_markets.py": {
+    "mtime": 1791987657.8885276,
+    "seen": 1797349328.9030452,
+    "ast_hash": "2158bda2a7f6a469f5b1d92b3868f795",
+    "semantic_hash": "2158bda2a7f6a469f5b1d92b3868f795"
+  },
+  "tests/test_match_recap.py": {
+    "mtime": 1793257822.4477825,
+    "seen": 1797349328.90306,
+    "ast_hash": "cb783900f8f0774e6a00f5097053f921",
+    "semantic_hash": "cb783900f8f0774e6a00f5097053f921"
+  },
+  "tests/test_miniapp.py": {
+    "mtime": 1797332552.3450623,
+    "seen": 1797349328.9030762,
+    "ast_hash": "e52395f2ca34d23cab2ac3a5ba71f6eb",
+    "semantic_hash": "e52395f2ca34d23cab2ac3a5ba71f6eb"
+  },
+  "tests/test_minor_teams.py": {
+    "mtime": 1792683981.1916342,
+    "seen": 1797349328.903092,
+    "ast_hash": "e7d03cf8cbd5d046eb03bf119300b31c",
+    "semantic_hash": "e7d03cf8cbd5d046eb03bf119300b31c"
+  },
+  "tests/test_motivation.py": {
+    "mtime": 1793275585.4581974,
+    "seen": 1797349328.9031081,
+    "ast_hash": "794049a45f74cc3aa3c63e719d4e599a",
+    "semantic_hash": "794049a45f74cc3aa3c63e719d4e599a"
+  },
+  "tests/test_own_elo.py": {
+    "mtime": 1792756374.6253667,
+    "seen": 1797349328.9031239,
+    "ast_hash": "8892eacafd369b89b850998a46599b1c",
+    "semantic_hash": "8892eacafd369b89b850998a46599b1c"
+  },
+  "tests/test_paper.py": {
+    "mtime": 1792748531.1120234,
+    "seen": 1797349328.90314,
+    "ast_hash": "c1bf63802cd7c19cc2a1e42df5798ceb",
+    "semantic_hash": "c1bf63802cd7c19cc2a1e42df5798ceb"
+  },
+  "tests/test_periods.py": {
+    "mtime": 1797331297.9794695,
+    "seen": 1797349328.9031549,
+    "ast_hash": "39e6f4ba5553502bd8efcdff4d39699c",
+    "semantic_hash": "39e6f4ba5553502bd8efcdff4d39699c"
+  },
+  "tests/test_picks.py": {
+    "mtime": 1792675865.066571,
+    "seen": 1797349328.903171,
+    "ast_hash": "1442dac331ab6a83e3943f299c477aa9",
+    "semantic_hash": "1442dac331ab6a83e3943f299c477aa9"
+  },
+  "tests/test_poisson.py": {
+    "mtime": 1791987657.8886662,
+    "seen": 1797349328.903187,
+    "ast_hash": "64d8e6504d927a14e89ddc44925312e4",
+    "semantic_hash": "64d8e6504d927a14e89ddc44925312e4"
+  },
+  "tests/test_profiles.py": {
+    "mtime": 1797322604.217077,
+    "seen": 1797349328.903202,
+    "ast_hash": "9b93c93046bb8c32cf0ebd8e6f181042",
+    "semantic_hash": "9b93c93046bb8c32cf0ebd8e6f181042"
+  },
+  "tests/test_props.py": {
+    "mtime": 1792683501.1789753,
+    "seen": 1797349328.903218,
+    "ast_hash": "704d3e2c5bdf1b807b50ecf17829eecc",
+    "semantic_hash": "704d3e2c5bdf1b807b50ecf17829eecc"
+  },
+  "tests/test_ratings.py": {
+    "mtime": 1791989716.5254412,
+    "seen": 1797349328.903234,
+    "ast_hash": "0fc3211ff1efb2b733dc9bb908de6e0f",
+    "semantic_hash": "0fc3211ff1efb2b733dc9bb908de6e0f"
+  },
+  "tests/test_ratings_model.py": {
+    "mtime": 1792148104.8732255,
+    "seen": 1797349328.90325,
+    "ast_hash": "c111c4b3c852878d2ca046a2b3aca035",
+    "semantic_hash": "c111c4b3c852878d2ca046a2b3aca035"
+  },
+  "tests/test_review.py": {
+    "mtime": 1793269221.9990125,
+    "seen": 1797349328.903266,
+    "ast_hash": "6f23aad5f9129ec25924116c4d36d9b4",
+    "semantic_hash": "6f23aad5f9129ec25924116c4d36d9b4"
+  },
+  "tests/test_roles.py": {
+    "mtime": 1797170339.318592,
+    "seen": 1797349328.903281,
+    "ast_hash": "c4c4942600623b3d950b0eb48b598ae9",
+    "semantic_hash": "c4c4942600623b3d950b0eb48b598ae9"
+  },
+  "tests/test_round.py": {
+    "mtime": 1791987657.8888094,
+    "seen": 1797349328.903297,
+    "ast_hash": "a5783e4caa855d723010102049c309cc",
+    "semantic_hash": "a5783e4caa855d723010102049c309cc"
+  },
+  "tests/test_rubk.py": {
+    "mtime": 1792501309.1951392,
+    "seen": 1797349328.903313,
+    "ast_hash": "fb86107fc4dc213df34eff30244a598d",
+    "semantic_hash": "fb86107fc4dc213df34eff30244a598d"
+  },
+  "tests/test_sandbox.py": {
+    "mtime": 1797348031.0870745,
+    "seen": 1797349328.9033291,
+    "ast_hash": "a957a4d47093b4907bc4babfbd703688",
+    "semantic_hash": "a957a4d47093b4907bc4babfbd703688"
+  },
+  "tests/test_service_web_bot.py": {
+    "mtime": 1792936871.7500525,
+    "seen": 1797349328.9033442,
+    "ast_hash": "ecf6268950c45fb96d1eb986344eacae",
+    "semantic_hash": "ecf6268950c45fb96d1eb986344eacae"
+  },
+  "tests/test_sgp.py": {
+    "mtime": 1791989838.379388,
+    "seen": 1797349328.90336,
+    "ast_hash": "022b1a9977590f4ba8face21f3ea441d",
+    "semantic_hash": "022b1a9977590f4ba8face21f3ea441d"
+  },
+  "tests/test_teams_odds.py": {
+    "mtime": 1792156767.3918262,
+    "seen": 1797349328.9033759,
+    "ast_hash": "b334a9c7453e0a167ae1eed74d18d6f6",
+    "semantic_hash": "b334a9c7453e0a167ae1eed74d18d6f6"
+  },
+  "tests/test_theory.py": {
+    "mtime": 1793275934.571508,
+    "seen": 1797349328.903392,
+    "ast_hash": "36da27183789b5c6aceebcdaba58709c",
+    "semantic_hash": "36da27183789b5c6aceebcdaba58709c"
+  },
+  "tests/test_tipsters.py": {
+    "mtime": 1792153397.718868,
+    "seen": 1797349328.903408,
+    "ast_hash": "3ebfa173e91437e259280fa5fc56a88e",
+    "semantic_hash": "3ebfa173e91437e259280fa5fc56a88e"
+  },
+  "tests/test_tune.py": {
+    "mtime": 1792753932.5857868,
+    "seen": 1797349328.903424,
+    "ast_hash": "f5490fe874f7958b1289a1d32d950e61",
+    "semantic_hash": "f5490fe874f7958b1289a1d32d950e61"
+  },
+  "tests/test_us_ru.py": {
+    "mtime": 1797323019.3155444,
+    "seen": 1797349328.903439,
+    "ast_hash": "d60c9df8ff0c96f9900bb50bd138cc05",
+    "semantic_hash": "d60c9df8ff0c96f9900bb50bd138cc05"
+  },
+  "tests/test_us_sgp.py": {
+    "mtime": 1797171114.1526463,
+    "seen": 1797349328.903455,
+    "ast_hash": "3c2507dbd6c1bc072408518692df04c5",
+    "semantic_hash": "3c2507dbd6c1bc072408518692df04c5"
+  },
+  "tests/test_value.py": {
+    "mtime": 1791987657.8889437,
+    "seen": 1797349328.903471,
+    "ast_hash": "26e9b51ac40067cc4bba15791ad4cb83",
+    "semantic_hash": "26e9b51ac40067cc4bba15791ad4cb83"
+  },
+  "tests/test_vbank.py": {
+    "mtime": 1797348550.9969716,
+    "seen": 1797349328.903487,
+    "ast_hash": "db93a4935996f9c98c9771ca5ad80710",
+    "semantic_hash": "db93a4935996f9c98c9771ca5ad80710"
+  },
+  "tests/test_watch.py": {
+    "mtime": 1792753381.3829782,
+    "seen": 1797349328.903502,
+    "ast_hash": "c368616dd45718feca772041b3c1d7a3",
+    "semantic_hash": "c368616dd45718feca772041b3c1d7a3"
+  },
+  "tests/test_weights.py": {
+    "mtime": 1792751862.2550318,
+    "seen": 1797349328.903518,
+    "ast_hash": "ce3040bab4297247490562598ccfd2fb",
+    "semantic_hash": "ce3040bab4297247490562598ccfd2fb"
+  },
+  "tests/test_xg_injuries.py": {
+    "mtime": 1791987657.8890867,
+    "seen": 1797349328.9035342,
+    "ast_hash": "32bcbd28fa371988e0d018077b0d25db",
+    "semantic_hash": "32bcbd28fa371988e0d018077b0d25db"
+  },
+  "tipsters_config.json": {
+    "mtime": 1792153397.718193,
+    "seen": 1797349328.90355,
+    "ast_hash": "31d78bdd55aa4f7f40364c491c2960e3",
+    "semantic_hash": "31d78bdd55aa4f7f40364c491c2960e3",
+    "ast_empty": true
+  }
+}
