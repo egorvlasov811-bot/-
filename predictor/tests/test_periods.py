@@ -82,3 +82,60 @@ def test_dashboard_markets_and_selections(tmp_path):
     ms = dashboard._markets(db)
     assert ms and len(ms) == 1 and ms[0]["w"] == 2 and ms[0]["l"] == 1
     assert ms[0]["pnl"] == (1.8 - 1) + (1.7 - 1) - 1
+
+
+def test_parse_games_period_goals():
+    from footy.data.nhl import parse_games
+    day = {"games": [{
+        "id": 1, "startTimeUTC": "2026-12-14T00:00:00Z",
+        "homeTeam": {"abbrev": "OTT", "placeName": {"default": "Ottawa"},
+                     "commonName": {"default": "Senators"}},
+        "awayTeam": {"abbrev": "BUF", "placeName": {"default": "Buffalo"},
+                     "commonName": {"default": "Sabres"}},
+        "gameState": "OFF", "gameType": 2, "homeTeam.score": None,
+        "goals": [
+            {"periodDescriptor": {"number": 1}},
+            {"periodDescriptor": {"number": 1}},
+            {"periodDescriptor": {"number": 3}},
+            {"periodDescriptor": {"number": 4, "periodType": "OT"}},
+        ],
+    }]}
+    g = parse_games(day)[0]
+    assert g.period_goals == (2, 0, 1)
+
+
+def test_outcome_ptot():
+    from footy import hockey_journal as hj
+    assert hj.outcome("ptot", "1_over", "0.5", 3, 2, "REG", (1, 0, 2)) == 1
+    assert hj.outcome("ptot", "2_over", "0.5", 3, 2, "REG", (1, 0, 2)) == -1
+    assert hj.outcome("ptot", "3_under", "0.5", 3, 2, "REG", (1, 0, 2)) == -1
+    # нет данных по периодам — не рассчитать
+    assert hj.outcome("ptot", "1_over", "0.5", 3, 2, "REG", (None, None, None)) is None
+
+
+def test_journal_results_and_by_market_ptot(tmp_path):
+    from datetime import datetime, timezone
+    from footy import hockey_journal as hj
+    from footy.data.nhl import NhlGame
+
+    class FakeData:
+        def day(self, d):
+            return [NhlGame(7, "2026-12-14", "2026-12-14T23:00:00Z",
+                            "Ottawa Senators", "Buffalo Sabres", "OTT", "BUF",
+                            "OFF", 3, 1, last_period="REG", period_goals=(1, 2, 0))]
+
+    db = hj.connect(str(tmp_path / "p.db"))
+    db.execute("INSERT INTO nhl_snapshots (taken_at, game_id, home, away, start, "
+               "m_home, f_home, m_over55, g_home, g_away, g_confirmed) "
+               "VALUES ('2026-12-14T10:00:00+00:00', 7, 'Ottawa Senators', "
+               "'Buffalo Sabres', '2026-12-14T23:00:00Z', 0.6, 0.6, 0.55, NULL, NULL, 0)")
+    db.execute("INSERT INTO nhl_lines (snapshot_id, game_id, market, side, point, "
+               "fair, best, ru) VALUES (1, 7, 'ptot', '2_over', '0.5', 0.75, NULL, 1.70)")
+    db.commit()
+    done = hj.update_results(db, FakeData(), now=datetime(2026, 12, 15, 6, tzinfo=timezone.utc))
+    assert done == 1
+    r = db.execute("SELECT p1, p2, p3 FROM nhl_results WHERE game_id=7").fetchone()
+    assert tuple(r) == (1, 2, 0)
+    ms = hj.by_market(db)
+    assert "ptot" in ms and ms["ptot"]["n"] == 1 and ms["ptot"]["hit"] == 1.0
+    assert ms["ptot"]["bets"] == 1 and abs(ms["ptot"]["roi"] - 0.70) < 1e-9

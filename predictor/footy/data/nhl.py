@@ -35,6 +35,7 @@ class NhlGame:
     away_sog: Optional[int] = None
     last_period: str = ""         # REG | OT | SO
     game_type: int = 2            # 1 — предсезонка, 2 — регулярка, 3 — плей-офф
+    period_goals: tuple = ()      # голы (хозяева+гости) по периодам 1–3 из сводки
 
     @property
     def finished(self) -> bool:
@@ -76,6 +77,19 @@ def _name(t: dict) -> str:
     return f"{place} {common}".strip() or t.get("abbrev", "")
 
 
+def _period_goals(g: dict) -> tuple:
+    """Голы по периодам 1–3 (пустой кортеж — сводка без списка голов)."""
+    goals = g.get("goals")
+    if goals is None:
+        return ()
+    tot = [0, 0, 0]
+    for goal in goals:
+        p = (goal.get("periodDescriptor") or {}).get("number")
+        if p in (1, 2, 3):
+            tot[p - 1] += 1
+    return tuple(tot)
+
+
 def parse_games(day_json: dict) -> List[NhlGame]:
     out = []
     for g in day_json.get("games", []):
@@ -88,7 +102,7 @@ def parse_games(day_json: dict) -> List[NhlGame]:
             home_sog=h.get("sog"), away_sog=a.get("sog"),
             last_period=((g.get("gameOutcome") or {}).get("lastPeriodType")
                          or (g.get("periodDescriptor") or {}).get("periodType") or ""),
-            game_type=g.get("gameType", 2)))
+            game_type=g.get("gameType", 2), period_goals=_period_goals(g)))
     return out
 
 

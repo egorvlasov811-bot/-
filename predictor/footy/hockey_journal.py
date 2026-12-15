@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS nhl_picks (
   point TEXT, price REAL, prob REAL, model REAL, ev REAL, confidence TEXT
 );
 CREATE TABLE IF NOT EXISTS nhl_results (
-  game_id INTEGER PRIMARY KEY, hg INTEGER, ag INTEGER, last_period TEXT
+  game_id INTEGER PRIMARY KEY, hg INTEGER, ag INTEGER, last_period TEXT,
+  p1 INTEGER, p2 INTEGER, p3 INTEGER   -- голы по периодам (для ТБ 0.5 периодов)
 );
 """
 
@@ -49,6 +50,10 @@ def connect(path: Optional[str] = None) -> sqlite3.Connection:
     cols = {r[1] for r in db.execute("PRAGMA table_info(nhl_lines)")}
     if "ru" not in cols:     # кэф Пари/Фонбета на момент снимка (добавлено позже)
         db.execute("ALTER TABLE nhl_lines ADD COLUMN ru REAL")
+    cols = {r[1] for r in db.execute("PRAGMA table_info(nhl_results)")}
+    for c in ("p1", "p2", "p3"):
+        if c not in cols:    # голы по периодам (добавлено позже)
+            db.execute(f"ALTER TABLE nhl_results ADD COLUMN {c} INTEGER")
     return db
 
 
@@ -63,7 +68,7 @@ def _key(b) -> tuple:
 MARKETS = {"ml": "Победа с ОТ", "totals": "Тотал с ОТ", "spreads": "Фора ±1.5 с ОТ",
            "reg1x2": "1X2 осн. время", "regdc": "Двойной шанс осн.",
            "regtot": "Тотал осн. время", "regsp": "Фора осн. время",
-           "team": "Инд. тотал осн."}
+           "team": "Инд. тотал осн.", "ptot": "ТБ 0.5 периода"}
 
 
 def record(db: sqlite3.Connection, v, now: Optional[datetime] = None) -> Optional[int]:
@@ -116,8 +121,9 @@ def update_results(db: sqlite3.Connection, data, now: Optional[datetime] = None)
         want = {r["game_id"] for r in rows}
         for g in games:
             if g.id in want and g.finished:
-                db.execute("INSERT OR REPLACE INTO nhl_results VALUES (?,?,?,?)",
-                           (g.id, g.hg, g.ag, g.last_period))
+                pg = g.period_goals or (None, None, None)
+                db.execute("INSERT OR REPLACE INTO nhl_results VALUES (?,?,?,?,?,?,?)",
+                           (g.id, g.hg, g.ag, g.last_period, *pg))
                 done += 1
         db.commit()
     db.commit()
@@ -129,10 +135,17 @@ def _parse(ts: str) -> datetime:
 
 
 def outcome(market: str, side: str, point: str, hg: int, ag: int,
-            last_period: Optional[str]) -> Optional[int]:
+            last_period: Optional[str], periods: Optional[tuple] = None) -> Optional[int]:
     """+1 выигрыш, 0 возврат, −1 проигрыш. Рынки «reg*»/«team» — по счёту
-    основного времени (как у Пари), остальные — по итоговому (с ОТ)."""
+    основного времени (как у Пари), остальные — по итоговому (с ОТ).
+    «ptot» — тотал периода: side «1_over»/«2_under», нужны голы по периодам."""
     sgn = lambda x: (x > 0) - (x < 0)
+    if market == "ptot":
+        p, ou = side.split("_")
+        if not periods or len(periods) < 3 or periods[int(p) - 1] is None:
+            return None
+        over = periods[int(p) - 1] > float(point)
+        return 1 if over == (ou == "over") else -1
     if market in ("reg1x2", "regdc", "regtot", "regsp", "team"):
         if last_period in ("OT", "SO"):
             hg, ag = (hg - 1, ag) if hg > ag else (hg, ag - 1)
@@ -195,14 +208,19 @@ def report(db: sqlite3.Connection) -> dict:
                 p = min(max(p, 1e-6), 1 - 1e-6)
                 ll[k].append(-math.log(p if y else 1 - p))
     picks = db.execute(
-        "SELECT p.*, s.taken_at, s.start, r.hg, r.ag FROM nhl_picks p "
+        "SELECT p.*, s.taken_at, s.start, r.hg, r.ag, r.p1, r.p2, r.p3 FROM nhl_picks p "
         "JOIN nhl_snapshots s ON s.id = p.snapshot_id JOIN nhl_results r USING (game_id) "
         "WHERE p.snapshot_id = (SELECT MIN(p2.snapshot_id) FROM nhl_picks p2 "
         "WHERE p2.game_id = p.game_id AND p2.market = p.market AND p2.side = p.side "
         "AND p2.point = p.point)").fetchall()
     pnl, clv, by_conf = [], [], {}
     for p in picks:
-        won = settle(p["market"], p["side"], p["point"], p["hg"], p["ag"])
+        if p["market"] == "ptot":
+            o = outcome(p["market"], p["side"], p["point"], p["hg"], p["ag"],
+                        None, (p["p1"], p["p2"], p["p3"]))
+            won = None if o is None else o > 0
+        else:
+            won = settle(p["market"], p["side"], p["point"], p["hg"], p["ag"])
         if won is None or not p["price"]:
             continue
         r = p["price"] - 1 if won else -1.0
@@ -239,7 +257,8 @@ def by_market(db: sqlite3.Connection, lo: float = 0.5, hi: float = 0.9) -> Dict[
         (как у банка), — ROI и CLV против последнего снимка перед игрой."""
     from .value import min_price
     rows = db.execute(
-        "SELECT l.*, s.taken_at, s.start, r.hg, r.ag, r.last_period FROM nhl_lines l "
+        "SELECT l.*, s.taken_at, s.start, r.hg, r.ag, r.last_period, "
+        "r.p1, r.p2, r.p3 FROM nhl_lines l "
         "JOIN nhl_snapshots s ON s.id = l.snapshot_id JOIN nhl_results r USING (game_id) "
         "WHERE l.snapshot_id = (SELECT MIN(s2.id) FROM nhl_snapshots s2 "
         "WHERE s2.game_id = l.game_id)").fetchall()
@@ -248,7 +267,8 @@ def by_market(db: sqlite3.Connection, lo: float = 0.5, hi: float = 0.9) -> Dict[
         p = r["fair"]
         if p is None or not lo <= p <= hi:
             continue
-        o = outcome(r["market"], r["side"], r["point"], r["hg"], r["ag"], r["last_period"])
+        o = outcome(r["market"], r["side"], r["point"], r["hg"], r["ag"],
+                    r["last_period"], (r["p1"], r["p2"], r["p3"]))
         if o is None:
             continue
         m = out.setdefault(r["market"], {"n": 0, "p": 0.0, "w": 0.0, "bets": [], "clv": []})
