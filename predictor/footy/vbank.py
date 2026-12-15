@@ -41,7 +41,8 @@ CREATE TABLE IF NOT EXISTS vbank_cands (
   day TEXT, kickoff TEXT, competition TEXT, home TEXT, away TEXT, bet TEXT, grp TEXT,
   sport TEXT DEFAULT 'football',
   prob REAL, padj REAL, price REAL, book TEXT, ev REAL, used INTEGER DEFAULT 0,
-  PRIMARY KEY (day, home, away, bet)
+  src TEXT DEFAULT 'ru',        -- 'ru' — цена Пари/Фонбет; 'best' — лучшая цена контор
+  PRIMARY KEY (day, home, away, bet, src)
 );
 CREATE TABLE IF NOT EXISTS vbank_reports (ts TEXT, bank REAL);
 """
@@ -61,6 +62,29 @@ def connect(path: Optional[str] = None):
 
 def _migrate(db) -> None:
     cols = {r[1] for r in db.execute("PRAGMA table_info(vbank_cands)")}
+    if "src" not in cols:
+        # пересборка: ключ теперь (day, home, away, bet, src) — рядом живут
+        # кандидаты по цене Пари и по лучшей цене контор
+        db.execute("ALTER TABLE vbank_cands RENAME TO vbank_cands_old")
+        db.executescript(SCHEMA)
+        ncols = {r[1] for r in db.execute("PRAGMA table_info(vbank_cands)")}
+        for c, t in (("sport", "TEXT DEFAULT 'football'"), ("ref", "TEXT"), ("ts", "TEXT"),
+                     ("alerted", "REAL"), ("q0", "REAL"), ("qbook", "TEXT")):
+            if c not in ncols:
+                db.execute(f"ALTER TABLE vbank_cands ADD COLUMN {c} {t}")
+        ocols = {r[1] for r in db.execute("PRAGMA table_info(vbank_cands_old)")}
+        for c, t in (("sport", "TEXT DEFAULT 'football'"), ("ref", "TEXT"), ("ts", "TEXT"),
+                     ("alerted", "REAL"), ("q0", "REAL"), ("qbook", "TEXT")):
+            if c not in ocols:
+                db.execute(f"ALTER TABLE vbank_cands_old ADD COLUMN {c} {t}")
+        db.execute("INSERT OR IGNORE INTO vbank_cands (day, kickoff, competition, home, "
+                   "away, bet, grp, sport, prob, padj, price, book, ev, used, ref, ts, "
+                   "q0, qbook) SELECT day, kickoff, competition, home, away, bet, grp, "
+                   "sport, prob, padj, price, book, ev, used, ref, ts, q0, qbook "
+                   "FROM vbank_cands_old")
+        db.execute("DROP TABLE vbank_cands_old")
+        db.commit()
+        cols = {r[1] for r in db.execute("PRAGMA table_info(vbank_cands)")}
     for c, t in (("sport", "TEXT DEFAULT 'football'"), ("ref", "TEXT"), ("ts", "TEXT"),
                  ("alerted", "REAL"), ("q0", "REAL"), ("qbook", "TEXT")):
         if c not in cols:   # ref — как найти этот исход в линии конторы (для watch)
@@ -98,6 +122,16 @@ def learn(db) -> Dict[Tuple[str, str], dict]:
 def adjust(p: float, grp: str, seg: dict, sport: str = "football") -> float:
     s = seg.get((sport, grp, bucket(p)))
     return min(0.97, p * s["k"]) if s else p
+
+
+def _upsert_cand(db, row, src: str) -> None:
+    db.execute("INSERT INTO vbank_cands (day, kickoff, competition, home, away, bet, grp, "
+               "sport, prob, padj, price, book, ev, ref, ts, q0, qbook, src) "
+               "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+               "ON CONFLICT(day, home, away, bet, src) DO UPDATE SET prob=excluded.prob, "
+               "padj=excluded.padj, price=excluded.price, book=excluded.book, "
+               "ev=excluded.ev, ref=excluded.ref, ts=excluded.ts, q0=excluded.q0, "
+               "qbook=excluded.qbook WHERE used=0", row + (src,))
 
 
 # ------------------------------------------------------------------ банк
@@ -152,7 +186,7 @@ def record_football(d: dict, db=None) -> int:
         db.execute("INSERT INTO vbank_cands (day, kickoff, competition, home, away, bet, "
                    "grp, prob, padj, price, book, ev, ref, ts, q0, qbook) "
                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
-                   "ON CONFLICT(day, home, away, bet) DO UPDATE SET prob=excluded.prob, "
+                   "ON CONFLICT(day, home, away, bet, src) DO UPDATE SET prob=excluded.prob, "
                    "padj=excluded.padj, price=excluded.price, book=excluded.book, "
                    "ev=excluded.ev, ref=excluded.ref, ts=excluded.ts, q0=excluded.q0, "
                    "qbook=excluded.qbook WHERE used=0",
@@ -165,7 +199,7 @@ def record_football(d: dict, db=None) -> int:
         ref = json.dumps({"k": "combo", "code": c["bet"]}, ensure_ascii=False)
         db.execute("INSERT INTO vbank_cands (day, kickoff, competition, home, away, bet, "
                    "grp, prob, padj, price, book, ev, ref, ts) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
-                   "ON CONFLICT(day, home, away, bet) DO UPDATE SET prob=excluded.prob, "
+                   "ON CONFLICT(day, home, away, bet, src) DO UPDATE SET prob=excluded.prob, "
                    "padj=excluded.padj, price=excluded.price, book=excluded.book, "
                    "ev=excluded.ev, ref=excluded.ref, ts=excluded.ts WHERE used=0",
                    (ko[:10], ko, d.get("competition", ""), d["home"], d["away"], c["bet"], "combo",
@@ -204,15 +238,16 @@ def record_us(sport: str, v, db=None) -> int:
             refd["conf"] = bool(gl[0] and gl[1] and gl[0].confirmed and gl[1].confirmed)
         ref = json.dumps(refd)
         q0, qb = _q0(getattr(v, "ru_odds", None) or {}, refd)
-        db.execute("INSERT INTO vbank_cands (day, kickoff, competition, home, away, bet, grp, "
-                   "sport, prob, padj, price, book, ev, ref, ts, q0, qbook) "
-                   "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
-                   "ON CONFLICT(day, home, away, bet) DO UPDATE SET prob=excluded.prob, "
-                   "padj=excluded.padj, price=excluded.price, ev=excluded.ev, "
-                   "ref=excluded.ref, ts=excluded.ts, q0=excluded.q0, qbook=excluded.qbook "
-                   "WHERE used=0",
-                   (g.start[:10], g.start, sport.upper(), g.home, g.away, b.label, grp, sport,
-                    b.prob, pa, price, b.ru_book, pa * price - 1, ref, picks._now(), q0, qb))
+        _upsert_cand(db, (g.start[:10], g.start, sport.upper(), g.home, g.away, b.label,
+                          grp, sport, b.prob, pa, price, b.ru_book, pa * price - 1,
+                          json.dumps(refd), picks._now(), q0, qb), "ru")
+        # (a) кандидат по лучшей цене контор: объём обучения банка, когда Пари
+        # систематически ниже рынка (НБА). Отключить: FOOTY_BANK_BEST=''
+        if os.environ.get("FOOTY_BANK_BEST", "1") and getattr(b, "best", None):
+            _upsert_cand(db, (g.start[:10], g.start, sport.upper(), g.home, g.away,
+                              b.label, grp, sport, b.prob, pa, b.best, "best",
+                              pa * b.best - 1, json.dumps({**refd, "src": "best"}),
+                              picks._now(), q0, qb), "best")
     db.commit()
     return decide(db)
 

@@ -170,11 +170,14 @@ def parse_reg(fs: Dict[int, dict]) -> dict:
 
 
 def parse_us(data: dict) -> Dict[str, List["RuEvent"]]:
-    """{'hockey': [...], 'basketball': [...]} — матчи НХЛ/НБА (не кибер)."""
+    """{'hockey': [...], 'basketball': [...]} — матчи НХЛ/НБА (не кибер).
+    У хоккея из того же ответа цепляем тоталы периодов (дочерние события
+    kind 100101/100102/100103) в odds['periods']['1'..'3']."""
     sports = {s["id"]: s for s in data.get("sports", [])}
     factors = {c["e"]: c.get("factors", []) for c in data.get("customFactors", [])}
     blocked = {b["eventId"] for b in data.get("eventBlocks", []) if b.get("state") == "blocked"}
     out: Dict[str, List[RuEvent]] = {"hockey": [], "basketball": []}
+    mains: Dict[int, dict] = {}
     for e in data.get("events", []):
         if e.get("level") != 1 or e.get("place") != "line" or e["id"] in blocked:
             continue
@@ -187,11 +190,21 @@ def parse_us(data: dict) -> Dict[str, List["RuEvent"]]:
         odds = parse_us_factors(factors.get(e["id"], []), root)
         if odds:
             odds["eid"] = e["id"]      # для росписи матча (инд. тоталы НХЛ)
+            mains[e["id"]] = odds
             out["hockey" if root == HOCKEY else "basketball"].append(
                 RuEvent(e["team1"], e["team2"],
                         datetime.fromtimestamp(e.get("startTime", 0), timezone.utc),
                         s.get("name", ""), odds))
+    for e in data.get("events", []):
+        kid = e.get("kind")
+        if kid in PERIODS and e.get("parentId") in mains and e["id"] not in blocked:
+            t = _pairs({f["f"]: f for f in factors.get(e["id"], []) if f.get("v")}, TOTALS)
+            if t:
+                mains[e["parentId"]].setdefault("periods", {})[PERIODS[kid]] = t
     return out
+
+
+PERIODS = {100101: "1", 100102: "2", 100103: "3"}
 
 
 @dataclass

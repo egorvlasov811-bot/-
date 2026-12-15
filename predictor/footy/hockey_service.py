@@ -28,6 +28,33 @@ MSK = timezone(timedelta(hours=3))
 SPORT_KEY = "icehockey_nhl"
 MIN_EV, MIN_PROB, MODEL_SLACK, DISAGREE = 0.01, 0.35, 0.03, 0.08
 
+_PERIOD_SHARE: dict = {}          # доли голов по периодам из архива (кэш)
+
+
+def _period_shares(data) -> dict:
+    """Доли голов 1/2/3 периодов по локальному архиву (для ТБ 0.5 периодов)."""
+    if _PERIOD_SHARE:
+        return _PERIOD_SHARE
+    import glob
+    import json as _json
+    import os
+    tot = {1: 0, 2: 0, 3: 0}
+    for path in sorted(glob.glob(os.path.join(data.dir, "nhl", "20*.json")))[-150:]:
+        try:
+            d = _json.load(open(path))
+        except Exception:
+            continue
+        for g in d.get("games") or []:
+            if g.get("gameType") != 2 or g.get("gameState") != "OFF":
+                continue
+            for goal in g.get("goals") or []:
+                p = (goal.get("periodDescriptor") or {}).get("number")
+                if p in tot:
+                    tot[p] += 1
+    s = sum(tot.values()) or 1
+    _PERIOD_SHARE.update({p: tot[p] / s for p in tot})
+    return _PERIOD_SHARE
+
 
 @dataclass
 class HBet:
@@ -86,6 +113,43 @@ class HockeyService:
             self._model = hk.HockeyModel(games, today + "T23:59", self.params)
             self._model_day = today
         return self._model
+
+    def _period_bets(self, v: HView) -> None:
+        """ТБ 0.5 в 1/2/3 периодах: P(гол в периоде) по Пуассону с периодной
+        долей голов из архива; цена — Пари/Фонбет (дочерние события периодов).
+        Pinnacle рынок не даёт — в совет не идёт (sharp()=False), честная
+        цена — из модели, сверяй глазами."""
+        ru = getattr(v, "ru_odds", None) or {}
+        best: dict = {}
+        for odds in ru.values():
+            for p, tots in (odds.get("periods") or {}).items():
+                pr = (tots.get("0.5") or {}).get("over")
+                if pr and pr > best.get(p, (0, ""))[0]:
+                    best[p] = (pr, odds and self._book_of(ru, odds))
+        if not best:
+            return
+        import math
+        m = v.model
+        lam_m = sum(v.reg_lams) if v.reg_lams else m["lam_home"] + m["lam_away"]
+        shares = _period_shares(self.data)
+        for p in ("1", "2", "3"):
+            if p not in best:
+                continue
+            key = ("ptot", p, "over", "0.5")
+            if any(b.key == key for b in v.bets):
+                continue
+            lam_p = lam_m * shares.get(int(p), 1 / 3)
+            prob = 1 - math.exp(-lam_p)
+            b = HBet(f"ТБ 0.5 {p}-го периода", prob, None, None, prob, key)
+            b.ru, b.ru_book = best[p]
+            v.bets.append(b)
+
+    @staticmethod
+    def _book_of(ru: dict, odds: dict) -> str:
+        for book, o in ru.items():
+            if o is odds:
+                return book
+        return "pari"
 
     def upcoming(self, days: int = 2) -> List[NhlGame]:
         return self.data.upcoming(days)
@@ -286,6 +350,7 @@ class HockeyService:
         try:   # кэфы Пари/Фонбета (бесплатно)
             from . import us_ru
             us_ru.attach(v, "hockey")
+            self._period_bets(v)   # ТБ 0.5 по периодам (цены из линии Пари)
 
             def conf_of(b, ev):
                 c = "средняя" if (ev >= 0.02 and b.model is not None) else "низкая"
@@ -418,6 +483,12 @@ def render(v: HView) -> str:
         return f" ({_esc(bb[0])})" if bb else ""
 
     lines += ["", st.DIV] + bet_verdict(v, where) + [st.DIV]
+    pt = [b for b in v.bets if b.key and b.key[0] == "ptot" and getattr(b, "ru", None)]
+    if pt:
+        pt.sort(key=lambda b: int(b.key[1]))
+        seg = " · ".join(f"{int(b.key[1])}-й {b.prob * 100:.0f}% vs {b.ru:.2f} "
+                         f"({b.prob * b.ru - 1:+.0%})" for b in pt)
+        lines.append(f"⏱ ТБ 0.5 по периодам (модель vs Пари): {seg}")
     from .us_ru import lines as ru_lines
     rl = ru_lines(v)
     if rl:

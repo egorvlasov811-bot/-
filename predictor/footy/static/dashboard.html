@@ -39,6 +39,20 @@
 <div class="muted" id="stamp"></div>
 <p style="margin:8px 0 0"><button onclick="load()">Обновить</button> <span class="muted">метрики считаются при открытии · данные — локальный footy.db</span></p>
 
+<!-- ===================== ОТОБРАННЫЕ КОТИРОВКИ ===================== -->
+<div class="zone">
+<h2>💠 Отобранные котировки · основной выбор и альтернатива <span class="desc">из последних снимков журналов: лучший EV по цене Пари на матч; возраст линии — минут с последнего снимка, &gt;180 — «ценовое наблюдение»</span></h2>
+<div id="selections"></div>
+</div>
+
+<!-- ===================== ВСЕ ВРЕМЯ ПО РЫНКАМ ===================== -->
+<div class="zone">
+<h2>📚 Все время по рынкам и сторонам <span class="desc">закрытые билеты с кэфом: проход = выиграно / (выиграно + проиграно), возвраты отдельно; «Итог» — ед. при флэте 1 на билет</span></h2>
+<div class="card"><table id="markets"><tr><th>Спорт</th><th>Рынок</th><th>+ / − / возврат</th><th>Проход</th><th>Ср. кф</th><th>Модель</th><th>Итог</th></tr></table></div>
+<h2 style="margin-top:22px">⚡ Пари отстала <span class="desc">честный шанс сдвинулся между снимками, цена Пари прежняя — временный перевес</span></h2>
+<pre id="lag">—</pre>
+</div>
+
 <!-- ============================ 1. ПЕСОЧНИЦА БОТА ============================ -->
 <div class="zone">
 <h2>🤖 Песочница бота — модель ставит сама и обучается <span class="desc">виртуальный банк 5 000 → 100 000 · кандидаты из карточек по линии Пари · шанс правится обучением (сегменты «рынок × корзина» + роли) · одинары EV≥+3%, экспрессы 2–3 ноги EV≥+6% · сумма ¼ Келли, максимум 5% банка · ставки пишутся в общий архив и рассчитываются тем же grader'ом</span></h2>
@@ -114,6 +128,37 @@ function journalCard(name, j) {
 
 function render(d) {
   document.getElementById("stamp").textContent = "db: " + d.db + " · обновлено " + new Date().toLocaleString("ru-RU");
+  // отобранные котировки
+  const S = d.selections || [];
+  document.getElementById("selections").innerHTML = err(S) || (S.length ? S.map(s => {
+    const badge = s.age_min > 180 ? '<span class="pill r">ценовое наблюдение</span>' : '<span class="pill g">в норме</span>';
+    const alt = s.alt ? `<div class="muted">тень: ${s.alt.label} @ ${s.alt.price.toFixed(2)} · порог EV ${s.alt.need.toFixed(2)} · ${(s.alt.ev*100).toFixed(1)}%</div>` : '';
+    return `<div class="card" style="margin-bottom:10px"><b>${s.home} — ${s.away}</b>
+      <span class="muted"> · ${s.sport === 'hockey' ? '🏒 NHL' : '🏀 NBA'} · старт ${new Date(s.start).toLocaleString('ru-RU', {day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</span>
+      <div style="margin:6px 0">✅ ${s.main.label} @ <b>${s.main.price.toFixed(2)}</b>
+        <span class="muted">· шанс ${(s.main.prob*100).toFixed(0)}% · порог EV ${s.main.need.toFixed(2)} · EV ${(s.main.ev*100).toFixed(1)}% · линия ${s.age_min} мин назад</span> ${badge}</div>${alt}</div>`;
+  }).join("") : "<span class='muted'>нет данных — прогоны 10:30/21:00 создадут снимки</span>");
+  // все время по рынкам
+  const M = d.markets || [];
+  document.getElementById("markets").innerHTML =
+    "<tr><th>Спорт</th><th>Рынок</th><th>+ / − / возврат</th><th>Проход</th><th>Ср. кф</th><th>Модель</th><th>Итог</th></tr>" +
+    (err(M) || M.map(m => {
+      const decided = m.w + m.l;
+      const pnlCls = m.pnl > 0 ? "pos" : m.pnl < 0 ? "neg" : "zero";
+      const sport = m.sport === "hockey" ? "🏒" : m.sport === "basketball" ? "🏀" : "⚽";
+      return `<tr><td class="nowrap">${sport}</td><td><b>${m.grp}</b></td>
+        <td class="nowrap">${m.w} / ${m.l} / ${m.p}</td>
+        <td>${decided ? (m.w/decided*100).toFixed(1) + "%" : "—"}</td>
+        <td>${num(m.avg_price)}</td><td>${pc(m.avg_prob)}</td>
+        <td class="nowrap ${pnlCls}">${(m.pnl>=0?"+":"") + num(m.pnl)} ед.</td></tr>`;
+    }).join("") || "<tr><td colspan=7 class='muted'>нет закрытых билетов с кэфами</td></tr>");
+  const L = d.lag || [];
+  document.getElementById("lag").textContent = err(L) ||
+    (L.length ? L.slice(0, 10).map(s =>
+      `${s.sport === 'hockey' ? '🏒' : '🏀'} ${s.home} — ${s.away}: ${s.market} ${s.side} ${s.point} ` +
+      `${(s.fair0*100).toFixed(0)}%→${(s.fair1*100).toFixed(0)}%, Пари ${s.price.toFixed(2)} ` +
+      `EV ${(s.ev*100).toFixed(1)}%`).join("\n")
+     : "сигналов нет — линия Пари везде успела за Pinnacle");
   // 1. песочница бота
   const vb = d.vbank || {};
   document.getElementById("vbank").innerHTML = err(vb) || [
@@ -165,7 +210,7 @@ function render(d) {
 }
 
 async function load() {
-  for (const id of ["vbank","mysb","journals","picks","calibration"])
+  for (const id of ["vbank","mysb","journals","picks","calibration","selections"])
     document.getElementById(id).innerHTML = "…";
   try {
     const r = await fetch("/api/dashboard");

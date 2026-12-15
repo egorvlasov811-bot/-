@@ -87,6 +87,78 @@ def _roles() -> dict:
     return {"golden": golden, "anti": anti}
 
 
+def _markets(db) -> List[dict]:
+    """Все время по рынкам и сторонам: закрытые билеты с кэфом, разрез
+    «спорт × рынок»: +/−/возврат, проход, средний кэф, средний шанс, итог (ед.)."""
+    rows = db.execute(
+        "SELECT sport, grp, COUNT(*) n, "
+        "SUM(result=1) w, SUM(result=0) l, SUM(result=0.5) p, "
+        "AVG(price) avg_price, AVG(prob) avg_prob, "
+        "SUM(CASE WHEN result=1 THEN price-1 WHEN result=0.5 THEN 0 ELSE -1 END) pnl "
+        "FROM picks WHERE price IS NOT NULL AND result IS NOT NULL AND grp != '' "
+        "GROUP BY sport, grp HAVING n >= 3 ORDER BY pnl DESC").fetchall()
+    return [{"sport": r["sport"] or "football", "grp": r["grp"], "n": r["n"],
+             "w": r["w"], "l": r["l"], "p": r["p"] or 0,
+             "avg_price": r["avg_price"], "avg_prob": r["avg_prob"],
+             "pnl": r["pnl"]} for r in rows]
+
+
+def _sel_label(market: str, side: str, point: str, home: str, away: str) -> str:
+    from .hockey import reg_label
+    name = lambda s: home if s == "home" else away
+    if market == "ml":
+        return f"Победа {name(side)}"
+    if market == "totals":
+        return f"{'ТБ' if side == 'over' else 'ТМ'} {point}"
+    if market == "spreads":
+        return f"Фора {name(side)} {float(point):+g}"
+    if market == "team":
+        who, ou = side.split("_", 1)
+        return reg_label((market, who, ou, point), home, away)
+    key = {"reg1x2": (market, side), "regdc": (market, side),
+           "regtot": (market, side, point), "regsp": (market, side, point)}
+    return reg_label(key[market], home, away)
+
+
+def _selections(db) -> List[dict]:
+    """Отобранные котировки: из последнего снимка каждого предстоящего матча
+    основной выбор (лучший EV по цене Пари) и альтернатива."""
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc)
+    from .value import min_price
+    out: List[dict] = []
+    for sport, (s_t, l_t) in (("hockey", ("nhl_snapshots", "nhl_lines")),
+                              ("basketball", ("nba_snapshots", "nba_lines"))):
+        rows = [dict(r) for r in db.execute(
+            f"SELECT l.game_id, l.market, l.side, l.point, l.fair, l.ru, "
+            f"s.taken_at, s.start, s.home, s.away FROM {l_t} l JOIN {s_t} s "
+            f"ON s.id = l.snapshot_id WHERE l.ru IS NOT NULL AND s.id IN ("
+            f"SELECT MAX(id) FROM {s_t} GROUP BY game_id) ORDER BY s.start")]
+        games: dict = {}
+        for r in rows:
+            games.setdefault((r["home"], r["away"], r["start"]), []).append(r)
+        for (home, away, start), rs in sorted(games.items(), key=lambda kv: kv[0][2]):
+            live = [r for r in rs if r["fair"] and 0.35 <= r["fair"] <= 0.9]
+            for r in live:
+                r["ev"] = r["fair"] * r["ru"] - 1
+            live.sort(key=lambda r: -r["ev"])
+            if not live or live[0]["ev"] < -0.05:
+                continue
+            taken = datetime.fromisoformat(live[0]["taken_at"].replace("Z", "+00:00"))
+            age = max(0, int((now - taken).total_seconds() // 60))
+            main, alt = live[0], (live[1] if len(live) > 1 else None)
+
+            def pack(r):
+                return {"label": _sel_label(r["market"], r["side"], r["point"], home, away),
+                        "price": r["ru"], "prob": r["fair"],
+                        "need": min_price(r["fair"]), "ev": r["ev"]}
+
+            out.append({"sport": sport, "home": home, "away": away, "start": start,
+                        "age_min": age, "main": pack(main),
+                        "alt": pack(alt) if alt else None})
+    return out
+
+
 def collect(db_path: Optional[str] = None) -> dict:
     from . import journal
     path = db_path or journal.DEFAULT_DB
@@ -108,6 +180,10 @@ def collect(db_path: Optional[str] = None) -> dict:
     out["vbank"] = _safe(lambda: _vbank(path))
     out["my_sandbox"] = _safe(lambda: _my_sandbox(db))
     out["picks"] = _safe(lambda: _picks(db))
+    out["markets"] = _safe(lambda: _markets(db))
+    out["selections"] = _safe(lambda: _selections(db))
+    from . import pari_lag
+    out["lag"] = _safe(lambda: pari_lag.find(db_path or journal.DEFAULT_DB))
 
     from . import sandbox
     out["lab"] = _safe(lambda: {"text": sandbox.lab_report(db)})

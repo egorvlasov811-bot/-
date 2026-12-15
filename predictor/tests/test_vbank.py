@@ -64,7 +64,7 @@ def test_report_days():
 def test_reanalysis_refreshes_price(tmp_path, monkeypatch):
     db = vbank.connect(str(tmp_path / "b.db"))
     sql = ("INSERT INTO vbank_cands (day, kickoff, competition, home, away, bet, grp, prob, padj, "
-           "price, book, ev) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(day, home, away, bet) "
+           "price, book, ev) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(day, home, away, bet, src) "
            "DO UPDATE SET price=excluded.price, ev=excluded.ev WHERE used=0")
     row = ["2026-10-24", "2026-10-24T18:00:00Z", "PL", "A", "B", "П1", "outcome", 0.6, 0.6]
     db.execute(sql, row + [1.65, "pari", -0.01])
@@ -72,7 +72,7 @@ def test_reanalysis_refreshes_price(tmp_path, monkeypatch):
     assert db.execute("SELECT price FROM vbank_cands").fetchone()[0] == 1.80
 
 
-def test_us_uses_ru_price(tmp_path, monkeypatch):
+def test_us_prefers_best_price(tmp_path, monkeypatch):
     from types import SimpleNamespace
     monkeypatch.setenv("FOOTY_BANK", "1")
     db = vbank.connect(str(tmp_path / "b.db"))
@@ -96,7 +96,10 @@ def test_us_uses_ru_price(tmp_path, monkeypatch):
     assert vbank.record_us("hockey", SimpleNamespace(game=SimpleNamespace(
         home="X", away="Y", start="2099-10-24T01:00:00Z"), bets=[off], per_book=pin), db) == 0
     r = db.execute("SELECT sport, bet, price FROM picks WHERE source='bank'").fetchone()
-    assert (r["sport"], r["bet"], r["price"]) == ("hockey", "ТБ 5.5", 1.95)
+    # банк берёт лучшую цену контор (best), когда она есть; Пари-кандидат тоже записан
+    assert (r["sport"], r["bet"], r["price"]) == ("hockey", "ТБ 5.5", 2.15)
+    n = db.execute("SELECT COUNT(*) FROM vbank_cands WHERE bet='ТБ 5.5'").fetchone()[0]
+    assert n == 2                              # 'ru' и 'best' рядом
 
 
 def test_pari_us_parsing():

@@ -20,6 +20,9 @@ def _price(odds: dict, key: tuple) -> Optional[float]:
         return ((odds.get("totals") or {}).get(f"{float(key[2]):g}") or {}).get(key[1])
     if key[0] == "spreads":
         return ((odds.get("spreads") or {}).get(key[1]) or {}).get(f"{float(key[2]):g}")
+    if key[0] == "ptot":              # тотал периода: ('ptot', '1', 'over', '0.5')
+        return (((odds.get("periods") or {}).get(key[1]) or {})
+                .get(f"{float(key[3]):g}") or {}).get(key[2])
     reg = odds.get("reg") or {}       # НХЛ, основное время (Пари/Фонбет)
     if key[0] == "reg1x2":
         return (reg.get("1x2") or {}).get(key[1])
