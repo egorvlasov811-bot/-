@@ -64,10 +64,11 @@ def test_place_today_respects_limits(tmp_path):
                                      "odds": 2.2, "ev": .1}], bank=20000) == 0
 
 
-def test_max_bets_day(tmp_path):
+def test_no_day_limit_but_no_duplicates(tmp_path):
+    """Лимита «4 в день» нет: 6 разных валуев ставятся все; повтор исхода нет."""
     db = _db(tmp_path)
     rows = [{"league": "NHL", "start": DAY + f"T0{i}:00:00Z", "home": f"H{i}",
              "away": f"A{i}", "market": "ml", "side": "home", "point": "",
              "prob": .5, "odds": 2.2, "ev": .1} for i in range(6)]
-    assert vb.place_today(db, rows=rows, bank=20000) == vb.MAX_BETS_DAY
+    assert vb.place_today(db, rows=rows, bank=20000) == 6
     assert vb.place_today(db, rows=rows, bank=20000) == 0

@@ -9,7 +9,7 @@
   - EV > 4%  -> 0.7% банка
   - EV 3–4%  -> 0.5% банка
   - EV < 3%  -> 0.3% банка (высокорисковые андердоги; в find() не попадают)
-  - максимум 4 ставки в день; 2 луза подряд -> СТОП на день
+  - 2 луза подряд -> СТОП на день
   - только одинары, экспрессов нет
 
 Ставки пишутся купонами source='value' в общий архив — рассчитываются
@@ -24,7 +24,6 @@ from typing import List, Optional
 
 MIN_EV = 0.03
 STAKE_TIERS = ((0.04, 0.007), (0.03, 0.005), (0.0, 0.003))   # (порог EV, % банка)
-MAX_BETS_DAY = 4
 STOP_AFTER_LOSSES = 2
 BANK = 20000.0            # база для расчёта % ставки: 0.5% = 100 — минимум контура
 SPORTS = {"NHL": ("nhl_lines", "nhl_snapshots"),
@@ -84,21 +83,15 @@ def _stopped_today(db, day: str) -> bool:
 
 def place_today(db, rows: Optional[List[dict]] = None, bank: float = BANK,
                 now: Optional[datetime] = None) -> int:
-    """Ставит найденные валуи одинарами с лимитами дня; возвращает число ставок."""
+    """Ставит найденные валуи одинарами; лимит дня снят, остаётся СТОП
+    после двух лузов подряд. Возвращает число ставок."""
     from . import picks
     now = now or datetime.now(timezone.utc)
     day = now.date().isoformat()
     if _stopped_today(db, day):
         return 0
-    n_today = db.execute("SELECT COUNT(*) FROM coupons WHERE source='value' "
-                         "AND substr(created_at, 1, 10)=?", (day,)).fetchone()[0]
-    left = MAX_BETS_DAY - n_today
-    if left <= 0:
-        return 0
     placed = 0
     for r in (rows if rows is not None else find(db)):
-        if placed >= left:
-            break
         bet = bet_label(r)
         if db.execute("SELECT 1 FROM picks WHERE source='value' AND home=? AND away=? "
                       "AND bet=? AND substr(kickoff,1,10)=?",
