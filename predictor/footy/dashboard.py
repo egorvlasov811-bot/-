@@ -122,8 +122,8 @@ def _sel_label(market: str, side: str, point: str, home: str, away: str) -> str:
 
 def _selections(db) -> List[dict]:
     """Отобранные котировки: из последнего снимка каждого предстоящего матча
-    основной выбор (лучший EV по цене Пари) и тень: рисковая (EV при шансе ≤55%)
-    и проходимая (максимальный шанс ≥65%)."""
+    основной выбор — самый вероятный исход (максимальный честный шанс);
+    тень: value (лучший EV) и риск (лучший EV при шансе ≤55%)."""
     from datetime import datetime, timezone
     now = datetime.now(timezone.utc)
     from .value import min_price
@@ -150,7 +150,7 @@ def _selections(db) -> List[dict]:
                 continue
             taken = datetime.fromisoformat(live[0]["taken_at"].replace("Z", "+00:00"))
             age = max(0, int((now - taken).total_seconds() // 60))
-            main = live[0]
+            main = max(live, key=lambda r: r["fair"])
             ml = {r["side"]: r for r in rs if r["market"] == "ml" and r["fair"]}
             fav_side = max(ml, key=lambda s: ml[s]["fair"]) if ml else None
 
@@ -175,16 +175,17 @@ def _selections(db) -> List[dict]:
                         "verdict": "можно" if ok else "не ставь",
                         "why": why, "shadow": shadow}
 
-            # тень: рисковая (лучший EV при шансе ≤ 55%) и проходимая
-            # (максимальный шанс ≥ 65%) — обе не совпадают с основным выбором
+            # тень: value (лучший EV) и риск (лучший EV при шансе ≤ 55%) —
+            # обе не совпадают с основным выбором
             shadows = []
-            risks = sorted((r for r in live[1:] if r["fair"] <= 0.55),
-                           key=lambda r: -r["ev"])
-            if risks:
-                shadows.append({**pack(risks[0]), "kind": "risk"})
-            safe = [r for r in live[1:] if r["fair"] >= 0.65]
-            if safe:
-                shadows.append({**pack(max(safe, key=lambda r: r["fair"])), "kind": "safe"})
+            rest = [r for r in live if r is not main]
+            by_ev = sorted(rest, key=lambda r: -r["ev"])
+            if by_ev:
+                shadows.append({**pack(by_ev[0]), "kind": "value"})
+            risks = sorted((r for r in rest if r["fair"] <= 0.55), key=lambda r: -r["ev"])
+            risk = next((r for r in risks if not by_ev or r is not by_ev[0]), None)
+            if risk:
+                shadows.append({**pack(risk), "kind": "risk"})
 
             out.append({"sport": sport, "home": home, "away": away, "start": start,
                         "age_min": age,

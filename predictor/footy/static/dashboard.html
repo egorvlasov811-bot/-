@@ -72,7 +72,7 @@
 
 <!-- ===================== ОТОБРАННЫЕ КОТИРОВКИ ===================== -->
 <details class="zone" open>
-<summary><h2>💠 Отобранные котировки · основной выбор и тень <span class="desc">из последних снимков журналов: лучший EV по цене Пари на матч + тень (риск ≤55% и проходимость ≥65%); &gt;180 мин без снимка — «ценовое наблюдение»</span></h2></summary>
+<summary><h2>💠 Отобранные котировки · самый вероятный исход и тень <span class="desc">из последних снимков журналов: основной выбор — исход с максимальным шансом на матч; тень — value (лучший EV) и риск (EV при шансе ≤55%); &gt;180 мин без снимка — «ценовое наблюдение»</span></h2></summary>
 <div id="selections"></div>
 </details>
 
@@ -179,7 +179,7 @@ function selCard(s) {
       <div class="muted" style="max-width:300px">${r.why || ""}</div>`;
   };
   const shadows = (s.shadows || []).map(r => {
-    const tag = r.kind === "risk" ? "ТЕНЬ · РИСК" : "ТЕНЬ · ПРОХОДИМОЕ";
+    const tag = r.kind === "risk" ? "ТЕНЬ · РИСК" : "ТЕНЬ · VALUE";
     return `<div class="muted" style="margin-top:6px">тень: ${r.label} @ ${num(r.price)}
       · победа ${(r.prob*100).toFixed(1).replace(".", ",")}%
       · <span class="verdict ${r.verdict === "можно" ? "ok" : "no"}" style="font-weight:400">${r.verdict}</span>
@@ -194,6 +194,7 @@ function selCard(s) {
         <div class="sel-match">${s.home} — ${s.away}</div>
         ${fav}
         <div class="sel-bet">▸ ${s.main.label}</div>
+        <span class="badge" style="border-color:#14532d;background:#0d1a12;color:#86efac">САМЫЙ ВЕРОЯТНЫЙ ИСХОД</span>
         ${shadows}
       </div>
       <div class="sel-side">

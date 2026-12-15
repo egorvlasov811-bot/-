@@ -67,7 +67,8 @@ def test_markets_vb_and_open_bets(tmp_path):
 
 
 def test_selections_shadows_and_reasons(tmp_path):
-    """Отобранные котировки: основной выбор с причиной вердикта, тень риск+проходимость."""
+    """Отобранные котировки: основной выбор — самый вероятный исход,
+    тень — value (лучший EV) и риск; у каждого вердикта есть причина."""
     from footy import picks, dashboard
     db = picks.connect(str(tmp_path / "t.db"))
     db.executescript("""
@@ -81,24 +82,24 @@ def test_selections_shadows_and_reasons(tmp_path):
                " '2026-12-16T02:00:00Z', NULL, NULL, NULL, NULL, NULL, NULL)")
     # ml: фаворит дома (fair .62) — для блока «фаворит»
     db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'ml', 'home', '', .62, 1.6, 1.60)")
-    # рисковая: шанс .44, кэф 2.30 (EV +1.2%)
+    # value: шанс .44, кэф 2.30 (EV +1.2%)
     db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'totals', 'over', '5.5', .44, 2.3, 2.30)")
-    # вторая рисковая — слабее по EV, останется в тени
-    db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'spreads', 'away', '+1.5', .50, 1.95, 1.95)")
-    # проходимая: шанс .70, кэф занижен (EV минус) — вердикт «не ставь» с причиной
+    # самый вероятный: шанс .70, кэф занижен (EV минус) — вердикт «не ставь» с причиной
     db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'team', 'home_over', '3.5', .70, 1.45, 1.40)")
+    # рисковая — слабее по EV, чем value-нога
+    db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'spreads', 'away', '+1.5', .50, 1.95, 1.95)")
     db.commit()
     out = dashboard._selections(db)
     assert len(out) == 1
     g = out[0]
     assert g["fav"] == "H" and g["fav_price"] == 1.6
-    assert g["main"]["label"].startswith("ТБ")
-    assert g["main"]["verdict"] == "можно"
-    assert "перевес" in g["main"]["why"]
-    kinds = {s["kind"] for s in g["shadows"]}
-    assert kinds == {"risk", "safe"}
-    safe = next(s for s in g["shadows"] if s["kind"] == "safe")
-    assert safe["verdict"] == "не ставь"
-    assert "порога" in safe["why"]
+    # основной выбор — максимальный шанс, даже если цена в минус
+    assert g["main"]["prob"] == 0.70
+    assert g["main"]["verdict"] == "не ставь"
+    assert "порога" in g["main"]["why"]
+    kinds = [s["kind"] for s in g["shadows"]]
+    assert kinds == ["value", "risk"], kinds
+    value = g["shadows"][0]
+    assert value["verdict"] == "можно" and "перевес" in value["why"]
     d = dashboard.collect(str(tmp_path / "t.db"))
     assert "selections" in d
