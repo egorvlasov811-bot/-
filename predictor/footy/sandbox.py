@@ -596,10 +596,11 @@ def autobet(db, cat: Catalog, now: Optional[datetime] = None) -> int:
 
 
 # ------------------------------------------------------------------ лаборатория
-# Тестовые счета Claude по рынкам: на КАЖДЫЙ разобранный ботом матч ставят по
-# LAB_STAKE на все линии рынка с шансом LAB_P_LO…LAB_P_HI по текущей цене Пари —
-# без отбора. Через пару недель видно, где (рынок × шанс × перевес) ставки по
-# Пари реально в плюсе, а где модель или линия ошибаются. Отчёт — lab_report().
+# Тестовые счета Claude по рынкам: на КАЖДЫЙ разобранный ботом матч ставят на все
+# линии рынка с шансом LAB_P_LO…LAB_P_HI по текущей цене Пари — без отбора.
+# Сумма — 1% от баланса счёта (минимум LAB_STAKE), ограничений по потолку нет.
+# Через пару недель видно, где (рынок × шанс × перевес) ставки по Пари реально
+# в плюсе, а где модель или линия ошибаются. Отчёт — lab_report().
 LAB = {-10: ("🧪 Тест: Ж/К", "cards", None), -11: ("🧪 Тест: ТБ голов", "goals", "ТБ"),
        -12: ("🧪 Тест: ТМ голов", "goals", "ТМ"), -13: ("🧪 Тест: угловые", "corners", None)}
 # НХЛ: рынки основного времени Пари (как она их считает) + победа с ОТ.
@@ -609,13 +610,18 @@ LAB_NHL = {-20: ("🧪 НХЛ: тоталы", ("regtot",)), -21: ("🧪 НХЛ: 
            -23: ("🧪 НХЛ: ОТ/буллиты (ничья в осн. время)", ("reg1x2:draw", "regdc:12")),
            -24: ("🧪 НХЛ: победа с ОТ", ("ml",)), -25: ("🧪 НХЛ: инд. тоталы", ("team",))}
 LAB_START = 1_000_000.0
-LAB_STAKE = 100.0
+LAB_STAKE = 100.0        # минимальная сумма на линию; дальше — 1% от баланса счёта
 LAB_P_LO, LAB_P_HI = 0.40, 0.92
 _LAB_CAT: Optional["Catalog"] = None
 
 
 def lab_enabled() -> bool:
     return bool(os.environ.get("FOOTY_LAB", "1"))
+
+
+def _lab_stake(db, uid: int) -> float:
+    """1% от баланса счёта лаборатории, не меньше LAB_STAKE."""
+    return max(LAB_STAKE, account(db, uid)["balance"] * 0.01)
 
 
 def lab_record(d: dict, db=None, cat=None, now: Optional[datetime] = None) -> int:
@@ -651,7 +657,7 @@ def lab_record(d: dict, db=None, cat=None, now: Optional[datetime] = None) -> in
                 continue
             try:
                 place(db, cat, uid, [{"id": ev["id"], "key": x["key"], "prob": r["prob"]}],
-                      LAB_STAKE, accept_changes=True, now=now)
+                      _lab_stake(db, uid), accept_changes=True, now=now)
                 n += 1
             except BetError:
                 continue
@@ -717,7 +723,7 @@ def lab_record_us(v, db=None, cat=None, now: Optional[datetime] = None) -> int:
             continue
         try:
             place(db, cat, uid, [{"id": ev["id"], "key": sk, "prob": b.prob}],
-                  LAB_STAKE, accept_changes=True, now=now)
+                  _lab_stake(db, uid), accept_changes=True, now=now)
             n += 1
         except BetError:
             continue
@@ -732,7 +738,8 @@ def lab_report(db) -> str:
         f"WHERE p.source='sandbox' AND b.uid IN ({','.join('?' * len(uids))}) "
         "AND p.prob IS NOT NULL", uids).fetchall()
     done = [r for r in rows if r["result"] is not None and r["result"] >= 0]
-    out = [f"🧪 Лаборатория: ставок {len(rows)}, рассчитано {len(done)} (по {LAB_STAKE:g} на линию, цена Пари)"]
+    out = [f"🧪 Лаборатория: ставок {len(rows)}, рассчитано {len(done)} "
+           f"(1% от счёта, мин {LAB_STAKE:g}; цена Пари)"]
 
     def line(name, rs):
         if not rs:

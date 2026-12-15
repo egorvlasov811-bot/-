@@ -164,7 +164,7 @@ def _pcand(db, home, away, padj, price, sport="hockey", day="2026-12-16", conf=T
 
 
 def test_premium_picks_double_from_high_prob_legs(tmp_path):
-    """Премиум: ноги от 80% → двойник из двух лучших разных матчей, флэт 1%."""
+    """Премиум: ноги от 80% → двойник из двух лучших разных матчей, сумма ¼ Келли."""
     from footy import vbank
     db = vbank.connect(str(tmp_path / "v.db"))
     _pcand(db, "H1", "A1", 0.85, 1.25)
@@ -173,7 +173,9 @@ def test_premium_picks_double_from_high_prob_legs(tmp_path):
     now = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
     assert vbank.premium_decide(db, now) == 1
     st = vbank.premium_state(db)
-    assert len(st["pending"]) == 1 and st["pending"][0]["stake"] == 100.0   # флэт 1% от 10 000
+    assert len(st["pending"]) == 1
+    stake = st["pending"][0]["stake"]
+    assert vbank.MIN_STAKE <= stake <= vbank.MAX_SHARE * vbank.PREMIUM_START   # ¼ Келли с потолком 5%
     n_legs = db.execute("SELECT COUNT(*) FROM picks WHERE source='bank' AND status='PREMIUM'").fetchone()[0]
     assert n_legs == 2                                                # двойник
     assert vbank.premium_decide(db, now) == 0     # на матчи уже есть премиум-ставки

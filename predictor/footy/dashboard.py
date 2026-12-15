@@ -216,7 +216,7 @@ def _premium(db_path) -> dict:
         hist.append({"legs": legs, "price": c["price"], "stake": c["stake"],
                      "result": c["result"], "pnl": (c["payout"] or 0) - c["stake"]})
     return {"bank": st["bank"], "start": vbank.PREMIUM_START,
-            "min_p": vbank.PREMIUM_MIN_P, "stake_pct": vbank.PREMIUM_STAKE,
+            "min_p": vbank.PREMIUM_MIN_P, "stake_rule": "¼ Келли · макс 5% банка",
             "settled": len(settled), "pending": len(st["pending"]),
             "w": won, "l": lost, "turnover": staked, "pnl": pnl,
             "roi": pnl / staked if staked else None, "history": hist}

@@ -37,7 +37,7 @@ P_LO, P_HI = 0.45, 0.90
 REPORT_DAYS = (0, 3)         # пн, чт
 PREMIUM_START = 10000.0      # премиум-контур: отдельный счёт, ноги от 80%
 PREMIUM_MIN_P = 0.80
-PREMIUM_STAKE = 0.01         # флэт 1% от премиум-банка
+# сумма — как в основном банке: ¼ Келли (stake_for), потолка 1% нет
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS vbank_cands (
@@ -355,12 +355,13 @@ def decide(db, now: Optional[datetime] = None, sport: Optional[str] = None) -> i
 
 # ------------------------------------------------------------------ премиум
 def premium_state(db) -> dict:
-    """Отдельный счёт премиум-контура (ноги от 80%, флэт 1%)."""
+    """Отдельный счёт премиум-контура (ноги от 80%, сумма — ¼ Келли)."""
     cs = db.execute("SELECT * FROM coupons WHERE source='bank' AND note='premium'").fetchall()
     settled = [c for c in cs if c["result"] is not None]
     pending = [c for c in cs if c["result"] is None]
     bank = PREMIUM_START + sum((c["payout"] or 0) - c["stake"] for c in settled)
-    return {"bank": bank, "settled": settled, "pending": pending}
+    return {"bank": bank, "free": bank - sum(c["stake"] for c in pending),
+            "settled": settled, "pending": pending}
 
 
 def _premium_bet_exists(db, home: str, away: str, day: str) -> bool:
@@ -396,16 +397,18 @@ def premium_decide(db, now: Optional[datetime] = None) -> int:
     legs = sorted(best.values(), key=lambda c: -c["padj"])[:2]
     if not legs:
         return 0
-    stake = float(int(st["bank"] * PREMIUM_STAKE // 10 * 10))
-    if stake < MIN_STAKE:
-        return 0
     if len(legs) == 2:
         p = legs[0]["padj"] * legs[1]["padj"]
         price = round(legs[0]["price"] * legs[1]["price"], 3)
         if p * price - 1 >= 0:
-            _place(db, legs, stake, "premium")
-            return 1
-    _place(db, [legs[0]], stake, "premium")
+            s = stake_for(p, price, st["free"], st["bank"])
+            if s:
+                _place(db, legs, s, "premium")
+                return 1
+    s = stake_for(legs[0]["padj"], legs[0]["price"], st["free"], st["bank"])
+    if not s:
+        return 0
+    _place(db, [legs[0]], s, "premium")
     return 1
 
 
