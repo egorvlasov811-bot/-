@@ -27,6 +27,12 @@
   button, a.btn { background:#2a3442; color:#d7dce3; border:0; border-radius:7px; padding:7px 16px; cursor:pointer; font:inherit; text-decoration:none; display:inline-block; }
   button:hover, a.btn:hover { background:#344052; }
   .zone { border-top:1px solid #1c232e; margin-top:14px; }
+  /* ---- сворачиваемые блоки ---- */
+  details.zone summary { cursor:pointer; list-style:none; }
+  details.zone summary::-webkit-details-marker { display:none; }
+  details.zone summary::before { content:"▸ "; color:#7d8590; font-size:13px; }
+  details.zone[open] summary::before { content:"▾ "; }
+  details.zone summary h2 { margin-top:14px; }
   .pill { display:inline-block; border-radius:20px; padding:2px 10px; font-size:12px; }
   .pill.g { background:#14532d; color:#86efac; } .pill.r { background:#7f1d1d; color:#fca5a5; }
   .nowrap { white-space:nowrap; }
@@ -59,53 +65,56 @@
 <body>
 <h1>🏀🏒⚽ footy — дашборд</h1>
 <div class="muted" id="stamp"></div>
-<p style="margin:8px 0 0"><button onclick="load()">Обновить</button> <span class="muted">метрики считаются при открытии · данные — локальный footy.db</span></p>
+<p style="margin:8px 0 0"><button onclick="load()">Обновить</button>
+<button onclick="refreshLine(this)">🔄 Обновить линию</button>
+<span class="muted">метрики считаются при открытии · данные — локальный footy.db</span>
+<span class="muted" id="refresh-status"></span></p>
 
 <!-- ===================== ОТОБРАННЫЕ КОТИРОВКИ ===================== -->
-<div class="zone">
-<h2>💠 Отобранные котировки · основной выбор и альтернатива <span class="desc">из последних снимков журналов: лучший EV по цене Пари на матч + тень; &gt;180 мин без снимка — «ценовое наблюдение»</span></h2>
+<details class="zone" open>
+<summary><h2>💠 Отобранные котировки · основной выбор и тень <span class="desc">из последних снимков журналов: лучший EV по цене Пари на матч + тень (риск ≤55% и проходимость ≥65%); &gt;180 мин без снимка — «ценовое наблюдение»</span></h2></summary>
 <div id="selections"></div>
-</div>
+</details>
 
 <!-- ===================== ОТКРЫТЫЕ БИЛЕТЫ ===================== -->
-<div class="zone">
-<h2>🎫 Открытые билеты <span class="desc">не рассчитанные ставки песочницы и банка: матч · ставка | кэф | шанс модели</span></h2>
+<details class="zone">
+<summary><h2>🎫 Открытые билеты <span class="desc">не рассчитанные ставки песочницы и банка: матч · ставка | кэф | шанс модели</span></h2></summary>
 <div class="card" style="padding:2px 0"><div id="openbets"></div></div>
-</div>
+</details>
 
 <!-- ===================== ПЕСОЧНИЦЫ ===================== -->
-<div class="zone">
-<h2>🎰 Песочницы <span class="desc">бот — модель ставит сама и обучается · моя — ваши виртуальные ставки (кнопка открывает страницу, где можно ставить)</span></h2>
+<details class="zone">
+<summary><h2>🎰 Песочницы <span class="desc">бот — модель ставит сама и обучается · моя — ваши виртуальные ставки (кнопка открывает страницу, где можно ставить)</span></h2></summary>
 <p style="margin:6px 0 0"><a class="btn" href="http://127.0.0.1:8060" target="_blank">🎰 Открыть песочницу — ставить здесь</a></p>
 <div class="grid" id="vbank"></div>
 <div class="grid" id="mysb"></div>
 <h2 style="margin-top:18px">🏆 Премиум <span class="desc">отдельный счёт — самое проходимое: ноги с шансом ≥ 80% по цене не ниже честной; двойник из двух лучших ног разных матчей, иначе одинар; флэт 1% премиум-банка</span></h2>
 <div class="grid" id="premium"></div>
 <div class="card" style="margin-top:10px"><div class="muted">История премиума (последние расчёты)</div><div id="premium-hist" style="margin-top:6px"></div></div>
-</div>
+</details>
 
 <!-- ===================== ВСЕ ВРЕМЯ ПО РЫНКАМ ===================== -->
-<div class="zone">
-<h2>📚 Все время по рынкам и сторонам <span class="desc">закрытые виртуальные билеты (песочница + банк). Проход = выиграно / (выиграно + проиграно); возвраты и аннулированные отдельно; «Итог» — P&amp;L в вирт. ₽ (одинары — по stake ноги, экспрессы целиком)</span> <span class="pill g" id="mv-closed">— закрыто</span></h2>
+<details class="zone">
+<summary><h2>📚 Все время по рынкам и сторонам <span class="desc">закрытые виртуальные билеты (песочница + банк). Проход = выиграно / (выиграно + проиграно); возвраты и аннулированные отдельно; «Итог» — P&amp;L в вирт. ₽ (одинары — по stake ноги, экспрессы целиком)</span> <span class="pill g" id="mv-closed">— закрыто</span></h2></summary>
 <div class="card"><table id="markets"><tr><th>Рынок</th><th>+ / − / возврат / аннул</th><th>Проход</th><th>Ср. кф</th><th>Модель</th><th>Итог</th></tr></table></div>
 <h2 style="margin-top:22px">⚡ Пари отстала <span class="desc">честный шанс сдвинулся между снимками, цена Пари прежняя — временный перевес</span></h2>
 <pre id="lag">—</pre>
-</div>
+</details>
 
 <!-- ============================ ОСНОВНАЯ СТАТИСТИКА ============================ -->
-<div class="zone">
-<h2>📊 Основная статистика <span class="desc">журналы трёх видов спорта, архив советов, калибровка, лаборатория</span></h2>
+<details class="zone">
+<summary><h2>📊 Основная статистика <span class="desc">журналы трёх видов спорта, архив советов, калибровка, лаборатория</span></h2></summary>
 <div class="grid" id="journals"></div>
 <div class="grid" id="picks"></div>
 <h2 style="margin-top:22px">Калибровка линии <span class="desc">обещанный шанс → фактический заход по корзинам</span></h2>
 <div class="card" id="calibration"></div>
 <h2 style="margin-top:22px">Лаборатория <span class="desc">тестовые счета по 100 на каждую линию рынка по цене Пари — что реально в плюсе</span></h2>
 <pre id="lab">—</pre>
-</div>
+</details>
 
 <!-- ============================ РОЛИ И ПРАВИЛА ============================ -->
-<div class="zone">
-<h2>🧠 Роли <span class="desc">слов «команда × площадка × фаворит/аутсайдер»: золотые — берём смелее, анти — не берём вообще</span></h2>
+<details class="zone">
+<summary><h2>🧠 Роли и правила <span class="desc">роли команд, единое правило отбора, заблокированные сегменты</span></h2></summary>
 <div class="grid2">
   <div class="card"><div class="muted">🟢 золотые слоты</div><table id="roles-golden"></table></div>
   <div class="card"><div class="muted">🔴 анти-слоты (не брать)</div><table id="roles-anti"></table></div>
@@ -131,7 +140,7 @@
     <td>❌ Тоталы НХЛ 75%+ по цене ниже честной (маржа)</td></tr>
 </table></div>
 <div class="card" style="margin-top:12px"><div class="muted">Заблокированные сегменты (бот сам снял по итогам, ROI ≤ −10% на 25+ ставках)</div><div id="blocked">—</div></div>
-</div>
+</details>
 
 <script>
 const pc = x => x == null ? "—" : (x*100).toFixed(1) + "%";
@@ -166,11 +175,17 @@ function selCard(s) {
     const ok = r.verdict === "можно";
     return `<div class="prob">победа ${(r.prob*100).toFixed(1).replace(".", ",")}%</div>
       <div class="muted">порог EV ${num(r.need)} · ${r.price ? "по кф " + num(r.price) + " · " + (r.by_price*100).toFixed(1).replace(".", ",") + "%" : "цены Пари нет"}</div>
-      <div><span class="verdict ${ok ? "ok" : "no"}">${ok ? "✅ можно" : "❌ не ставь"}</span></div>`;
+      <div><span class="verdict ${ok ? "ok" : "no"}">${ok ? "✅ можно" : "❌ не ставь"}</span></div>
+      <div class="muted" style="max-width:300px">${r.why || ""}</div>`;
   };
-  const alt = s.alt ? `<div class="muted" style="margin-top:6px">тень: ${s.alt.label} @ ${num(s.alt.price)}
-      · победа ${(s.alt.prob*100).toFixed(1).replace(".", ",")}%</div>
-      <span class="badge shadow">АЛЬТЕРНАТИВНАЯ СТОРОНА · ТЕНЬ</span>` : "";
+  const shadows = (s.shadows || []).map(r => {
+    const tag = r.kind === "risk" ? "ТЕНЬ · РИСК" : "ТЕНЬ · ПРОХОДИМОЕ";
+    return `<div class="muted" style="margin-top:6px">тень: ${r.label} @ ${num(r.price)}
+      · победа ${(r.prob*100).toFixed(1).replace(".", ",")}%
+      · <span class="verdict ${r.verdict === "можно" ? "ok" : "no"}" style="font-weight:400">${r.verdict}</span>
+      <br>${r.why || ""}</div>
+      <span class="badge shadow">${tag}</span>`;
+  }).join("");
   const fav = s.fav ? `<div class="muted">Фаворит по последнему снимку: ${s.fav} · КФ ${num(s.fav_price)} · ${s.age_min} мин назад</div>` : "";
   return `<div class="sel">
     <div class="sel-top"><span class="lg">${sport[0]} ${sport[1]} · до матча</span><span>${when} МСК</span></div>
@@ -179,7 +194,7 @@ function selCard(s) {
         <div class="sel-match">${s.home} — ${s.away}</div>
         ${fav}
         <div class="sel-bet">▸ ${s.main.label}</div>
-        ${alt}
+        ${shadows}
       </div>
       <div class="sel-side">
         ${side(s.main)}
@@ -292,6 +307,26 @@ function render(d) {
   document.getElementById("blocked").innerHTML = err(b) || (b && Object.keys(b).length
     ? `<table>${Object.entries(b).map(([k, v]) => `<tr><td class="nowrap">${k}</td><td>${v}</td></tr>`).join("")}</table>`
     : "<span class='muted'>нет — все сегменты в игре</span>");
+}
+
+async function refreshLine(btn) {
+  const st = document.getElementById("refresh-status");
+  btn.disabled = true;
+  st.textContent = "тяну линию (The Odds API ~6 кредитов + Пари)…";
+  try {
+    const r = await fetch("/api/refresh-line");
+    const d = await r.json();
+    if (d.ok) {
+      st.textContent = "линия обновлена ✓";
+      await load();
+    } else {
+      const bad = (d.runs || []).filter(x => x.code !== 0);
+      st.textContent = "ошибка: " + bad.map(b => b.cmd + ": " + (b.tail || "").split("\n").pop()).join(" | ");
+    }
+  } catch (e) {
+    st.textContent = "ошибка: " + e;
+  }
+  btn.disabled = false;
 }
 
 async function load() {

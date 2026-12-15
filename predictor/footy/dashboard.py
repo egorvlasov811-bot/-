@@ -122,18 +122,22 @@ def _sel_label(market: str, side: str, point: str, home: str, away: str) -> str:
 
 def _selections(db) -> List[dict]:
     """Отобранные котировки: из последнего снимка каждого предстоящего матча
-    основной выбор (лучший EV по цене Пари) и альтернатива."""
+    основной выбор (лучший EV по цене Пари) и тень: рисковая (EV при шансе ≤55%)
+    и проходимая (максимальный шанс ≥65%)."""
     from datetime import datetime, timezone
     now = datetime.now(timezone.utc)
     from .value import min_price
     out: List[dict] = []
     for sport, (s_t, l_t) in (("hockey", ("nhl_snapshots", "nhl_lines")),
                               ("basketball", ("nba_snapshots", "nba_lines"))):
-        rows = [dict(r) for r in db.execute(
-            f"SELECT l.game_id, l.market, l.side, l.point, l.fair, l.best, l.ru, "
-            f"s.taken_at, s.start, s.home, s.away FROM {l_t} l JOIN {s_t} s "
-            f"ON s.id = l.snapshot_id WHERE l.ru IS NOT NULL AND s.id IN ("
-            f"SELECT MAX(id) FROM {s_t} GROUP BY game_id) ORDER BY s.start")]
+        try:
+            rows = [dict(r) for r in db.execute(
+                f"SELECT l.game_id, l.market, l.side, l.point, l.fair, l.best, l.ru, "
+                f"s.taken_at, s.start, s.home, s.away FROM {l_t} l JOIN {s_t} s "
+                f"ON s.id = l.snapshot_id WHERE l.ru IS NOT NULL AND s.id IN ("
+                f"SELECT MAX(id) FROM {s_t} GROUP BY game_id) ORDER BY s.start")]
+        except Exception:
+            continue            # таблиц вида спорта нет — блок просто пуст
         games: dict = {}
         for r in rows:
             games.setdefault((r["home"], r["away"], r["start"]), []).append(r)
@@ -146,25 +150,48 @@ def _selections(db) -> List[dict]:
                 continue
             taken = datetime.fromisoformat(live[0]["taken_at"].replace("Z", "+00:00"))
             age = max(0, int((now - taken).total_seconds() // 60))
-            main, alt = live[0], (live[1] if len(live) > 1 else None)
+            main = live[0]
             ml = {r["side"]: r for r in rs if r["market"] == "ml" and r["fair"]}
             fav_side = max(ml, key=lambda s: ml[s]["fair"]) if ml else None
 
             def pack(r, shadow=False):
                 price = r["ru"]
+                need = min_price(r["fair"])
+                ok = bool(price and price >= need)
+                if ok:
+                    why = (f"кэф {price:.2f} выше честного порога {need:.2f} — перевес "
+                           f"{r['ev'] * 100:+.1f}% против оценки шанса")
+                else:
+                    gap = ((1 / price) - r["fair"]) * 100 if price else None
+                    why = (f"кэф {price:.2f} ниже честного порога {need:.2f} — Пари занижает "
+                           f"шанс на {gap:+.1f} п.п., перевеса нет" if price else
+                           "цены Пари нет в снимке — сравнить не с чем")
+                if age > 180:
+                    why += f" · снимок {age} мин назад, цена могла уйти"
                 return {"label": _sel_label(r["market"], r["side"], r["point"], home, away),
                         "price": price, "prob": r["fair"],
                         "by_price": round(1 / price, 3) if price else None,
-                        "need": min_price(r["fair"]), "ev": r["ev"],
-                        "verdict": "можно" if price and price >= min_price(r["fair"]) else "не ставь",
-                        "shadow": shadow}
+                        "need": need, "ev": r["ev"],
+                        "verdict": "можно" if ok else "не ставь",
+                        "why": why, "shadow": shadow}
+
+            # тень: рисковая (лучший EV при шансе ≤ 55%) и проходимая
+            # (максимальный шанс ≥ 65%) — обе не совпадают с основным выбором
+            shadows = []
+            risks = sorted((r for r in live[1:] if r["fair"] <= 0.55),
+                           key=lambda r: -r["ev"])
+            if risks:
+                shadows.append({**pack(risks[0]), "kind": "risk"})
+            safe = [r for r in live[1:] if r["fair"] >= 0.65]
+            if safe:
+                shadows.append({**pack(max(safe, key=lambda r: r["fair"])), "kind": "safe"})
 
             out.append({"sport": sport, "home": home, "away": away, "start": start,
                         "age_min": age,
                         "fav": (home if fav_side == "home" else away) if fav_side else None,
                         "fav_price": ml[fav_side]["best"] if fav_side else None,
                         "main": pack(main),
-                        "alt": pack(alt, shadow=True) if alt else None})
+                        "shadows": shadows})
     return out
 
 

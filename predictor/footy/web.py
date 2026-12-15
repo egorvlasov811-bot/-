@@ -20,6 +20,26 @@ from .service import FootyService, fixture_dict
 
 STATIC = os.path.join(os.path.dirname(__file__), "static", "index.html")
 DASHBOARD = os.path.join(os.path.dirname(__file__), "static", "dashboard.html")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _refresh_line() -> dict:
+    """Снимки линий НХЛ/НБА как в run_daily.sh — по нажатию кнопки."""
+    import subprocess
+    import sys
+    env = {**os.environ, "FOOTY_CL_ONLY": "1"}
+    runs = []
+    for journal in ("nhl-journal", "nba-journal"):
+        try:
+            p = subprocess.run([sys.executable, "-m", "footy", journal, "run", "--snapshot"],
+                               cwd=ROOT, env=env, capture_output=True, text=True,
+                               timeout=300)
+            tail = (p.stdout + "\n" + p.stderr).strip()[-600:]
+            runs.append({"cmd": journal, "code": p.returncode, "tail": tail})
+        except Exception as e:      # таймаут и т.п.
+            runs.append({"cmd": journal, "code": -1, "tail": f"{type(e).__name__}: {e}"})
+    return {"runs": runs,
+            "ok": all(r["code"] == 0 for r in runs)}
 
 
 def make_handler(service: FootyService):
@@ -54,6 +74,11 @@ def make_handler(service: FootyService):
                 elif url.path == "/api/dashboard":
                     from . import dashboard
                     self._json(dashboard.collect(q.get("db") or None))
+                elif url.path == "/api/refresh-line":
+                    # ручное обновление снимков линий (кнопка на дашборде).
+                    # ВНЕШНИЕ ЗАПРОСЫ: The Odds API (3 кредита на вид спорта)
+                    # + линия Пари — клик тратит ~6 кредитов.
+                    self._json(_refresh_line())
                 elif url.path == "/api/competitions":
                     self._json(service.competitions())
                 elif url.path == "/api/upcoming":

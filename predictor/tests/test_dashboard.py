@@ -64,3 +64,41 @@ def test_markets_vb_and_open_bets(tmp_path):
     assert len(ob) == 1 and ob[0]["source"] == "bank" and ob[0]["price"] == 1.6
     d = dashboard.collect(str(tmp_path / "t.db"))
     assert "markets_vb" in d and "open_bets" in d
+
+
+def test_selections_shadows_and_reasons(tmp_path):
+    """Отобранные котировки: основной выбор с причиной вердикта, тень риск+проходимость."""
+    from footy import picks, dashboard
+    db = picks.connect(str(tmp_path / "t.db"))
+    db.executescript("""
+    CREATE TABLE nhl_snapshots (id INTEGER PRIMARY KEY, taken_at TEXT, game_id INTEGER,
+      home TEXT, away TEXT, start TEXT, m_home REAL, f_home REAL, m_over55 REAL,
+      g_home TEXT, g_away TEXT, g_confirmed INTEGER);
+    CREATE TABLE nhl_lines (snapshot_id INTEGER, game_id INTEGER, market TEXT, side TEXT,
+      point TEXT, fair REAL, best REAL, ru REAL);
+    """)
+    db.execute("INSERT INTO nhl_snapshots VALUES (1, '2026-12-15T10:00:00+00:00', 7, 'H', 'A',"
+               " '2026-12-16T02:00:00Z', NULL, NULL, NULL, NULL, NULL, NULL)")
+    # ml: фаворит дома (fair .62) — для блока «фаворит»
+    db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'ml', 'home', '', .62, 1.6, 1.60)")
+    # рисковая: шанс .44, кэф 2.30 (EV +1.2%)
+    db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'totals', 'over', '5.5', .44, 2.3, 2.30)")
+    # вторая рисковая — слабее по EV, останется в тени
+    db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'spreads', 'away', '+1.5', .50, 1.95, 1.95)")
+    # проходимая: шанс .70, кэф занижен (EV минус) — вердикт «не ставь» с причиной
+    db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'team', 'home_over', '3.5', .70, 1.45, 1.40)")
+    db.commit()
+    out = dashboard._selections(db)
+    assert len(out) == 1
+    g = out[0]
+    assert g["fav"] == "H" and g["fav_price"] == 1.6
+    assert g["main"]["label"].startswith("ТБ")
+    assert g["main"]["verdict"] == "можно"
+    assert "перевес" in g["main"]["why"]
+    kinds = {s["kind"] for s in g["shadows"]}
+    assert kinds == {"risk", "safe"}
+    safe = next(s for s in g["shadows"] if s["kind"] == "safe")
+    assert safe["verdict"] == "не ставь"
+    assert "порога" in safe["why"]
+    d = dashboard.collect(str(tmp_path / "t.db"))
+    assert "selections" in d
