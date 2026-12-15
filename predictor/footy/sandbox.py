@@ -620,8 +620,10 @@ def lab_enabled() -> bool:
 
 def _lab_stake(db, uid: int) -> float:
     """10% от баланса счёта лаборатории — потолок, меньше можно.
-    Баланс в минусе — ставок нет (счёт показывает, что рынок слил)."""
-    return max(0.0, account(db, uid)["balance"] * 0.10)
+    Итог ниже 100 — ставки нет; баланс в минусе — тоже (счёт показывает,
+    что рынок слил)."""
+    stake = account(db, uid)["balance"] * 0.10
+    return stake if stake >= 100 else 0.0
 
 
 def lab_record(d: dict, db=None, cat=None, now: Optional[datetime] = None) -> int:
