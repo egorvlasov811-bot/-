@@ -21,3 +21,46 @@ def test_collect_real_db_shape():
     d = dashboard.collect()
     assert set(("football", "nhl", "nba", "vbank", "picks")) <= set(d)
     assert isinstance(d["picks"], dict)
+
+
+def test_markets_vb_and_open_bets(tmp_path):
+    """Все время по рынкам по вирт. билетам: одинар, возврат, экспресс; открытые."""
+    from footy import picks, dashboard
+    db = picks.connect(str(tmp_path / "t.db"))
+
+    def coupon(source, kind, stake):
+        cur = db.execute("INSERT INTO coupons (created_at, source, stake, price, note) "
+                         "VALUES ('2026-12-01T00:00:00+00:00', ?, ?, 1.9, ?)",
+                         (source, stake, kind))
+        return cur.lastrowid
+
+    def leg(cid, source, bet, grp, price, prob, result, stake=None):
+        db.execute("INSERT INTO picks (created_at, source, coupon_id, sport, home, away, "
+                   "kickoff, bet, grp, prob, price, stake, result) VALUES "
+                   "('2026-12-01T00:00:00+00:00', ?, ?, 'hockey', 'H', 'A', "
+                   "'2026-12-02T00:00:00Z', ?, ?, ?, ?, ?, ?)",
+                   (source, cid, bet, grp, prob, price, stake, result))
+
+    c1 = coupon("sandbox", "111", 100)          # одинар выиграл
+    leg(c1, "sandbox", "Фора гостей +1.5", "spread", 1.5, 0.7, 1, stake=100)
+    c2 = coupon("sandbox", "111", 100)          # одинар возврат
+    leg(c2, "sandbox", "ТБ 5.5", "totals", 1.9, 0.55, 0.5, stake=100)
+    c3 = coupon("sandbox", "111", 100)          # экспресс: одна нога проиграла
+    leg(c3, "sandbox", "Победа H (с ОТ)", "ml", 2.0, 0.5, 1)
+    leg(c3, "sandbox", "ТБ 6.5", "totals", 1.8, 0.5, 0)
+    c4 = coupon("bank", "single", 200)          # открытая ставка банка
+    leg(c4, "bank", "ИТМ 3 (осн. время)", "team", 1.6, 0.62, None, stake=200)
+    db.commit()
+
+    mv = dashboard._markets_vb(db)
+    rows = {r["grp"]: r for r in mv["rows"]}
+    assert mv["closed"] == 4                    # 4 ноги рассчитано
+    assert rows["spread"]["w"] == 1 and rows["spread"]["pnl"] == 50
+    assert rows["totals"]["p"] == 1 and rows["totals"]["ann"] == 0
+    assert "ml" not in rows                       # ноги экспресса — только в строке «экспресс»
+    exp = rows["экспресс"]
+    assert exp["l"] == 1 and exp["pnl"] == -100 and exp["hit"] == 0.0
+    ob = dashboard.open_bets(db)
+    assert len(ob) == 1 and ob[0]["source"] == "bank" and ob[0]["price"] == 1.6
+    d = dashboard.collect(str(tmp_path / "t.db"))
+    assert "markets_vb" in d and "open_bets" in d

@@ -130,7 +130,7 @@ def _selections(db) -> List[dict]:
     for sport, (s_t, l_t) in (("hockey", ("nhl_snapshots", "nhl_lines")),
                               ("basketball", ("nba_snapshots", "nba_lines"))):
         rows = [dict(r) for r in db.execute(
-            f"SELECT l.game_id, l.market, l.side, l.point, l.fair, l.ru, "
+            f"SELECT l.game_id, l.market, l.side, l.point, l.fair, l.best, l.ru, "
             f"s.taken_at, s.start, s.home, s.away FROM {l_t} l JOIN {s_t} s "
             f"ON s.id = l.snapshot_id WHERE l.ru IS NOT NULL AND s.id IN ("
             f"SELECT MAX(id) FROM {s_t} GROUP BY game_id) ORDER BY s.start")]
@@ -147,16 +147,102 @@ def _selections(db) -> List[dict]:
             taken = datetime.fromisoformat(live[0]["taken_at"].replace("Z", "+00:00"))
             age = max(0, int((now - taken).total_seconds() // 60))
             main, alt = live[0], (live[1] if len(live) > 1 else None)
+            ml = {r["side"]: r for r in rs if r["market"] == "ml" and r["fair"]}
+            fav_side = max(ml, key=lambda s: ml[s]["fair"]) if ml else None
 
-            def pack(r):
+            def pack(r, shadow=False):
+                price = r["ru"]
                 return {"label": _sel_label(r["market"], r["side"], r["point"], home, away),
-                        "price": r["ru"], "prob": r["fair"],
-                        "need": min_price(r["fair"]), "ev": r["ev"]}
+                        "price": price, "prob": r["fair"],
+                        "by_price": round(1 / price, 3) if price else None,
+                        "need": min_price(r["fair"]), "ev": r["ev"],
+                        "verdict": "можно" if price and price >= min_price(r["fair"]) else "не ставь",
+                        "shadow": shadow}
 
             out.append({"sport": sport, "home": home, "away": away, "start": start,
-                        "age_min": age, "main": pack(main),
-                        "alt": pack(alt) if alt else None})
+                        "age_min": age,
+                        "fav": (home if fav_side == "home" else away) if fav_side else None,
+                        "fav_price": ml[fav_side]["best"] if fav_side else None,
+                        "main": pack(main),
+                        "alt": pack(alt, shadow=True) if alt else None})
     return out
+
+
+def _markets_vb(db) -> dict:
+    """Все время по рынкам и сторонам — закрытые ноги виртуальных билетов
+    (песочница + банк). Одинары: P&L по stake ноги; экспрессы — отдельной
+    строкой целиком (stake купона), чтобы не дробить между рынками."""
+    from .picks import group_of
+    legs = [dict(r) for r in db.execute(
+        "SELECT p.*, c.stake AS c_stake, c.note AS c_kind FROM picks p "
+        "JOIN coupons c ON c.id = p.coupon_id "
+        "WHERE p.source IN ('sandbox','bank') AND p.result IS NOT NULL AND p.price IS NOT NULL "
+        "AND p.grp != ''").fetchall()]
+    closed = [l for l in legs if l["result"] >= 0]     # −1 = не рассчитано → «аннулировано»
+    agg: dict = {}
+
+    def bucket(name, l, stake):
+        a = agg.setdefault(name, {"w": 0, "l": 0, "p": 0, "ann": 0, "prices": [],
+                                  "probs": [], "pnl": 0.0, "stake": 0.0})
+        res = l["result"]
+        if res < 0:
+            a["ann"] += 1
+            return
+        a["w"] += res == 1
+        a["l"] += res == 0
+        a["p"] += res == 0.5
+        a["prices"].append(l["price"])
+        if l["prob"] is not None:
+            a["probs"].append(l["prob"])
+        if stake:
+            a["pnl"] += stake * ((l["price"] - 1) if res == 1 else (0 if res == 0.5 else -1))
+            a["stake"] += stake
+
+    for l in legs:
+        multi = l["c_kind"] in ("express",) or (
+            l["c_stake"] is not None and l["stake"] is None)
+        if multi:
+            continue        # экспрессы — после циклом по купонам
+        bucket(l["grp"], l, l["stake"] or 0)
+    # экспрессы целиком, одной строкой «экспресс»
+    exps = [dict(r) for r in db.execute(
+        "SELECT p.*, c.stake AS c_stake FROM picks p JOIN coupons c ON c.id = p.coupon_id "
+        "WHERE p.source IN ('sandbox','bank') AND p.result IS NOT NULL AND p.grp != '' "
+        "AND p.coupon_id IN (SELECT coupon_id FROM picks WHERE source IN ('sandbox','bank') "
+        "GROUP BY coupon_id HAVING COUNT(*) > 1)").fetchall()]
+    by_c: dict = {}
+    for l in exps:
+        by_c.setdefault(l["coupon_id"], []).append(l)
+    for cid, ls in by_c.items():
+        stake = ls[0]["c_stake"] or 0
+        price = 1.0
+        for l in ls:
+            price *= l["price"]
+        res = 0.0 if any(l["result"] == 0 for l in ls) else \
+            (min(l["result"] for l in ls) if any(l["result"] < 1 for l in ls) else 1.0)
+        pseudo = {"result": res, "price": round(price, 3),
+                  "prob": None}
+        bucket("экспресс", pseudo, stake if res >= 0 else 0)
+    rows = []
+    for name, a in agg.items():
+        decided = a["w"] + a["l"]
+        rows.append({"grp": name, "w": a["w"], "l": a["l"], "p": a["p"], "ann": a["ann"],
+                     "hit": a["w"] / decided if decided else None,
+                     "avg_price": sum(a["prices"]) / len(a["prices"]) if a["prices"] else None,
+                     "avg_prob": sum(a["probs"]) / len(a["probs"]) if a["probs"] else None,
+                     "pnl": a["pnl"], "stake": a["stake"]})
+    rows.sort(key=lambda r: -r["pnl"])
+    return {"closed": len(closed), "rows": rows}
+
+
+def open_bets(db) -> List[dict]:
+    """Открытые билеты (песочница + банк): ноги с кэфом и шансом."""
+    rows = [dict(r) for r in db.execute(
+        "SELECT p.sport, p.home, p.away, p.kickoff, p.bet, p.price, p.prob, p.stake, "
+        "p.source, c.note AS kind FROM picks p JOIN coupons c ON c.id = p.coupon_id "
+        "WHERE p.source IN ('sandbox','bank') AND p.result IS NULL "
+        "ORDER BY p.kickoff").fetchall()]
+    return rows
 
 
 def collect(db_path: Optional[str] = None) -> dict:
@@ -181,6 +267,8 @@ def collect(db_path: Optional[str] = None) -> dict:
     out["my_sandbox"] = _safe(lambda: _my_sandbox(db))
     out["picks"] = _safe(lambda: _picks(db))
     out["markets"] = _safe(lambda: _markets(db))
+    out["markets_vb"] = _safe(lambda: _markets_vb(db))
+    out["open_bets"] = _safe(lambda: open_bets(db))
     out["selections"] = _safe(lambda: _selections(db))
     from . import pari_lag
     out["lag"] = _safe(lambda: pari_lag.find(db_path or journal.DEFAULT_DB))

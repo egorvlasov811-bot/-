@@ -24,14 +24,36 @@
   .bar > div { height:100%; background:linear-gradient(90deg,#4ade80,#a3e635); }
   pre { white-space:pre-wrap; background:#171c24; border:1px solid #262e3a; border-radius:10px; padding:12px; font-size:12px; margin:0; }
   .err { color:#f87171; font-size:12px; }
-  button { background:#2a3442; color:#d7dce3; border:0; border-radius:7px; padding:7px 16px; cursor:pointer; font:inherit; }
-  button:hover { background:#344052; }
+  button, a.btn { background:#2a3442; color:#d7dce3; border:0; border-radius:7px; padding:7px 16px; cursor:pointer; font:inherit; text-decoration:none; display:inline-block; }
+  button:hover, a.btn:hover { background:#344052; }
   .zone { border-top:1px solid #1c232e; margin-top:14px; }
   .pill { display:inline-block; border-radius:20px; padding:2px 10px; font-size:12px; }
   .pill.g { background:#14532d; color:#86efac; } .pill.r { background:#7f1d1d; color:#fca5a5; }
   .nowrap { white-space:nowrap; }
   .rules td { border-bottom:1px solid #1c232e; padding:5px 12px 5px 0; font-size:13px; }
   .rules td:first-child { width:50%; }
+
+  /* ---- отобранные котировки (карточки как в референсе) ---- */
+  .sel { background:#171c24; border:1px solid #262e3a; border-radius:10px; padding:14px 16px; margin-bottom:10px; }
+  .sel-top { display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; color:#7d8590; font-size:12px; letter-spacing:.04em; }
+  .sel-top .lg { color:#7ee0a3; font-weight:700; }
+  .sel-body { display:flex; justify-content:space-between; gap:18px; margin-top:8px; flex-wrap:wrap; }
+  .sel-match { font-size:17px; font-weight:700; margin:2px 0 6px; }
+  .sel-bet { margin-top:8px; font-size:14px; }
+  .sel-side { text-align:right; min-width:240px; }
+  .sel-side .prob { font-size:17px; font-weight:700; }
+  .sel-side .prob .push { color:#9aa4b2; font-weight:400; }
+  .badge { display:inline-block; border:1px solid #4d3a12; background:#241c08; color:#ffd479; border-radius:6px;
+           padding:3px 8px; font-size:11px; font-weight:700; letter-spacing:.06em; margin-top:8px; }
+  .badge.shadow { border-color:#2b3442; background:#12161d; color:#8ab4f8; }
+  .verdict { display:inline-block; border-radius:6px; padding:2px 8px; font-size:12px; font-weight:700; }
+  .verdict.ok { background:#14532d; color:#86efac; }
+  .verdict.no { background:#7f1d1d; color:#fca5a5; }
+
+  /* ---- открытые билеты ---- */
+  .open-bet { display:flex; justify-content:space-between; align-items:baseline; gap:12px;
+              padding:9px 14px; border-bottom:1px solid #212935; flex-wrap:wrap; }
+  .open-bet .price { font-size:16px; font-weight:700; }
 </style>
 </head>
 <body>
@@ -41,31 +63,33 @@
 
 <!-- ===================== ОТОБРАННЫЕ КОТИРОВКИ ===================== -->
 <div class="zone">
-<h2>💠 Отобранные котировки · основной выбор и альтернатива <span class="desc">из последних снимков журналов: лучший EV по цене Пари на матч; возраст линии — минут с последнего снимка, &gt;180 — «ценовое наблюдение»</span></h2>
+<h2>💠 Отобранные котировки · основной выбор и альтернатива <span class="desc">из последних снимков журналов: лучший EV по цене Пари на матч + тень; &gt;180 мин без снимка — «ценовое наблюдение»</span></h2>
 <div id="selections"></div>
+</div>
+
+<!-- ===================== ОТКРЫТЫЕ БИЛЕТЫ ===================== -->
+<div class="zone">
+<h2>🎫 Открытые билеты <span class="desc">не рассчитанные ставки песочницы и банка: матч · ставка | кэф | шанс модели</span></h2>
+<div class="card" style="padding:2px 0"><div id="openbets"></div></div>
+</div>
+
+<!-- ===================== ПЕСОЧНИЦЫ ===================== -->
+<div class="zone">
+<h2>🎰 Песочницы <span class="desc">бот — модель ставит сама и обучается · моя — ваши виртуальные ставки (кнопка открывает страницу, где можно ставить)</span></h2>
+<p style="margin:6px 0 0"><a class="btn" href="http://127.0.0.1:8060" target="_blank">🎰 Открыть песочницу — ставить здесь</a></p>
+<div class="grid" id="vbank"></div>
+<div class="grid" id="mysb"></div>
 </div>
 
 <!-- ===================== ВСЕ ВРЕМЯ ПО РЫНКАМ ===================== -->
 <div class="zone">
-<h2>📚 Все время по рынкам и сторонам <span class="desc">закрытые билеты с кэфом: проход = выиграно / (выиграно + проиграно), возвраты отдельно; «Итог» — ед. при флэте 1 на билет</span></h2>
-<div class="card"><table id="markets"><tr><th>Спорт</th><th>Рынок</th><th>+ / − / возврат</th><th>Проход</th><th>Ср. кф</th><th>Модель</th><th>Итог</th></tr></table></div>
+<h2>📚 Все время по рынкам и сторонам <span class="desc">закрытые виртуальные билеты (песочница + банк). Проход = выиграно / (выиграно + проиграно); возвраты и аннулированные отдельно; «Итог» — P&amp;L в вирт. ₽ (одинары — по stake ноги, экспрессы целиком)</span> <span class="pill g" id="mv-closed">— закрыто</span></h2>
+<div class="card"><table id="markets"><tr><th>Рынок</th><th>+ / − / возврат / аннул</th><th>Проход</th><th>Ср. кф</th><th>Модель</th><th>Итог</th></tr></table></div>
 <h2 style="margin-top:22px">⚡ Пари отстала <span class="desc">честный шанс сдвинулся между снимками, цена Пари прежняя — временный перевес</span></h2>
 <pre id="lag">—</pre>
 </div>
 
-<!-- ============================ 1. ПЕСОЧНИЦА БОТА ============================ -->
-<div class="zone">
-<h2>🤖 Песочница бота — модель ставит сама и обучается <span class="desc">виртуальный банк 5 000 → 100 000 · кандидаты из карточек по линии Пари · шанс правится обучением (сегменты «рынок × корзина» + роли) · одинары EV≥+3%, экспрессы 2–3 ноги EV≥+6% · сумма ¼ Келли, максимум 5% банка · ставки пишутся в общий архив и рассчитываются тем же grader'ом</span></h2>
-<div class="grid" id="vbank"></div>
-</div>
-
-<!-- ============================ 2. МОЯ ПЕСОЧНИЦА ============================ -->
-<div class="zone">
-<h2>🎰 Моя песочница <span class="desc">ваши виртуальные ставки (10 000 монет на старте) — без денег, для проверки идей</span></h2>
-<div class="grid" id="mysb"></div>
-</div>
-
-<!-- ============================ 3. ОСНОВНАЯ СТАТИСТИКА ============================ -->
+<!-- ============================ ОСНОВНАЯ СТАТИСТИКА ============================ -->
 <div class="zone">
 <h2>📊 Основная статистика <span class="desc">журналы трёх видов спорта, архив советов, калибровка, лаборатория</span></h2>
 <div class="grid" id="journals"></div>
@@ -76,7 +100,7 @@
 <pre id="lab">—</pre>
 </div>
 
-<!-- ============================ 4. РОЛИ И ПРАВИЛА ============================ -->
+<!-- ============================ РОЛИ И ПРАВИЛА ============================ -->
 <div class="zone">
 <h2>🧠 Роли <span class="desc">слов «команда × площадка × фаворит/аутсайдер»: золотые — берём смелее, анти — не берём вообще</span></h2>
 <div class="grid2">
@@ -112,6 +136,8 @@ const cls = x => x == null ? "zero" : x > 0.001 ? "pos" : x < -0.001 ? "neg" : "
 const num = (x, d=2) => x == null ? "—" : (+x).toFixed(d);
 const err = b => b && b.error ? `<span class="err">${b.error}</span>` : null;
 const row = (k, v, c="") => `<div>${k}: <b class="${c}">${v}</b></div>`;
+const MSK = { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" };
+const MSK_FULL = { ...MSK, weekday: "short" };
 function card(title, big, lines) {
   return `<div class="card"><div class="muted">${title}</div><div class="big">${big}</div>${lines.join("")}</div>`;
 }
@@ -126,32 +152,89 @@ function journalCard(name, j) {
   return card(name, j.roi !== undefined ? pc(j.roi) : "—", lines);
 }
 
+function selCard(s) {
+  const sport = s.sport === "hockey" ? ["🏒", "NHL"] : ["🏀", "NBA"];
+  const stale = s.age_min > 180;
+  const start = new Date(s.start);
+  const days = Math.floor((start - Date.now()) / 86400000);
+  const when = days >= 1 ? `старт ${start.toLocaleString("ru-RU", MSK_FULL)}` :
+                           `старт сегодня ${start.toLocaleString("ru-RU", MSK)}`;
+  const side = r => {
+    const ok = r.verdict === "можно";
+    return `<div class="prob">победа ${(r.prob*100).toFixed(1).replace(".", ",")}%</div>
+      <div class="muted">порог EV ${num(r.need)} · ${r.price ? "по кф " + num(r.price) + " · " + (r.by_price*100).toFixed(1).replace(".", ",") + "%" : "цены Пари нет"}</div>
+      <div><span class="verdict ${ok ? "ok" : "no"}">${ok ? "✅ можно" : "❌ не ставь"}</span></div>`;
+  };
+  const alt = s.alt ? `<div class="muted" style="margin-top:6px">тень: ${s.alt.label} @ ${num(s.alt.price)}
+      · победа ${(s.alt.prob*100).toFixed(1).replace(".", ",")}%</div>
+      <span class="badge shadow">АЛЬТЕРНАТИВНАЯ СТОРОНА · ТЕНЬ</span>` : "";
+  const fav = s.fav ? `<div class="muted">Фаворит по последнему снимку: ${s.fav} · КФ ${num(s.fav_price)} · ${s.age_min} мин назад</div>` : "";
+  return `<div class="sel">
+    <div class="sel-top"><span class="lg">${sport[0]} ${sport[1]} · до матча</span><span>${when} МСК</span></div>
+    <div class="sel-body">
+      <div>
+        <div class="sel-match">${s.home} — ${s.away}</div>
+        ${fav}
+        <div class="sel-bet">▸ ${s.main.label}</div>
+        ${alt}
+      </div>
+      <div class="sel-side">
+        ${side(s.main)}
+        <div class="muted" style="margin-top:6px">снимок линии ${s.age_min} мин назад${stale ? " · линия устарела" : ""}</div>
+        ${stale ? '<div class="badge">ЦЕНОВОЕ НАБЛЮДЕНИЕ</div>' : ""}
+      </div>
+    </div>
+  </div>`;
+}
+
 function render(d) {
   document.getElementById("stamp").textContent = "db: " + d.db + " · обновлено " + new Date().toLocaleString("ru-RU");
   // отобранные котировки
   const S = d.selections || [];
-  document.getElementById("selections").innerHTML = err(S) || (S.length ? S.map(s => {
-    const badge = s.age_min > 180 ? '<span class="pill r">ценовое наблюдение</span>' : '<span class="pill g">в норме</span>';
-    const alt = s.alt ? `<div class="muted">тень: ${s.alt.label} @ ${s.alt.price.toFixed(2)} · порог EV ${s.alt.need.toFixed(2)} · ${(s.alt.ev*100).toFixed(1)}%</div>` : '';
-    return `<div class="card" style="margin-bottom:10px"><b>${s.home} — ${s.away}</b>
-      <span class="muted"> · ${s.sport === 'hockey' ? '🏒 NHL' : '🏀 NBA'} · старт ${new Date(s.start).toLocaleString('ru-RU', {day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</span>
-      <div style="margin:6px 0">✅ ${s.main.label} @ <b>${s.main.price.toFixed(2)}</b>
-        <span class="muted">· шанс ${(s.main.prob*100).toFixed(0)}% · порог EV ${s.main.need.toFixed(2)} · EV ${(s.main.ev*100).toFixed(1)}% · линия ${s.age_min} мин назад</span> ${badge}</div>${alt}</div>`;
-  }).join("") : "<span class='muted'>нет данных — прогоны 10:30/21:00 создадут снимки</span>");
-  // все время по рынкам
-  const M = d.markets || [];
+  document.getElementById("selections").innerHTML = err(S) ||
+    (S.length ? S.map(selCard).join("") :
+      "<span class='muted'>нет данных — прогоны 10:30/21:00 создадут снимки</span>");
+  // открытые билеты
+  const O = d.open_bets || [];
+  document.getElementById("openbets").innerHTML = err(O) ||
+    (O.length ? O.slice(0, 60).map(o =>
+      `<div class="open-bet"><span><b>${o.home} — ${o.away}</b> · ${o.bet}
+         <span class="muted">${o.source === "bank" ? "🤖 банк" : "🎰 песочница"}${o.kind === "express" ? " · экспресс" : ""}
+         · ${new Date(o.kickoff).toLocaleString("ru-RU", MSK)}</span></span>
+       <span class="price">${num(o.price)} <span class="muted">· победа ${pc(o.prob)}</span></span></div>`).join("")
+     : "<div class='muted' style='padding:12px 14px'>открытых билетов нет</div>");
+  // песочница бота
+  const vb = d.vbank || {};
+  document.getElementById("vbank").innerHTML = err(vb) || [
+    card("🤖 Банк бота", num(vb.bank, 0) + " ₽", [
+      row("цель", num(vb.target, 0) + " ₽"), row("свободно", num(vb.free, 0) + " ₽"),
+      row("в игре", num(vb.locked, 0) + " ₽"),
+      row("ставок рассчитано", vb.settled), row("в ожидании", vb.pending)]),
+    card("P/L банка", (vb.pnl >= 0 ? "+" : "") + num(vb.pnl, 0) + " ₽", [
+      row("оборот", num(vb.turnover, 0) + " ₽"), row("ROI", pc(vb.roi), cls(vb.roi))]),
+  ].join("");
+  // моя песочница
+  const ms = d.my_sandbox || {};
+  document.getElementById("mysb").innerHTML = err(ms) || (ms.accounts && ms.accounts.length ? [
+    card("🎰 Моя песочница", ms.bets + " ставок", [
+      row("стартовый балланс", num(ms.start, 0) + " 🪙"),
+      ...(ms.accounts || []).map(a => row(a.name, num(a.balance, 0) + " 🪙 · сбросов " + a.resets))]),
+    card("По статусам", "", Object.entries(ms.by_status || {}).map(([k, v]) =>
+      row(k, `${v.n} шт · оборот ${num(v.stake, 0)} · выплачено ${num(v.payout, 0)}`))),
+  ].join("") : card("Моя песочница", "—", ["<div class='muted'>счёт появится после первой ставки на странице песочницы</div>"]));
+  // все время по рынкам (виртуальные билеты)
+  const MV = d.markets_vb || {};
+  document.getElementById("mv-closed").textContent = (MV.closed ?? 0) + " закрыто";
   document.getElementById("markets").innerHTML =
-    "<tr><th>Спорт</th><th>Рынок</th><th>+ / − / возврат</th><th>Проход</th><th>Ср. кф</th><th>Модель</th><th>Итог</th></tr>" +
-    (err(M) || M.map(m => {
-      const decided = m.w + m.l;
-      const pnlCls = m.pnl > 0 ? "pos" : m.pnl < 0 ? "neg" : "zero";
-      const sport = m.sport === "hockey" ? "🏒" : m.sport === "basketball" ? "🏀" : "⚽";
-      return `<tr><td class="nowrap">${sport}</td><td><b>${m.grp}</b></td>
-        <td class="nowrap">${m.w} / ${m.l} / ${m.p}</td>
-        <td>${decided ? (m.w/decided*100).toFixed(1) + "%" : "—"}</td>
+    "<tr><th>Рынок</th><th>+ / − / возврат / аннул</th><th>Проход</th><th>Ср. кф</th><th>Модель</th><th>Итог</th></tr>" +
+    (err(MV) || (MV.rows || []).map(m => {
+      const pnlCls = cls(m.pnl);
+      return `<tr><td><b>${m.grp}</b></td>
+        <td class="nowrap">${m.w} / ${m.l} / ${m.p} / ${m.ann}</td>
+        <td>${m.hit != null ? (m.hit*100).toFixed(1) + "%" : "—"}</td>
         <td>${num(m.avg_price)}</td><td>${pc(m.avg_prob)}</td>
-        <td class="nowrap ${pnlCls}">${(m.pnl>=0?"+":"") + num(m.pnl)} ед.</td></tr>`;
-    }).join("") || "<tr><td colspan=7 class='muted'>нет закрытых билетов с кэфами</td></tr>");
+        <td class="nowrap ${pnlCls}">${(m.pnl>=0?"+":"") + num(m.pnl)} вирт</td></tr>`;
+    }).join("") || "<tr><td colspan=6 class='muted'>закрытых виртуальных билетов пока нет — песочница рассчитывает ставки при работе miniapp</td></tr>");
   const L = d.lag || [];
   document.getElementById("lag").textContent = err(L) ||
     (L.length ? L.slice(0, 10).map(s =>
@@ -159,28 +242,7 @@ function render(d) {
       `${(s.fair0*100).toFixed(0)}%→${(s.fair1*100).toFixed(0)}%, Пари ${s.price.toFixed(2)} ` +
       `EV ${(s.ev*100).toFixed(1)}%`).join("\n")
      : "сигналов нет — линия Пари везде успела за Pinnacle");
-  // 1. песочница бота
-  const vb = d.vbank || {};
-  document.getElementById("vbank").innerHTML = err(vb) || [
-    card("Банк бота сейчас", num(vb.bank, 0) + " ₽", [
-      row("цель", num(vb.target, 0) + " ₽"), row("старт", num(vb.start, 0) + " ₽"),
-      row("свободно", num(vb.free, 0) + " ₽"), row("в игре", num(vb.locked, 0) + " ₽")]),
-    card("Прогресс к цели", pc(vb.progress), [
-      `<div class="bar"><div style="width:${Math.min(100, (vb.progress||0)*100)}%"></div></div>`,
-      row("ставок рассчитано", vb.settled), row("в ожидании", vb.pending)]),
-    card("P/L банка", (vb.pnl >= 0 ? "+" : "") + num(vb.pnl, 0) + " ₽", [
-      row("оборот", num(vb.turnover, 0) + " ₽"), row("ROI", pc(vb.roi), cls(vb.roi))]),
-  ].join("");
-  // 2. моя песочница
-  const ms = d.my_sandbox || {};
-  document.getElementById("mysb").innerHTML = err(ms) || (ms.accounts && ms.accounts.length ? [
-    card("Счета песочницы", ms.bets + " ставок", [
-      row("стартовый балланс", num(ms.start, 0) + " 🪙"),
-      ...(ms.accounts || []).map(a => row(a.name, num(a.balance, 0) + " 🪙 · сбросов " + a.resets))]),
-    card("По статусам", "", Object.entries(ms.by_status || {}).map(([k, v]) =>
-      row(k, `${v.n} шт · оборот ${num(v.stake, 0)} · выплачено ${num(v.payout, 0)}`))),
-  ].join("") : card("Песочница", "—", ["<div class='muted'>счёт появится после первой ставки; история осталась в ТГ-боте — можно влить сюда текстом</div>")]);
-  // 3. статистика
+  // статистика
   document.getElementById("journals").innerHTML =
     journalCard("⚽ Футбол", d.football) + journalCard("🏒 NHL", d.nhl) + journalCard("🏀 NBA", d.nba);
   const p = d.picks || {};
@@ -197,7 +259,7 @@ function render(d) {
     : "<span class='muted'>появится после 20+ сыгранных матчей в корзине</span>");
   const lab = d.lab || {};
   document.getElementById("lab").textContent = lab.text || err(lab) || "пусто";
-  // 4. роли
+  // роли
   const rg = (d.roles || {}).golden || [], ra = (d.roles || {}).anti || [];
   const slotRu = s => s.replace("home_", "дома ").replace("away_", "в гостях ").replace("fav", "фаворит").replace("dog", "аутсайдер");
   const roleRow = r => `<tr><td class="nowrap"><b>${r.team}</b></td><td class="nowrap">${slotRu(r.slot)}</td><td class="nowrap">${pc(r.hit)}</td><td class="muted nowrap">${r.n || "ручн."} · ${r.sport}</td></tr>`;
@@ -210,7 +272,7 @@ function render(d) {
 }
 
 async function load() {
-  for (const id of ["vbank","mysb","journals","picks","calibration","selections"])
+  for (const id of ["vbank","mysb","journals","picks","calibration","selections","openbets","markets"])
     document.getElementById(id).innerHTML = "…";
   try {
     const r = await fetch("/api/dashboard");

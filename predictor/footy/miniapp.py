@@ -168,6 +168,7 @@ class App:
 def make_handler(app: App):
     with open(STATIC, "rb") as f:
         page_cache = {"t": os.path.getmtime(STATIC), "b": f.read()}
+    dev = bool(os.environ.get("FOOTY_SANDBOX_DEV"))   # локальный режим без Telegram
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "footy-sandbox/1.0"
@@ -194,14 +195,23 @@ def make_handler(app: App):
                     page_cache.update(t=os.path.getmtime(STATIC), b=f.read())
             self._send(200, page_cache["b"], "text/html; charset=utf-8")
 
+        def _dev_user(self) -> Optional[dict]:
+            """Локальный режим: только с этого же хоста, пользователь — владелец."""
+            if not dev or self.client_address[0] not in ("127.0.0.1", "::1", "localhost"):
+                return None
+            owner = app.owner()
+            return {"id": owner} if owner else None
+
         def _handle(self, method: str) -> None:
             url = urlparse(self.path)
             if method == "GET" and url.path in ("/", "/index.html"):
                 return self._page()
             if not url.path.startswith("/api/"):
                 return self._json({"error": "not found"}, 404)
-            auth = self.headers.get("Authorization", "")
-            user = check_init_data(auth[4:] if auth.startswith("tma ") else "", app.token)
+            user = self._dev_user()
+            if user is None:
+                auth = self.headers.get("Authorization", "")
+                user = check_init_data(auth[4:] if auth.startswith("tma ") else "", app.token)
             if user is None:
                 return self._json({"error": "Открой песочницу кнопкой в боте"}, 401)
             if not sb.allowed(app.db, int(user["id"])):
@@ -238,7 +248,7 @@ def make_handler(app: App):
 
 def serve(host: str = "127.0.0.1", port: int = 8060) -> None:
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
-    if not token:
+    if not token and not os.environ.get("FOOTY_SANDBOX_DEV"):
         raise RuntimeError("Нет TELEGRAM_BOT_TOKEN — без него не проверить вход из Telegram")
     from .tgbot import _http_api
     api = _http_api(token)
