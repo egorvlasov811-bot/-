@@ -15,20 +15,26 @@ NOW = datetime(2026, 10, 23, 12, tzinfo=timezone.utc)
 
 
 def test_single_and_express_choice(tmp_path):
+    """«Песок»: фильтр EV ≥6% / edge ≥3 п.п. / шанс ≥60% — каждый прошедший
+    матч получает одинар (экспресс остаётся запасным путём при малом банке)."""
     db = vbank.connect(str(tmp_path / "b.db"))
-    _cand(db, "A", "ТБ (2.5)", 0.60, 1.80)     # +8% — одинар
-    _cand(db, "C", "П1", 0.58, 1.78)           # +3.2% — одинар
-    _cand(db, "D", "ТБ (1.5)", 0.75, 1.37)     # +2.75% — в экспресс
-    _cand(db, "E", "1X", 0.80, 1.28)           # +2.4% — в экспресс
-    _cand(db, "F", "ТБ (1.5)", 0.82, 1.25)     # +2.5% — в экспресс (3 ноги ≈ +7.8%)
-    assert vbank.decide(db, NOW) == 4
+    _cand(db, "A", "ТБ (2.5)", 0.65, 1.75)     # +13.75% — одинар
+    _cand(db, "C", "П1", 0.70, 1.55)           # +8.5% — одинар
+    _cand(db, "D", "ТБ (1.5)", 0.80, 1.35)     # +8% — одинар
+    _cand(db, "E", "1X", 0.75, 1.45)           # +8.75% — одинар
+    _cand(db, "F", "ТБ (1.5)", 0.85, 1.30)     # +10.5% — одинар
+    _cand(db, "G", "П2", 0.55, 2.20)           # шанс <60% — не берём
+    _cand(db, "K", "12", 0.80, 1.32)           # edge <3 п.п. — не берём
+    assert vbank.decide(db, NOW) == 5          # 5 одинаров
     cs = db.execute("SELECT note, stake, price FROM coupons WHERE source='bank'").fetchall()
     kinds = sorted(c["note"] for c in cs)
-    assert kinds == ["express", "premium", "single", "single"]      # премиум добавил двойник
+    assert kinds == ["single"] * 5
     st = vbank.state(db)
     assert all(c["stake"] <= vbank.MAX_SHARE * vbank.START for c in cs)
-    assert st["locked"] == sum(c["stake"] for c in cs if c["note"] != "premium")  # премиум — отдельный счёт
+    assert st["locked"] == sum(c["stake"] for c in cs)
     assert vbank.decide(db, NOW) == 0                  # один матч — одна ставка
+    # премиум вне окна сверки (T-60…T-10) не ставит
+    assert vbank.premium_decide(db, NOW) == 0
 
 
 def test_bank_settles_through_archive(tmp_path):
@@ -78,8 +84,8 @@ def test_us_prefers_best_price(tmp_path, monkeypatch):
     db = vbank.connect(str(tmp_path / "b.db"))
     g = SimpleNamespace(home="Colorado Avalanche", away="Tampa Bay Lightning",
                         start="2099-10-24T01:00:00Z")
-    good = SimpleNamespace(label="ТБ 5.5", prob=0.55, best=2.15, avg=1.85, ru=1.95,
-                           ru_book="pari")                                     # Пари: +7%
+    good = SimpleNamespace(label="ТБ 5.5", prob=0.62, best=2.15, avg=1.85, ru=1.95,
+                           ru_book="pari")                                     # Пари: +21%
     thin = SimpleNamespace(label="ТМ 5.5", prob=0.50, best=2.10, avg=1.85, ru=1.85,
                            ru_book="pari")                                     # −7.5%
     none = SimpleNamespace(label="ТБ 6.5", prob=0.55, best=2.3, avg=2.2, ru=None, ru_book="")
@@ -170,7 +176,7 @@ def test_premium_picks_double_from_high_prob_legs(tmp_path):
     _pcand(db, "H1", "A1", 0.85, 1.25)
     _pcand(db, "H2", "A2", 0.82, 1.28)
     _pcand(db, "H3", "A3", 0.60, 2.10)            # ниже 80% — не берём
-    now = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 12, 16, 19, 20, tzinfo=timezone.utc)   # T-40 мин — в окне сверки
     assert vbank.premium_decide(db, now) == 1
     st = vbank.premium_state(db)
     assert len(st["pending"]) == 1
@@ -187,7 +193,20 @@ def test_premium_single_when_only_one_leg(tmp_path):
     from footy import vbank
     db = vbank.connect(str(tmp_path / "v.db"))
     _pcand(db, "H1", "A1", 0.90, 1.20)
-    now = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 12, 16, 19, 20, tzinfo=timezone.utc)   # T-40 мин — в окне сверки
     assert vbank.premium_decide(db, now) == 1
     n_legs = db.execute("SELECT COUNT(*) FROM picks WHERE source='bank' AND status='PREMIUM'").fetchone()[0]
     assert n_legs == 1                                                # одинар
+
+
+def test_football_value_leagues_whitelist(tmp_path, monkeypatch):
+    """ТЗ: футбол в контурах — только ЛЧ и топ-5 лиг; остальное отсекается."""
+    monkeypatch.setenv("FOOTY_BANK", "1")
+    db = vbank.connect(str(tmp_path / "b.db"))
+    for comp in ("Кубок России", "Чемпионат Беларуси", "EFL Cup"):
+        assert vbank.record_football({"kickoff": "2026-10-24T18:00:00Z",
+                                      "competition": comp}, db) == 0
+    assert db.execute("SELECT COUNT(*) FROM vbank_cands").fetchone()[0] == 0
+    for comp in ("UEFA Champions League", "Premier League", "La Liga",
+                 "Bundesliga", "Serie A", "Ligue 1", "Лига Чемпионов"):
+        assert any(k in comp.lower() for k in vbank.FOOTBALL_VALUE_LEAGUES)

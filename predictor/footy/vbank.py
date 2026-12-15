@@ -2,14 +2,18 @@
 
 Как ставит (на каждом разборе матча с линией российских контор — карточка,
 сборка дня, дайджест; лишних кредитов не тратит):
-  1. кандидаты — исходы с кэфом Пари/Фонбета/Марафона и шансом 45–90%;
+  1. кандидаты записываются с шансом 45–90% (обучение и «Песок»);
   2. шанс правится по ОБУЧЕНИЮ: в каждом сегменте «рынок × шанс» сравнивается,
      сколько ставок зашло и сколько обещали (все рассчитанные советы, бумажные
      и банковские ставки), со сглаживанием к 1 (PRIOR ожидаемых заходов);
-  3. одинар — если ожидание по исправленному шансу ≥ MIN_EV; экспресс 2–3
-     ног из разных матчей — только из ног с плюсовым ожиданием и если всё
-     вместе даёт ≥ EXPRESS_EV (у экспресса маржа перемножается);
-  4. сумма — четверть Келли от свободного банка, не больше MAX_SHARE банка.
+  3. «Песок» (виртуальные ставки) — фильтр институциональной схемы:
+     EV ≥ 6%, edge ≥ 3 п.п., вероятность ≥ 60%; потолка кэфа нет,
+     общие тоталы не исключены; одинар — лучший кандидат матча,
+     экспресс 2–3 ноги из разных матчей — если всё вместе ≥ EXPRESS_EV
+     (у экспресса маржа перемножается);
+  4. «Премиум» — отдельный счёт: ноги ≥ 80% по цене не ниже честной,
+     окно сверки T-60…T-10 минут до старта, сумма — ¼ Келли;
+  5. сумма — четверть Келли от свободного банка, не больше MAX_SHARE банка.
 Ставки — купоны source='bank' в общем архиве: рассчитываются тем же
 picks.grade, банк = старт + выигрыши − ставки. Один матч — одна ставка в день.
 
@@ -30,13 +34,19 @@ TARGET = 100000.0
 KELLY = 0.25
 MAX_SHARE = 0.05
 MIN_STAKE = 100.0      # меньше не ставим — сумма смысла не имеет (банк/премиум)
-MIN_EV = 0.03
+MIN_EV = 0.06          # «Песок»: одинар от +6% ожидания
 EXPRESS_EV = 0.06
 PRIOR = 15.0                 # сглаживание обучения: столько «ожидаемых» заходов
-P_LO, P_HI = 0.45, 0.90
+P_LO, P_HI = 0.45, 0.90      # запись кандидатов (обучение); ставки — по SAND_*
+SAND_P, SAND_EDGE = 0.60, 0.03    # фильтр «Песка»: шанс ≥60%, edge ≥3 п.п.
+                                  # потолка кэфа нет; общие тоталы не исключены
 REPORT_DAYS = (0, 3)         # пн, чт
+# футбол в контурах со ставками: только Лига Чемпионов и топ-5 лиг
+FOOTBALL_VALUE_LEAGUES = ("champions", "лига чемпионов", "premier league",
+                          "la liga", "bundesliga", "serie a", "ligue 1")
 PREMIUM_START = 10000.0      # премиум-контур: отдельный счёт, ноги от 80%
 PREMIUM_MIN_P = 0.80
+PREMIUM_T = (10, 60)         # окно сверки: от T-60 до T-10 минут до старта
 # сумма — как в основном банке: ¼ Келли (stake_for), потолка 1% нет
 
 SCHEMA = """
@@ -159,10 +169,9 @@ def record_football(d: dict, db=None) -> int:
     """Кандидаты из разбора матча + решение по ставкам. Возвращает число новых ставок."""
     if not enabled() or not d.get("kickoff"):
         return 0
-    if os.environ.get("FOOTY_CL_ONLY"):
-        comp = (d.get("competition") or "").lower()
-        if "лига чемпионов" not in comp and "champions" not in comp:
-            return 0            # футбол вне ЛЧ в песочницу не берём
+    comp = (d.get("competition") or "").lower()
+    if not any(k in comp for k in FOOTBALL_VALUE_LEAGUES):
+        return 0            # футбол вне ЛЧ и топ-5 лиг в контуры не берём
     from . import picks
     from .cards import card_picks, bet_name, _ru_best, consensus
     from .service import _agrees
@@ -301,6 +310,14 @@ def goalies_ok(c: dict) -> bool:
         return False
 
 
+def _sand_ok(c: dict) -> bool:
+    """Фильтр «Песка» (институциональная схема): EV ≥ 6%, edge ≥ 3 п.п.,
+    вероятность ≥ 60%. Потолка кэфа нет, общие тоталы не исключены."""
+    p, price = c["padj"] or 0.0, c["price"] or 0.0
+    return p >= SAND_P and price > 1.0 and c["ev"] >= MIN_EV \
+        and (p - 1 / price) >= SAND_EDGE
+
+
 def decide(db, now: Optional[datetime] = None, sport: Optional[str] = None) -> int:
     """Одинары с ожиданием ≥ MIN_EV, затем экспресс из оставшихся плюсовых ног."""
     now = now or _now()
@@ -310,7 +327,8 @@ def decide(db, now: Optional[datetime] = None, sport: Optional[str] = None) -> i
     cands = [dict(r) for r in db.execute(
         "SELECT * FROM vbank_cands WHERE used=0 AND kickoff > ?",
         (now.isoformat(),)).fetchall()]
-    cands = [c for c in cands if not _has_bet(db, c["home"], c["away"], c["day"])
+    cands = [c for c in cands if _sand_ok(c)
+             and not _has_bet(db, c["home"], c["away"], c["day"])
              and goalies_ok(c) and (sport is None or (c.get("sport") or "football") == sport)]
     best: Dict[tuple, dict] = {}            # лучший кандидат на матч
     for c in cands:
@@ -373,6 +391,7 @@ def _premium_bet_exists(db, home: str, away: str, day: str) -> bool:
 
 def premium_decide(db, now: Optional[datetime] = None) -> int:
     """Премиум: самое проходимое — ноги padj ≥ 80% по цене не ниже честной.
+    Окно сверки T-60…T-10 минут до старта (вратари, травмы, движение цены).
     Двойник из двух лучших ног разных матчей (если комбо не в минус),
     иначе одинар лучшей ноги."""
     from .value import min_price
@@ -380,9 +399,11 @@ def premium_decide(db, now: Optional[datetime] = None) -> int:
     st = premium_state(db)
     if st["bank"] < MIN_STAKE:
         return 0
+    lo = (now + timedelta(minutes=PREMIUM_T[0])).isoformat()
+    hi = (now + timedelta(minutes=PREMIUM_T[1])).isoformat()
     rows = [dict(r) for r in db.execute(
-        "SELECT * FROM vbank_cands WHERE kickoff > ? AND padj >= ? AND price IS NOT NULL",
-        (now.isoformat(), PREMIUM_MIN_P)).fetchall()]
+        "SELECT * FROM vbank_cands WHERE kickoff BETWEEN ? AND ? AND padj >= ? "
+        "AND price IS NOT NULL", (lo, hi, PREMIUM_MIN_P)).fetchall()]
     best: Dict[tuple, dict] = {}
     for c in rows:
         if c["price"] < min_price(c["padj"]):     # без минуса против честной цены
@@ -468,8 +489,10 @@ def render(db, now: Optional[datetime] = None) -> str:
                        f"ждал {s['exp']:.1f} → шансы ×{s['k']:.2f}")
     else:
         out.append("  пока мало рассчитанных ставок для выводов (нужно 8+ в сегменте)")
-    out.append(f"<i>Правила: одинар от +{MIN_EV * 100:.0f}% ожидания, экспресс 2–3 ноги от "
-               f"+{EXPRESS_EV * 100:.0f}%, сумма — ¼ Келли, не больше {MAX_SHARE * 100:.0f}% банка.</i>")
+    out.append(f"<i>Правила: «Песок» — EV ≥ +{MIN_EV * 100:.0f}%, edge ≥ "
+               f"{SAND_EDGE * 100:.0f} п.п., шанс ≥ {SAND_P * 100:.0f}%, потолка кэфа нет; "
+               f"экспресс 2–3 ноги от +{EXPRESS_EV * 100:.0f}%, сумма — ¼ Келли, "
+               f"не больше {MAX_SHARE * 100:.0f}% банка.</i>")
     return "\n".join(out)
 
 

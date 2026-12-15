@@ -27,7 +27,7 @@ def _refresh_line() -> dict:
     """Снимки линий НХЛ/НБА как в run_daily.sh — по нажатию кнопки."""
     import subprocess
     import sys
-    env = {**os.environ, "FOOTY_CL_ONLY": "1"}
+    env = {**os.environ}
     runs = []
     for journal in ("nhl-journal", "nba-journal"):
         try:

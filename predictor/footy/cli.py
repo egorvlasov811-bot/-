@@ -556,6 +556,34 @@ def cmd_backup(args: argparse.Namespace) -> int:
     return backup.run(args.db or DEFAULT_DB, args.dir or backup.DIR, notify)
 
 
+def cmd_today(args: argparse.Namespace) -> int:
+    """Валуи на сегодня: будущие матчи НХЛ/НБА из последних снимков линий."""
+    from . import journal, value_bets as vb
+    db = journal.connect(args.db or journal.DEFAULT_DB)
+    rows = vb.find(db, min_ev=args.min_ev, limit=args.limit)
+    if not rows:
+        print("Сегодня валуев нет")
+        return 0
+    print(f"{'Лига':<5} | {'Матч':<44} | {'Рынок':<26} | {'Prob':>6} | {'Odds':>5} "
+          f"| {'EV':>7} | Размер ставки")
+    print("-" * 118)
+    for r in rows:
+        start = r["start"][5:16].replace("T", " ")          # ММ-ДД ЧЧ:ММ
+        match = f"{r['home']} vs {r['away']}"
+        print(f"{r['league']:<5} | {match:<44.44} | {vb.bet_label(r):<26.26} | "
+              f"{r['prob'] * 100:5.1f}% | {r['odds']:5.2f} | {r['ev'] * 100:+6.2f}% | "
+              f"{r['stake_pct'] * 100:.1f}% банка (~{vb.stake_size(r['ev']):.0f} ₽)")
+    return 0
+
+
+def cmd_daily_alerts(args: argparse.Namespace) -> int:
+    from . import daily_alerts
+    return daily_alerts.main([
+        *(["--dry-run"] if args.dry_run else []),
+        *(["--place"] if args.place else []),
+        *(["--db", args.db] if args.db else [])])
+
+
 def cmd_moves(args: argparse.Namespace) -> int:
     _load_dotenv()
     from .data.rubk import RuBooks
@@ -1163,6 +1191,21 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--min-pp", dest="min_pp", type=float, default=4.0)
     sp.add_argument("--db", default=None)
     sp.set_defaults(func=cmd_moves)
+
+    sp = sub.add_parser("today", parents=[common],
+                        help="валуи на сегодня: будущие матчи НХЛ/НБА (EV, кэф, размер ставки)")
+    sp.add_argument("--min-ev", dest="min_ev", type=float, default=0.03)
+    sp.add_argument("--limit", type=int, default=10)
+    sp.add_argument("--db", default=None)
+    sp.set_defaults(func=cmd_today)
+
+    sp = sub.add_parser("daily-alerts", parents=[common],
+                        help="утренние алерты с валуями в Telegram (09:00 МСК)")
+    sp.add_argument("--dry-run", action="store_true", help="только показать текст")
+    sp.add_argument("--place", action="store_true",
+                    help="записать виртуальные ставки контура (source='value')")
+    sp.add_argument("--db", default=None)
+    sp.set_defaults(func=cmd_daily_alerts)
 
     sp = sub.add_parser("nhl-journal", parents=[common],
                         help="журнал NHL: run — итоги (+снимок), report — метрики и CLV")

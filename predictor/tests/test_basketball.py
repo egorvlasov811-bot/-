@@ -198,3 +198,51 @@ def test_team_total_model_and_bets():
     assert ("team", "away", "over", 110.5) in keys
     home_bet = next(b for b in v.bets if b.key[1] == "home")
     assert abs(home_bet.prob - 0.6) < 1e-9 and home_bet.best is None
+
+
+def test_b2b_fixed_adjustment_and_rest_info():
+    """ТЗ: b2b фиксирован — тотал матча −3, фора −1.5; rest_info считает дни."""
+    games = _season(240)
+    m = bb.NbaModel(games, "2026-12-31", bb.NbaParams(prior_games=2, half_life_days=1000))
+    p0 = m.predict("Strong", "Weak")
+    p1 = m.predict("Strong", "Weak", b2b_home=True)
+    assert abs((p1["total"] - p0["total"]) + 3.0) < 1e-9      # тотал −3
+    assert abs((p1["margin"] - p0["margin"]) + 1.5) < 1e-9      # фора −1.5
+    p2 = m.predict("Strong", "Weak", b2b_away=True)
+    assert abs((p2["total"] - p0["total"]) + 3.0) < 1e-9
+    assert abs((p2["margin"] - p0["margin"]) - 1.5) < 1e-9
+    g1 = NbaGame(1, "2025-11-01", "2025-11-01T00:00:00Z", "A", "B", "A", "B", "post", 100, 90)
+    g2 = NbaGame(2, "2025-11-02", "2025-11-02T00:00:00Z", "C", "A", "C", "A", "post", 100, 90)
+    g3 = NbaGame(3, "2025-11-05", "2025-11-05T00:00:00Z", "A", "D", "A", "D", "pre")
+    r = bb.rest_info([g1, g2, g3])
+    assert r[2][:2] == (False, True) and r[2][3] == 1     # A (гость) вчера играла
+    assert r[3][2] == 3 and r[3][3] == 999                # A отдыхала 3 дня, D не играла
+
+
+def test_playerline_usg_and_star_out_reduction():
+    """ТЗ: usage proxy из боксскора; звезда (usg>25) out -> −(очки+передачи) тоталу."""
+    from footy.data.nba import PlayerLine, parse_boxscore
+    from footy.basketball_service import Absence, BasketballService
+    js = {"boxscore": {"players": [{"team": {"displayName": "A"}, "statistics": [{
+        "keys": ["minutes", "points", "assists", "fieldGoalsMade-fieldGoalsAttempted",
+                 "freeThrowsMade-freeThrowsAttempted", "turnovers"],
+        "athletes": [
+            {"athlete": {"id": "1", "displayName": "Star"},
+             "stats": ["35", "30", "9", "11-20", "8-10", "4"]},
+            {"athlete": {"id": "2", "displayName": "Role"},
+             "stats": ["30", "10", "2", "4-8", "2-2", "1"]},
+            {"athlete": {"id": "3", "displayName": "Bench"},
+             "stats": ["12", "4", "1", "2-4", "0-0", "1"]},
+        ]}]}]}}
+    bx = parse_boxscore(js)
+    rows = {r.pid: r for r in bx["A"]}
+    assert rows["1"].pts == 30 and rows["1"].ast == 9
+    assert rows["1"].usg > 50            # 20 + 0.44·10 + 4 = 28.4 из ~44.6 командных
+    assert rows["3"].usg < 15
+    svc = BasketballService()
+    svc._avg = {"1": (39.0, 28.4)}       # ср. очки+передачи, ср. usage
+    red = svc._star_out_reduction([Absence("Star", "Out", 15.0, 0.0, "1"),
+                                   Absence("Role", "Out", 5.0, 0.0, "2")])
+    assert red == 39.0                   # только звезда со usage >25
+    red2 = svc._star_out_reduction([Absence("Star", "Doubtful", 15.0, 0.25, "1")])
+    assert red2 == 0.0                   # не точный out — без поправки

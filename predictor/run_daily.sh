@@ -4,7 +4,6 @@
 # только запросы к публичным API (NHL, ESPN, The Odds API, линии Пари).
 set -uo pipefail
 cd "$(dirname "$0")"
-export FOOTY_CL_ONLY=1          # футбол в песочницу — только Лига чемпионов
 mkdir -p logs
 {
   echo "== $(date '+%F %T') =="

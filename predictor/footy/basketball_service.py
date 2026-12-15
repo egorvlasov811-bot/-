@@ -8,8 +8,12 @@
 (≥ линия − 3 п.п.).
 
 Состав: травмы ESPN (Out / Doubtful / Day-To-Day) и текущий ростер команды
-(учитывает обмены) -> сдвиг Availability. Линия: The Odds API basketball_nba,
-рынки h2h + spreads + totals — 3 кредита за запрос, кэш 30 минут, по запросу.
+(учитывает обмены) -> сдвиг Availability. Дополнительно (ТЗ): игрок со usage
+proxy >25% точно out -> тотал команды минус его средние очки+передачи.
+Отдых (ТЗ): b2b фиксирован в модели (тотал −3, фора −1.5); отдых 3+ дней
+против вчерашней игры соперника -> +2 очка отдохнувшей команде.
+Линия: The Odds API basketball_nba, рынки h2h + spreads + totals — 3 кредита
+за запрос, кэш 30 минут, по запросу.
 """
 
 from __future__ import annotations
@@ -45,6 +49,7 @@ class Absence:
     status: str
     value: float
     play: float
+    pid: str = ""        # для поправки «звезда out»: usage и очки+ассисты из boxscore
 
 
 @dataclass
@@ -58,6 +63,8 @@ class BView:
     likely: Optional[HBet] = None
     absent: Tuple[list, list] = ((), ())
     b2b: Tuple[bool, bool] = (False, False)
+    rest_adv: Optional[str] = None        # фактор «отдых 3+ дней против вчерашней игры»
+    star_out: Tuple[float, float] = (0.0, 0.0)   # минус тоталу за звёзд out (х, г)
 
 
 def _play(status: str) -> float:
@@ -81,6 +88,8 @@ class BasketballService:
         self._odds = None
         self._odds_ts = 0.0
         self._games: List[NbaGame] = []
+        self._avg: Optional[Dict[str, Tuple[float, float]]] = None
+        # {pid: (ср. очки+передачи, ср. usage proxy)} по сыгранным матчам сезона
 
     # ------------------------------------------------------------ модель
     def model(self) -> Tuple[bb.NbaModel, bb.Availability]:
@@ -90,6 +99,7 @@ class BasketballService:
             self._games = games
             self._model = bb.NbaModel(games, today + "T23:59", self.params)
             av = bb.Availability()
+            tot: Dict[str, List[float]] = {}
             t = self.data.today()
             since = date(t.year - 1 if t.month >= 9 else t.year - 2, 10, 1).isoformat()
             for g in games:
@@ -102,9 +112,29 @@ class BasketballService:
                 for team in (g.home, g.away):
                     if team in bx:
                         av.update(team, bx[team])
+                        for r in bx[team]:
+                            if r.played:
+                                s = tot.setdefault(r.pid, [0.0, 0.0, 0.0])
+                                s[0] += r.pts + r.ast
+                                s[1] += r.usg
+                                s[2] += 1
+            self._avg = {p: (s[0] / s[2], s[1] / s[2]) for p, s in tot.items()
+                         if s[2] >= 3}
             self._av = av
             self._day = today
         return self._model, self._av
+
+    def _star_out_reduction(self, absent: List[Absence]) -> float:
+        """ТЗ: игрок со Usage Rate >25% точно пропускает -> тотал команды
+        минус его средние очки + передачи."""
+        red = 0.0
+        for a in absent:
+            if a.play != 0 or not a.pid:
+                continue
+            avg = (self._avg or {}).get(a.pid)
+            if avg and avg[1] > 25.0:
+                red += avg[0]
+        return red
 
     def _team_total_bets(self, v: BView, model, g: NbaGame) -> None:
         """Инд. тоталы по линиям Пари/Фонбета: честная вероятность — из модели
@@ -180,7 +210,7 @@ class BasketballService:
                 e = 1.0
             x += v * (e - usual.get(p, 0.0))
             if p in injuries and v >= 3:
-                absent.append(Absence(injuries[p][0], injuries[p][1], v, e))
+                absent.append(Absence(injuries[p][0], injuries[p][1], v, e, p))
         absent.sort(key=lambda a: -a.value)
         return x, absent
 
@@ -208,16 +238,41 @@ class BasketballService:
     # ------------------------------------------------------------ разбор
     def analyze(self, g: NbaGame, with_odds: bool = True) -> BView:
         model, av = self.model()
-        rest = bb.rest_flags(self._games + [g])
-        bh, ba = rest.get(g.id, (False, False))
+        info = bb.rest_info(self._games + [g])
+        bh, ba, dh, da = info.get(g.id, (False, False, 999, 999))
         m = model.predict(g.home, g.away, bh, ba)
+        # rest advantage (ТЗ): соперник вчера играл, команда отдыхала 3+ дня -> +2
+        rest_adv = None
+        if dh >= bb.REST_ADV_DAYS and ba:
+            m["pts_home"] += bb.REST_ADV_PTS
+            m["margin"] += bb.REST_ADV_PTS
+            m["total"] += bb.REST_ADV_PTS
+            m["p_home"] = bb._phi(m["margin"] / m["sigma"])
+            rest_adv = f"💤 {g.home} отдыхала {dh}+ дней против вчерашней игры {g.away}: " \
+                       f"+{bb.REST_ADV_PTS:g} очка"
+        elif da >= bb.REST_ADV_DAYS and bh:
+            m["pts_away"] += bb.REST_ADV_PTS
+            m["margin"] -= bb.REST_ADV_PTS
+            m["total"] += bb.REST_ADV_PTS
+            m["p_home"] = bb._phi(m["margin"] / m["sigma"])
+            rest_adv = f"💤 {g.away} отдыхала {da}+ дней против вчерашней игры {g.home}: " \
+                       f"+{bb.REST_ADV_PTS:g} очка"
         inj = self._injuries(g)
         xh, ah = self.lineup_shift(av, g.home, g.home_abbr, inj.get(g.home, {}))
         xa, aa = self.lineup_shift(av, g.away, g.away_abbr, inj.get(g.away, {}))
         m["margin"] += BETA * (xh - xa)
         m["total"] += GAMMA * (xh + xa)
+        # ТЗ: звезда (usage >25%) точно out -> тотал команды минус её очки+передачи
+        red_h, red_a = self._star_out_reduction(ah), self._star_out_reduction(aa)
+        if red_h:
+            m["pts_home"] -= red_h
+            m["total"] -= red_h
+        if red_a:
+            m["pts_away"] -= red_a
+            m["total"] -= red_a
         m["p_home"] = bb._phi(m["margin"] / m["sigma"])
-        v = BView(g, m, absent=(ah, aa), b2b=(bh, ba))
+        v = BView(g, m, absent=(ah, aa), b2b=(bh, ba), rest_adv=rest_adv,
+                  star_out=(red_h, red_a))
         try:
             from . import context
             v.context_lines = context.game_context(self._games or [],
@@ -365,7 +420,17 @@ def render(v: BView) -> str:
             extra.append(s)
     b2b = [team for team, f in ((g.home, v.b2b[0]), (g.away, v.b2b[1])) if f]
     if b2b:
-        extra.append(f"😴 Вчера играли: {', '.join(_esc(x) for x in b2b)}")
+        extra.append(f"😴 Вчера играли (тотал −3, фора −1.5): {', '.join(_esc(x) for x in b2b)}")
+    if v.rest_adv:
+        extra.append(_esc(v.rest_adv))
+    sh, sa = v.star_out
+    if sh or sa:
+        parts = []
+        if sh:
+            parts.append(f"{_esc(g.home)} −{sh:.0f}")
+        if sa:
+            parts.append(f"{_esc(g.away)} −{sa:.0f}")
+        extra.append("🚑 звёзды out (usage >25%): тотал " + ", ".join(parts))
     if extra:
         lines += [""] + extra
     for cl in getattr(v, "context_lines", []) or []:

@@ -1,11 +1,14 @@
 """Модель NBA: рейтинги атаки/обороны по очкам -> фора, победа, тотал.
 
-  * очки хозяев = μ + дом + атака_х + оборона_г (+ поправка за back-to-back),
-    очки гостей = μ + атака_г + оборона_х; взвешенный МНК с затуханием по
-    времени и «псевдо-матчами» (тянут к среднему при малой выборке);
+  * очки хозяев = μ + дом + атака_х + оборона_г, очки гостей = μ + атака_г +
+    оборона_х; взвешенный МНК с затуханием по времени и «псевдо-матчами»
+    (тянут к среднему при малой выборке);
   * разница очков ~ Normal(μ_разн, σ), тотал ~ Normal(μ_тот, σ_т): σ — по
     остаткам. Ничьих нет (овертайм), поэтому P(победа) = Φ(разница / σ);
-  * back-to-back: команда, игравшая накануне, — отдельный коэффициент.
+  * back-to-back (ТЗ): команда, игравшая вчера, — фиксированная поправка:
+    свои очки −2.25, очки соперника −0.75 → тотал матча −3, фора −1.5;
+  * rest advantage (ТЗ): соперник играл вчера, а команда отдыхала 3+ дня —
+    +2 очка отдохнувшей (сервис применяет, см. basketball_service).
 
 Ориентиры для проверки: Elo в стиле FiveThirtyEight и закрывающая линия
 ESPN BET / DraftKings. Итог (README): модель намного лучше Elo, но хуже линии,
@@ -18,6 +21,11 @@ import math
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Dict, List, Optional, Sequence, Tuple
+
+B2B_OWN = 2.25   # свои очки команды после вчерашней игры
+B2B_OPP = 0.75   # соперник тоже тускнеет: итого тотал −3, фора −1.5
+REST_ADV_DAYS = 3    # столько дней отдыха для фактора «rest advantage»
+REST_ADV_PTS = 2.0   # очка отдохнувшей команде против вчерашней
 
 
 @dataclass
@@ -51,6 +59,23 @@ def rest_flags(games: Sequence) -> Dict[int, Tuple[bool, bool]]:
     return out
 
 
+def rest_info(games: Sequence) -> Dict[int, Tuple[bool, bool, int, int]]:
+    """{id: (b2b хозяев, b2b гостей, дней отдыха хозяев, гостей)}.
+    Отдых = календарных дней с прошлой игры команды (0 — играли вчера,
+    999 — в выборке ещё не играла)."""
+    last: Dict[str, date] = {}
+    out = {}
+    for g in sorted(games, key=lambda g: g.start):
+        d = _d(g.start) if len(g.start) >= 10 else _d(g.date)
+        dh = (d - last[g.home]).days if g.home in last else 999
+        da = (d - last[g.away]).days if g.away in last else 999
+        out[g.id] = (last.get(g.home) == d - timedelta(days=1),
+                     last.get(g.away) == d - timedelta(days=1), dh, da)
+        last[g.home] = d
+        last[g.away] = d
+    return out
+
+
 class NbaModel:
     def __init__(self, games: Sequence, ref_date: str, params: Optional[NbaParams] = None,
                  rest: Optional[Dict[int, Tuple[bool, bool]]] = None):
@@ -71,31 +96,28 @@ class NbaModel:
         dfn = {t: 0.0 for t in teams}
         sw = sum(r[4] for r in rows) or 1.0
         mu = sum(r[4] * (r[2] + r[3]) / 2 for r in rows) / sw if rows else 112.0
-        hca, b2b = 2.5, 1.5
+        hca = 2.5
         for _ in range(p.iters if rows else 0):
-            # хозяева: hs = mu + hca + att_h + dfn_a - b2b*bh ; гости: as = mu + att_a + dfn_h - b2b*ba
-            num = sum(r[4] * ((r[2] - hca - att[r[0]] - dfn[r[1]] + b2b * r[5]) +
-                              (r[3] - att[r[1]] - dfn[r[0]] + b2b * r[6])) for r in rows)
+            # b2b не фитируем — фиксированная поправка ТЗ применяется в _pts
+            num = sum(r[4] * ((r[2] - hca - att[r[0]] - dfn[r[1]]) +
+                              (r[3] - att[r[1]] - dfn[r[0]])) for r in rows)
             mu = num / (2 * sw)
-            hca = sum(r[4] * (r[2] - mu - att[r[0]] - dfn[r[1]] + b2b * r[5]) for r in rows) / sw
-            nb = sum(r[4] * (r[5] + r[6]) for r in rows)
-            if nb > 0:
-                b2b = sum(r[4] * (r[5] * (mu + hca + att[r[0]] + dfn[r[1]] - r[2]) +
-                                  r[6] * (mu + att[r[1]] + dfn[r[0]] - r[3])) for r in rows) / nb
+            hca = sum(r[4] * (r[2] - mu - att[r[0]] - dfn[r[1]]) for r in rows) / sw
             na = {t: 0.0 for t in teams}
             wa = {t: p.prior_games for t in teams}
             nd = {t: 0.0 for t in teams}
             for h, a, hs, as_, w, bh, ba in rows:
-                na[h] += w * (hs - mu - hca - dfn[a] + b2b * bh)
-                na[a] += w * (as_ - mu - dfn[h] + b2b * ba)
+                na[h] += w * (hs - mu - hca - dfn[a])
+                na[a] += w * (as_ - mu - dfn[h])
                 wa[h] += w
                 wa[a] += w
             att = {t: na[t] / wa[t] for t in teams}
             for h, a, hs, as_, w, bh, ba in rows:
-                nd[a] += w * (hs - mu - hca - att[h] + b2b * bh)
-                nd[h] += w * (as_ - mu - att[a] + b2b * ba)
+                nd[a] += w * (hs - mu - hca - att[h])
+                nd[h] += w * (as_ - mu - att[a])
             dfn = {t: nd[t] / wa[t] for t in teams}
-        self.mu, self.hca, self.b2b, self.att, self.dfn = mu, hca, b2b, att, dfn
+        self.mu, self.hca, self.att, self.dfn = mu, hca, att, dfn
+        self.b2b = B2B_OWN           # для совместимости: размер поправки на свои очки
         # σ разницы и тотала — по взвешенным остаткам
         rm = rt = 0.0
         for h, a, hs, as_, w, bh, ba in rows:
@@ -106,8 +128,11 @@ class NbaModel:
         self.sigma_t = max(p.min_sigma, math.sqrt(rt / sw)) if rows else 19.0
 
     def _pts(self, home: str, away: str, bh: bool = False, ba: bool = False) -> Tuple[float, float]:
-        eh = self.mu + self.hca + self.att.get(home, 0.0) + self.dfn.get(away, 0.0) - self.b2b * bh
-        ea = self.mu + self.att.get(away, 0.0) + self.dfn.get(home, 0.0) - self.b2b * ba
+        # b2b (ТЗ): свои очки −2.25, сопернику −0.75 → тотал матча −3, фора −1.5
+        eh = self.mu + self.hca + self.att.get(home, 0.0) + self.dfn.get(away, 0.0) \
+            - (B2B_OWN if bh else 0.0) - (B2B_OPP if ba else 0.0)
+        ea = self.mu + self.att.get(away, 0.0) + self.dfn.get(home, 0.0) \
+            - (B2B_OWN if ba else 0.0) - (B2B_OPP if bh else 0.0)
         return eh, ea
 
     def predict(self, home: str, away: str, b2b_home: bool = False,

@@ -51,6 +51,9 @@ class PlayerLine:
     minutes: float
     gmsc: float          # Game Score Холлинджера — вклад игрока за матч
     played: bool
+    pts: float = 0.0     # очки за матч (для поправки на звёзд out)
+    ast: float = 0.0     # передачи
+    usg: float = 0.0     # usage proxy, % владениями команды (0 если не играл)
 
 
 def _split(x: str) -> tuple:
@@ -85,8 +88,20 @@ def parse_boxscore(js: dict) -> dict:
                 mins = _num(st.get("minutes")) or 0.0
                 played = not a.get("didNotPlay") and mins > 0
                 ath = a.get("athlete") or {}
+                fg, fga = _split(st.get("fieldGoalsMade-fieldGoalsAttempted"))
+                ft, fta = _split(st.get("freeThrowsMade-freeThrowsAttempted"))
+                # usage proxy: доля владений игрока = FGA + 0.44·FTA + TOV
+                poss = fga + 0.44 * fta + (_num(st.get("turnovers")) or 0.0)
                 rows.append(PlayerLine(str(ath.get("id", "")), ath.get("displayName", ""),
-                                       mins, game_score(st) if played else 0.0, played))
+                                       mins, game_score(st) if played else 0.0, played,
+                                       _num(st.get("points")) or 0.0,
+                                       _num(st.get("assists")) or 0.0, poss))
+        # нормируем владения в долю команды по сыгравшим
+        total = sum(r.usg for r in rows if r.played)
+        if total > 0:
+            for r in rows:
+                if r.played:
+                    r.usg = 100.0 * r.usg / total
         out[team] = rows
     return out
 
