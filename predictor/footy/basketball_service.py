@@ -225,6 +225,13 @@ class BasketballService:
                                                    win_pts=1, draw_pts=0)
         except Exception:
             v.context_lines = []
+        try:
+            from . import profiles
+            v.profile_lines = profiles.profile_lines(self._games or [], g.home, g.away,
+                                                     g.start, win_pts=1, draw_pts=0)
+        except Exception:
+            v.profile_lines = []
+        v.shift_total = BETA * (xh - xa)        # ротация: сдвиг разницы очков
         e = self._line_for(g) if with_odds else None
         if e is None:
             v.warnings.append("линия ещё не выставлена — пока только модель, ставку не "
@@ -363,6 +370,11 @@ def render(v: BView) -> str:
         lines += [""] + extra
     for cl in getattr(v, "context_lines", []) or []:
         lines.append(cl)
+    for pl in getattr(v, "profile_lines", []) or []:
+        lines.append(pl)
+    shift = getattr(v, "shift_total", None)
+    if shift:
+        lines.append(f"🔄 ротация: сдвиг разницы {shift:+.1f} очка")
     lines += ["", st.DIV] + bet_verdict(v) + [st.DIV]
     from .us_ru import lines as ru_lines
     lines += ru_lines(v)

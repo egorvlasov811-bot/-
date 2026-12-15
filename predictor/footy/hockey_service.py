@@ -203,6 +203,12 @@ class HockeyService:
                                                    g.home, g.away, g.start)
         except Exception:
             v.context_lines = []
+        try:
+            from . import profiles
+            v.profile_lines = profiles.profile_lines(self.data.history(seasons_back=3),
+                                                     g.home, g.away, g.start)
+        except Exception:
+            v.profile_lines = []
         e = self._line_for(g) if with_odds else None
         if e is None:
             v.warnings.append("линия ещё не выставлена (обычно появляется за сутки) — "
@@ -402,6 +408,8 @@ def render(v: HView) -> str:
         lines += [""] + gl
     for cl in getattr(v, "context_lines", []) or []:
         lines.append(cl)
+    for pl in getattr(v, "profile_lines", []) or []:
+        lines.append(pl)
     per_book = getattr(v, "per_book", {}) or {}
 
     def where(b):
