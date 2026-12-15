@@ -60,6 +60,7 @@ def attach(v, sport: str, rubooks=None) -> int:
     g = v.game
     prices = rubooks.us_prices(sport, g.home, g.away, g.start)
     v.ru_odds = prices      # для поправки на движение линии (watch)
+    v.ru_sport = sport      # для поправки на маржу Пари (repick)
     n = 0
     for b in v.bets:
         best = None
@@ -75,6 +76,26 @@ def attach(v, sport: str, rubooks=None) -> int:
 
 PLAYABLE_EV = -0.02      # 🟡 «можно»: Пари ниже честного не больше чем на 2% (её маржа)
 PLAYABLE_PROB = 0.55
+
+
+def pari_shading(db=None) -> Dict[tuple, float]:
+    """Оцененная маржа Пари по сегментам: median(fair − 1/кэф) по архиву
+    кандидатов {(sport, grp): gap}. Ключей с <20 наблюдениями нет —
+    тогда repick использует дефолт PLAYABLE_EV."""
+    try:
+        from . import vbank
+        db = db or vbank.connect()
+        rows = db.execute("SELECT sport, grp, prob, price FROM vbank_cands "
+                          "WHERE price IS NOT NULL AND prob IS NOT NULL AND price > 1"
+                          ).fetchall()
+    except Exception:
+        return {}
+    import statistics
+    by: Dict[tuple, list] = {}
+    for r in rows:
+        by.setdefault((r["sport"] or "football", r["grp"]), []).append(
+            r["prob"] - 1 / r["price"])
+    return {k: statistics.median(v) for k, v in by.items() if len(v) >= 20}
 
 
 # «надёжные» тоталы НХЛ (ТБ 3.5 / ТБ 4 за 1.13–1.16): в лаборатории шанс 75%+
@@ -103,6 +124,8 @@ def repick(v, conf_of, min_ev: float = 0.01, min_prob: float = 0.35,
     from .picks import group_of
     from .review import _bucket
     off = _blocked_segments()        # сегменты, снятые ежедневным разбором
+    shading = pari_shading()         # типичная маржа Пари по сегментам (поправка на линию)
+    sport = getattr(v, "ru_sport", "football")
     for b in v.bets:
         if not b.ru or not sharp(v, b):
             continue
@@ -114,9 +137,12 @@ def repick(v, conf_of, min_ev: float = 0.01, min_prob: float = 0.35,
         if cheap_total(b, ev):
             continue
         b.pick_price, b.pick_book = b.ru, b.ru_book
+        grp = group_of(b.label)
+        margin = shading.get((sport, grp))
+        play_ev = -min(max(-margin, 0.02), 0.07) if margin is not None else PLAYABLE_EV
         if ev >= min_ev and b.prob >= min_prob:
             good.append((b, conf_of(b, ev)))
-        elif ev >= PLAYABLE_EV and PLAYABLE_PROB <= b.prob <= 0.9:
+        elif ev >= play_ev and PLAYABLE_PROB <= b.prob <= 0.9:
             ok.append((b, "можно (маржа Пари)"))
     good.sort(key=lambda x: -(x[0].prob * x[0].ru))
     ok.sort(key=lambda x: -(x[0].prob * x[0].ru))
