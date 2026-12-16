@@ -38,9 +38,9 @@ def test_single_and_express_choice(tmp_path):
     assert vbank.premium_decide(db, NOW) == 0
 
 
-def test_express_cap_and_stop_after_two_losses(tmp_path):
-    """Экспресс банка ≤0.5% (двойник) / ≤0.3% (тройник); 1 луз одинара + 1 луз
-    экспресса подряд закрывают банк на день."""
+def test_express_cap_and_no_stop_after_two_losses(tmp_path):
+    """Экспресс банка ≤0.5% (двойник) / ≤0.3% (тройник); 2 луза подряд НЕ
+    останавливают банк — СТОП действует только в value-контуре."""
     db = vbank.connect(str(tmp_path / "b.db"))
     _cand(db, "A", "П1", 0.70, 1.60)                   # +12%
     _cand(db, "B", "П1", 0.65, 1.70)                   # +10.5% — в одинар тоже берётся
@@ -59,9 +59,8 @@ def test_express_cap_and_stop_after_two_losses(tmp_path):
     db.execute("UPDATE coupons SET result=0.0, payout=0.0, settled_at=? "
                "WHERE id=(SELECT MIN(id) FROM coupons)", (NOW.isoformat(),))
     db.commit()
-    assert vbank._stopped_today(db, NOW.date().isoformat()) is True
     _cand(db, "New", "П1", 0.80, 1.60)
-    assert vbank.decide(db, NOW) == 0                  # СТОП: новых ставок нет
+    assert vbank.decide(db, NOW) == 1                  # после 2 лузов банк продолжает ставить
     # потолки экспрессов банка: двойник ≤0.5% (50 ₽), тройник ≤0.3% (30 ₽)
     from footy import express as ex
     p2, k2 = 0.66 * 0.68, 1.60 * 1.65
@@ -230,6 +229,21 @@ def test_premium_single_when_only_one_leg(tmp_path):
     assert vbank.premium_decide(db, now) == 1
     n_legs = db.execute("SELECT COUNT(*) FROM picks WHERE source='bank' AND status='PREMIUM'").fetchone()[0]
     assert n_legs == 1                                                # одинар
+
+
+def test_premium_no_stop_after_two_losses(tmp_path):
+    """Премиум — виртуальный контур: 2 луза подряд не блокируют новые ставки."""
+    from footy import vbank
+    db = vbank.connect(str(tmp_path / "v.db"))
+    now = datetime(2026, 12, 16, 19, 20, tzinfo=timezone.utc)   # T-40 мин — в окне сверки
+    for i in (1, 2):
+        _pcand(db, f"H{i}", f"A{i}", 0.85, 1.25)
+        assert vbank.premium_decide(db, now) == 1
+        db.execute("UPDATE coupons SET result=0.0, payout=0.0, settled_at=? "
+                   "WHERE note='premium' AND result IS NULL", (now.isoformat(),))
+        db.commit()
+    _pcand(db, "H3", "A3", 0.88, 1.22)
+    assert vbank.premium_decide(db, now) == 1          # СТОП после 2 лузов не действует
 
 
 def test_football_value_leagues_whitelist(tmp_path, monkeypatch):
