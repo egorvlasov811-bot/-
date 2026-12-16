@@ -460,6 +460,11 @@ class HockeyService:
             vbank.record_us("hockey", v)
         except Exception as e:
             print(f"vbank: {e}")
+        try:   # доп. рынки Pinnacle (ИТБ/периоды) — только для премиум-кандидатов
+            from . import extra_markets
+            v.extra = extra_markets.collect(v, "hockey", self.odds_provider, e.event_id)
+        except Exception as e:
+            print(f"extra markets: {e}")
         return v
 
 

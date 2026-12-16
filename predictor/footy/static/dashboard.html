@@ -135,7 +135,7 @@
 <details class="zone">
 <summary><h2>📚 Все время по рынкам и сторонам <span class="desc">закрытые виртуальные билеты (песочница + банк). Проход = выиграно / (выиграно + проиграно); возвраты и аннулированные отдельно; «Итог» — P&amp;L в вирт. ₽ (одинары — по stake ноги, экспрессы целиком)</span> <span class="pill g" id="mv-closed">— закрыто</span></h2></summary>
 <div class="card"><table id="markets"><tr><th>Рынок</th><th>+ / − / возврат / аннул</th><th>Проход</th><th>Ср. кф</th><th>Модель</th><th>Итог</th></tr></table></div>
-<h2 style="margin-top:22px">⚡ Пари отстала <span class="desc">честный шанс сдвинулся между снимками, цена Пари прежняя — временный перевес</span></h2>
+<h2 style="margin-top:22px">⚡ Lag-сигналы <span class="desc">Pinnacle сдвинулась на ≥0.02 кэфа за 15–120 мин между снимками, цена Пари прежняя — временный перевес</span></h2>
 <pre id="lag">—</pre>
 </details>
 
@@ -307,8 +307,10 @@ function renderBoard(pb) {
         <div class="muted">${hhmm(w.start)} МСК · <span class="rel" data-open="${w.window_open}"></span></div>
         ${(w.legs || []).map(l => `<div class="leg">▸ ${l.bet} – ${num(l.price)} · ${(l.prob*100).toFixed(0)}%${l.premium ? '<span class="badge prem">💎 премиум</span>' : ""}</div>`).join("")}
         ${w.combo ? `<div class="combo">🔗 ${w.combo}</div>` : ""}
+        ${(w.extra || []).length ? `<div class="muted" style="margin-top:6px">доп. рынки Pinnacle (ИТБ/периоды):</div>` +
+          w.extra.map(x => `<div class="leg">▸ ${x.label} – ${num(x.price)} · ${(x.prob*100).toFixed(0)}% · <span class="${cls(x.ev)}">EV ${(x.ev*100).toFixed(1)}%</span></div>`).join("") : ""}
       </div>`).join("")
-     : `<div class="muted">ближайших окон нет — снимки создадут прогоны 10:30/21:00</div>`);
+     : `<div class="muted">ближайших окон нет — снимки создадут прогоны 15:00/00:00 МСК</div>`);
   const anti = pb.anti || [];
   A.innerHTML = `<h3>🚫 Антилист</h3>` +
     (anti.length ? anti.map(a => `<div class="anti-item">❌ ${a}</div>`).join("")
@@ -420,7 +422,12 @@ function renderDailyReport(rep) {
       rep.real.map(r => `<div class="open-bet"><span>${r.actual_result === "won" ? "✅" : r.actual_result === "lost" ? "❌" : "↩️"}
         <b>${r.match}</b> · ${r.market} ${r.side} ${r.point || ""} @${num(r.odds)}</span>
         <span class="price ${cls(r.pnl)}">${r.pnl != null ? (r.pnl >= 0 ? "+" : "") + (r.pnl*100).toFixed(2) + "% банка" : ""}
-        ${r.clv != null ? `<span class="muted">· CLV ${(r.clv*100).toFixed(2)}%</span>` : ""}</span></div>`).join("") : "");
+        ${r.clv != null ? `<span class="muted">· CLV ${(r.clv*100).toFixed(2)}%</span>` : ""}</span></div>`).join("") : "") +
+    ((rep.lag || []).length ? `<div class="muted" style="margin:8px 0 4px">⚡ lag-сигналы (Pinnacle ушла, Пари ещё нет)</div>` +
+      rep.lag.map(s => `<div class="open-bet"><span>${s.sport === "hockey" ? "🏒" : "🏀"}
+        <b>${s.home} — ${s.away}</b> · ${s.market} ${s.side} ${s.point}
+        <span class="muted">кэф ${num(s.odds0)}→${num(s.odds1)} за ${s.gap_min} мин · Пари ${num(s.price)}</span></span>
+        <span class="price ${cls(s.ev)}">EV ${(s.ev*100).toFixed(1)}%</span></div>`).join("") : "");
 }
 
 function render(d) {
@@ -432,7 +439,7 @@ function render(d) {
   const S = d.selections || [];
   document.getElementById("selections").innerHTML = err(S) ||
     (S.length ? S.map(selCard).join("") :
-      "<span class='muted'>нет данных — прогоны 10:30/21:00 создадут снимки</span>");
+      "<span class='muted'>нет данных — прогоны 15:00/00:00 МСК создадут снимки</span>");
   // открытые билеты
   const O = d.open_bets || [];
   document.getElementById("openbets").innerHTML = err(O) ||
@@ -498,9 +505,9 @@ function render(d) {
   document.getElementById("lag").textContent = err(L) ||
     (L.length ? L.slice(0, 10).map(s =>
       `${s.sport === 'hockey' ? '🏒' : '🏀'} ${s.home} — ${s.away}: ${s.market} ${s.side} ${s.point} ` +
-      `${(s.fair0*100).toFixed(0)}%→${(s.fair1*100).toFixed(0)}%, Пари ${s.price.toFixed(2)} ` +
-      `EV ${(s.ev*100).toFixed(1)}%`).join("\n")
-     : "сигналов нет — линия Пари везде успела за Pinnacle");
+      `кэф ${num(s.odds0)}→${num(s.odds1)} (${s.shift >= 0 ? "+" : ""}${num(s.shift)}) за ${s.gap_min} мин, ` +
+      `Пари ${s.price.toFixed(2)} EV ${(s.ev*100).toFixed(1)}%`).join("\n")
+     : "lag-сигналов нет — Пари успевает за Pinnacle (окно 15–120 мин)");
   // статистика
   document.getElementById("journals").innerHTML =
     journalCard("⚽ Футбол", d.football) + journalCard("🏒 NHL", d.nhl) + journalCard("🏀 NBA", d.nba);

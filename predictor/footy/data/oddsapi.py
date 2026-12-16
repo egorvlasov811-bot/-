@@ -84,6 +84,10 @@ def net_price(book: str, price: float) -> float:
 # доп. рынки (запрос по одному матчу): угловые и карточки — линии Pinnacle
 PROP_MARKETS = {"alternate_totals_corners": "corners", "alternate_totals_cards": "cards"}
 
+# суффиксы периодных рынков The Odds API: NHL p1/p2/p3, NBA h1/h2/q1..q4
+PERIOD_SUFFIX = {"p1": "1", "p2": "2", "p3": "3",
+                 "h1": "h1", "h2": "h2", "q1": "q1", "q2": "q2", "q3": "q3", "q4": "q4"}
+
 
 def _collect(event: dict, mode: str) -> dict:
     """Сводит кэфы всех контор события в один словарь по способу mode."""
@@ -123,6 +127,31 @@ def _collect(event: dict, mode: str) -> dict:
                         if "." not in ln:
                             ln += ".0"
                         prices.setdefault(("totals", ln, side), []).append(float(price))
+                elif mk.get("key") in ("team_totals", "alternate_team_totals") \
+                        and oc.get("point") is not None:
+                    # инд. тоталы: name — команда, description — Over/Under
+                    team = {home: "team1", away: "team2"}.get(oc.get("name"))
+                    side = (oc.get("description") or oc.get("name") or "").lower()
+                    if team and side in ("over", "under"):
+                        prices.setdefault((team, f"{float(oc['point']):g}", side),
+                                          []).append(float(price))
+                elif oc.get("point") is not None:
+                    # периодные/половинные рынки: totals_p1, spreads_h1, …
+                    base, _, suf = (mk.get("key") or "").rpartition("_")
+                    period = PERIOD_SUFFIX.get(suf)
+                    if not period:
+                        continue
+                    ln = f"{float(oc['point']):g}"
+                    if base in ("totals", "alternate_totals"):
+                        side = (oc.get("name") or "").lower()
+                        if side in ("over", "under"):
+                            prices.setdefault(("periods", period, ln, side),
+                                              []).append(float(price))
+                    elif base in ("spreads", "alternate_spreads"):
+                        side = {home: "home", away: "away"}.get(oc.get("name"))
+                        if side:
+                            prices.setdefault(("pspreads", period, side, ln),
+                                              []).append(float(price))
     agg = _robust_best if mode == "best" else (lambda xs: sum(xs) / len(xs))
     out: dict = {}
     for key, xs in prices.items():
@@ -135,6 +164,14 @@ def _collect(event: dict, mode: str) -> dict:
             out.setdefault("spreads", {}).setdefault(key[2], {})[key[1]] = val
         elif key[0] in ("corners", "cards"):
             out.setdefault(key[0], {}).setdefault(key[1], {})[key[2]] = val
+        elif key[0] in ("team1", "team2"):
+            out.setdefault(key[0], {}).setdefault(key[1], {})[key[2]] = val
+        elif key[0] == "periods":
+            out.setdefault("periods", {}).setdefault(key[1], {}) \
+               .setdefault(key[2], {})[key[3]] = val
+        elif key[0] == "pspreads":
+            out.setdefault("pspreads", {}).setdefault(key[1], {}) \
+               .setdefault(key[2], {})[key[3]] = val
         else:
             out.setdefault("totals", {}).setdefault(key[1], {})[key[2]] = val
     # двухисходный рынок (NHL с овертаймом) — отдельно как «ml»

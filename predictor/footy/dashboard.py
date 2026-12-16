@@ -316,10 +316,12 @@ def _premium_board(db) -> dict:
             if jp:
                 odds = round(prem[0]["price"] * prem[1]["price"], 3)
                 sgp = {"legs": prem, "joint": jp, "odds": odds, "ev": jp * odds - 1}
+        from . import extra_markets
         windows.append({"home": m["home"], "away": m["away"], "start": m["start"],
                         "sport": m["sport"],
                         "window_open": (st - timedelta(minutes=vbank.PREMIUM_T[1])).isoformat(),
-                        "legs": legs, "combo": combo(m, team), "sgp": sgp})
+                        "legs": legs, "combo": combo(m, team), "sgp": sgp,
+                        "extra": extra_markets.for_match(db, m["home"], m["away"])})
     cand = next((w for w in windows if any(l["premium"] for l in w["legs"])), None)
     candidate = None
     if cand:

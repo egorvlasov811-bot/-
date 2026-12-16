@@ -412,6 +412,11 @@ class BasketballService:
             vbank.record_us("basketball", v)
         except Exception as e:
             print(f"vbank: {e}")
+        try:   # доп. рынки Pinnacle (ИТБ/половины/четверти) — для премиум-кандидатов
+            from . import extra_markets
+            v.extra = extra_markets.collect(v, "basketball", self.odds_provider, e.event_id)
+        except Exception as e:
+            print(f"extra markets: {e}")
         return v
 
 
