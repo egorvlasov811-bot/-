@@ -319,6 +319,57 @@ def render_daily(days_rows: List[dict]) -> str:
     return "\n".join(lines)
 
 
+def alerts_block(db, now: Optional[datetime] = None,
+                 bankroll: Optional[float] = None) -> Optional[str]:
+    """Блок итогов для утренних алертов (daily_alerts): последний рассчитанный
+    день по видам спорта, итог за 7 дней и заход/ROI по контурам советов.
+    None — если рассчитанных результатов ещё нет."""
+    now = now or datetime.now(timezone.utc)
+    days = daily_pnl(db, days=7, bankroll=bankroll, now=now)
+    if not days:
+        return None
+    icons = {"NHL": "🏒", "NBA": "🏀", "football": "⚽", "multi": "🎰", "other": "•"}
+    d = days[0]
+    lines = [f"📊 *Итоги дня {d['day']}*"]
+    for r in d["scopes"]:
+        pnl = (f"{_pct(r['bank_pct'])} банка" if r["bank_pct"] is not None
+               else f"{r['profit']:+.2f} ед.")
+        lines.append(f"{icons.get(r['scope'], '•')} {r['scope']}: {r['won']}/{r['n']} · P&L {pnl}")
+    t = d["total"]
+    pnl = (f"{_pct(t['bank_pct'])} банка" if t["bank_pct"] is not None
+           else f"{t['profit']:+.2f} ед.")
+    lines.append(f"Итого: {t['won']}/{t['n']} · P&L {pnl}")
+
+    n = sum(x["total"]["n"] for x in days)
+    won = sum(x["total"]["won"] for x in days)
+    profit = sum(x["total"]["profit"] for x in days)
+    staked = sum(x["total"]["staked"] - x["total"]["flat_n"] for x in days)
+    bank = bankroll if bankroll is not None else t["bankroll"]
+    pnl7 = f"{_pct(profit / bank)} банка" if bank else f"{profit:+.2f} ед."
+    roi7 = f" · ROI {_pct(profit / staked)}" if staked > 0 else ""
+    lines += ["", f"*За 7 дней:* {won}/{n} · P&L {pnl7}{roi7}"]
+
+    rep = report(db, days=7, limit=1, now=now)
+    names = {"footy": "разборы бота", "value": "value-контур",
+             "bank": "виртуальный банк", "paper": "бумажный контур"}
+    src = []
+    for s in TIP_SOURCES:
+        v = rep["tips_by_source"].get(s)
+        if not v:
+            continue
+        line = f"• {names[s]}: {v['n']} сов."
+        if v["open"]:
+            line += f" (открыто {v['open']})"
+        if v["hit"] is not None:
+            line += f", заход {_pct(v['hit'], False)}"
+        if v["roi"] is not None:
+            line += f", ROI {_pct(v['roi'])}"
+        src.append(line)
+    if src:
+        lines += ["", "*Контуры за 7 дней:*"] + src
+    return "\n".join(lines)
+
+
 def _pct(x: Optional[float], signed: bool = True) -> str:
     return "—" if x is None else f"{x * 100:+.1f}%" if signed else f"{x * 100:.1f}%"
 

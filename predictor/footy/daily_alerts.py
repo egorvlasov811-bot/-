@@ -15,7 +15,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import Callable, List, Optional, Sequence
 
-from . import express as ex, journal, value_bets as vb
+from . import advice_journal, express as ex, journal, value_bets as vb
 
 MSK = timezone(timedelta(hours=3))
 LOG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -48,10 +48,10 @@ def _start_msk(start: str) -> str:
 
 def render(rows: List[dict], decayed: Optional[List[dict]] = None,
            expresses: Optional[List[ex.ValueExpress]] = None,
-           stopped: bool = False) -> str:
+           stopped: bool = False, journal_block: Optional[str] = None) -> str:
     """Сообщение по формату ТЗ: топ ординаров, рекомендуемые двойники/комбо,
-    упавшие кэфы (⚠️) и правила риска. При stopped=True (2 луза подряд)
-    ставки не рекомендуются — показываются только для наблюдения."""
+    упавшие кэфы (⚠️), итоги журнала советов и правила риска. При stopped=True
+    (2 луза подряд) ставки не рекомендуются — показываются только для наблюдения."""
     lines = ["🎯 *Топ валуи на сегодня*", ""]
     if stopped:
         lines += ["⛔ *СТОП на сегодня: 2 луза подряд.* Новые ординары и экспрессы "
@@ -82,6 +82,9 @@ def render(rows: List[dict], decayed: Optional[List[dict]] = None,
                          f"{vb.bet_label(r)} — кэф был {r['decay_from']:.2f}, "
                          f"EV {r['ev'] * 100:+.1f}%")
         lines.append("")
+    if journal_block:
+        lines.append(journal_block)
+        lines.append("")
     lines += ["---",
               "⚠️ *Правила риск-менеджмента:*",
               "• Ординары: 0.5-0.7% банка; экспрессы: ≤0.5% (двойник) / ≤0.3% (тройник)",
@@ -90,9 +93,23 @@ def render(rows: List[dict], decayed: Optional[List[dict]] = None,
     return "\n".join(lines)
 
 
+def _journal_block(db, now: datetime) -> Optional[str]:
+    """Итоги из журнала советов для рассылки. Сначала picks.grade (бесплатные
+    ESPN/NHL), чтобы вчерашние ставки были рассчитаны независимо от порядка
+    таймеров; сбой журнала не должен ломать сами алерты."""
+    try:
+        from . import picks
+        picks.grade(db, now=now)
+        return advice_journal.alerts_block(db, now)
+    except Exception as e:
+        logger.error("journal: %s", e)
+        return None
+
+
 def send_daily_picks(db=None, send: Optional[Callable[[int, str], None]] = None,
                      recipients: Optional[Sequence[int]] = None,
-                     now: Optional[datetime] = None, limit: int = 10) -> int:
+                     now: Optional[datetime] = None, limit: int = 10,
+                     with_journal: bool = True) -> int:
     """Ищет валуи и шлёт сообщение. Возвращает число найденных валуев."""
     _log()
     db = db or journal.connect()
@@ -101,8 +118,13 @@ def send_daily_picks(db=None, send: Optional[Callable[[int, str], None]] = None,
     rows = vb.find(db, limit=limit, now=now)
     decayed = vb.find_decayed(db)
     expresses = vb.find_value_expresses(db, limit=5, now=now)
-    text = render(rows, decayed, expresses, stopped=stopped) if rows or decayed or expresses else \
-        "🎯 *Топ валуи на сегодня*\n\nСегодня валуев нет 📭"
+    journal_block = _journal_block(db, now) if with_journal else None
+    if rows or decayed or expresses:
+        text = render(rows, decayed, expresses, stopped=stopped, journal_block=journal_block)
+    else:
+        text = "🎯 *Топ валуи на сегодня*\n\nСегодня валуев нет 📭"
+        if journal_block:
+            text += "\n\n" + journal_block
     if send is not None and recipients:
         for chat in recipients:
             try:
@@ -122,6 +144,8 @@ def main(argv=None) -> int:
                     help="записать виртуальные ставки контура (source='value')")
     ap.add_argument("--place-expresses", action="store_true",
                     help="записать и топ-экспрессы контура value")
+    ap.add_argument("--no-journal", action="store_true",
+                    help="без блока итогов журнала советов (и без picks.grade)")
     ap.add_argument("--db", default=None)
     args = ap.parse_args(argv)
     from .cli import _load_dotenv
@@ -141,10 +165,12 @@ def main(argv=None) -> int:
         rows = vb.find(db)
         decayed = vb.find_decayed(db)
         expresses = vb.find_value_expresses(db, limit=5)
+        journal_block = None if args.no_journal else _journal_block(db, now)
         if rows or decayed or expresses:
-            print(render(rows, decayed, expresses, stopped=stopped))
+            print(render(rows, decayed, expresses, stopped=stopped, journal_block=journal_block))
         else:
-            print("🎯 *Топ валуи на сегодня*\n\nСегодня валуев нет 📭")
+            text = "🎯 *Топ валуи на сегодня*\n\nСегодня валуев нет 📭"
+            print(text + "\n\n" + journal_block if journal_block else text)
         if not ids:
             print("(TELEGRAM_ALLOWED_IDS не задан — отправка пропущена)")
         return 0
@@ -153,6 +179,6 @@ def main(argv=None) -> int:
     send = lambda chat, text: api("sendMessage", {
         "chat_id": chat, "text": text, "parse_mode": "Markdown",
         "disable_web_page_preview": True})
-    n = send_daily_picks(db, send, ids)
+    n = send_daily_picks(db, send, ids, with_journal=not args.no_journal)
     print(f"отправлено, валуев: {n}")
     return 0

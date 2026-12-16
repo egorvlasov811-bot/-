@@ -672,6 +672,7 @@ def cmd_daily_alerts(args: argparse.Namespace) -> int:
     return daily_alerts.main([
         *(["--dry-run"] if args.dry_run else []),
         *(["--place"] if args.place else []),
+        *(["--no-journal"] if args.no_journal else []),
         *(["--db", args.db] if args.db else [])])
 
 
@@ -1365,6 +1366,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--dry-run", action="store_true", help="только показать текст")
     sp.add_argument("--place", action="store_true",
                     help="записать виртуальные ставки контура (source='value')")
+    sp.add_argument("--no-journal", action="store_true",
+                    help="без блока итогов журнала советов (и без picks.grade)")
     sp.add_argument("--db", default=None)
     sp.set_defaults(func=cmd_daily_alerts)
 

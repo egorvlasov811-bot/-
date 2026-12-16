@@ -90,6 +90,86 @@ def test_daily_pnl_stress_test_diversification(tmp_path):
     assert "⛔ *СТОП на сегодня" in msg and "0% (СТОП)" in msg
 
 
+def _settled_day(db, day):
+    """День с рассчитанными купонами value: NHL 1/2, NBA 1/1 (банк 20 000)."""
+    db.execute("INSERT INTO settings VALUES ('bankroll', ?)",
+               (json.dumps({"amount": 20000, "auto": False}),))
+    for sport, home, odds, res in (("hockey", "N1", 1.9, 1), ("hockey", "N2", 1.9, 0),
+                                   ("basketball", "B1", 2.1, 1)):
+        cid = db.execute("INSERT INTO coupons (created_at, source, stake, price, note) "
+                         "VALUES (?, 'value', 100, ?, 'value')",
+                         (f"{day}T08:00:00+00:00", odds)).lastrowid
+        pid = picks.add_pick(db, source="value", coupon_id=cid, home=home, away=home + " Opp",
+                             kickoff=f"{day}T20:00:00Z", bet="П1", prob=0.5,
+                             price=odds, stake=100, sport=sport)
+        db.execute("UPDATE picks SET result=? WHERE id=?", (res, pid))
+        db.execute("UPDATE coupons SET result=?, payout=?, settled_at=? WHERE id=?",
+                   (res, 100 * odds * res, f"{day}T23:00:00+00:00", cid))
+    db.commit()
+
+
+def test_alerts_block_summary(tmp_path):
+    from footy import daily_alerts
+    db = aj.connect(str(tmp_path / "ab.db"))
+    assert aj.alerts_block(db) is None                 # нет рассчитанных результатов
+    day = (NOW - timedelta(days=1)).date().isoformat()
+    _settled_day(db, day)
+    now = datetime.fromisoformat(f"{day}T23:00:00+00:00") + timedelta(hours=7)
+    block = aj.alerts_block(db, now=now)
+    assert f"Итоги дня {day}" in block
+    assert "NHL: 1/2" in block and "NBA: 1/1" in block and "Итого: 2/3" in block
+    assert "+0.5% банка" in block                      # 100₽ профита / 20 000 банк
+    assert "*За 7 дней:* 2/3" in block and "ROI +33.3%" in block
+    assert "value-контур: 3 сов." in block and "заход 66.7%" in block
+    # блок встаёт перед правилами риска
+    text = daily_alerts.render([], journal_block=block)
+    assert text.index(f"Итоги дня {day}") < text.index("Правила риск-менеджмента")
+
+
+def test_daily_alerts_no_value_with_journal_block(tmp_path):
+    from footy import daily_alerts
+    db = aj.connect(str(tmp_path / "da.db"))
+    day = (NOW - timedelta(days=1)).date().isoformat()
+    _settled_day(db, day)
+    now = datetime.fromisoformat(f"{day}T23:00:00+00:00") + timedelta(hours=7)
+    sent = []
+    n = daily_alerts.send_daily_picks(db, lambda c, t: sent.append(t), [42], now=now)
+    assert n == 0 and len(sent) == 1
+    assert "Сегодня валуев нет" in sent[0] and f"Итоги дня {day}" in sent[0]
+    # with_journal=False — блок не собирается
+    sent.clear()
+    daily_alerts.send_daily_picks(db, lambda c, t: sent.append(t), [42], now=now,
+                                  with_journal=False)
+    assert "Итоги дня" not in sent[0]
+
+
+def test_daily_alerts_journal_failure_does_not_break_send(tmp_path, monkeypatch):
+    from footy import daily_alerts
+
+    def boom(*a, **kw):
+        raise RuntimeError("journal down")
+
+    monkeypatch.setattr(aj, "alerts_block", boom)
+    db = aj.connect(str(tmp_path / "da.db"))
+    sent = []
+    daily_alerts.send_daily_picks(db, lambda c, t: sent.append(t), [42], now=NOW)
+    assert len(sent) == 1 and "Сегодня валуев нет" in sent[0]
+
+
+def test_cli_daily_alerts_journal_flag(tmp_path, capsys):
+    day = (NOW - timedelta(days=1)).date().isoformat()
+    db = aj.connect(str(tmp_path / "cli-da.db"))
+    _settled_day(db, day)
+    db.close()
+    path = str(tmp_path / "cli-da.db")
+    rc = cli.main(["daily-alerts", "--dry-run", "--db", path])
+    out = capsys.readouterr().out
+    assert rc == 0 and "Сегодня валуев нет" in out and f"Итоги дня {day}" in out
+    rc = cli.main(["daily-alerts", "--dry-run", "--no-journal", "--db", path])
+    out = capsys.readouterr().out
+    assert rc == 0 and "Итоги дня" not in out
+
+
 def test_cli_tips_journal(tmp_path, capsys):
     db = aj.connect(str(tmp_path / "cli.db"))
     picks.add_pick(db, source="footy", home="Real Madrid", away="Barcelona",
