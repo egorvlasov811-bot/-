@@ -442,6 +442,105 @@ def open_bets(db) -> List[dict]:
     return rows
 
 
+def picks_history(db_path: Optional[str] = None, days: int = 30,
+                  sport: Optional[str] = None, status: Optional[str] = None,
+                  limit: int = 20) -> dict:
+    """Журнал советов для дашборда: последние советы из picks + реальные
+    ставки из real_bets. Фильтры: период (дни), спорт (nhl/nba/football),
+    статус (all/won/lost). Сводка считается по всему отфильтрованному
+    периоду, таблица — последние `limit` записей. ROI — в единицах ставки
+    (кэф−1 при выигрыше, −1 при проигрыше), одинаково для обоих источников."""
+    from datetime import datetime, timedelta, timezone
+    from . import picks as pk
+    if days <= 0:
+        raise ValueError("days должен быть > 0")
+    sport = (sport or "").lower() or None
+    if sport not in (None, "nhl", "nba", "football"):
+        raise ValueError(f"неизвестный спорт: {sport}")
+    status = (status or "all").lower()
+    if status not in ("all", "won", "lost"):
+        raise ValueError(f"неизвестный статус: {status}")
+    now = datetime.now(timezone.utc)
+    since = (now - timedelta(days=days)).isoformat(timespec="seconds")
+    db = pk.connect(db_path)
+    sport_map = {"hockey": "nhl", "basketball": "nba", "football": "football"}
+    rows: List[dict] = []
+
+    for r in db.execute("SELECT * FROM picks WHERE created_at >= ? "
+                        "ORDER BY created_at DESC", (since,)):
+        sp = sport_map.get(r["sport"] or "football", r["sport"])
+        if sport and sp != sport:
+            continue
+        res = r["result"]
+        state = ("pending" if res is None else "won" if res == 1 else
+                 "lost" if res == 0 else "void" if res == 0.5 else "ann")
+        if status == "won" and state != "won":
+            continue
+        if status == "lost" and state != "lost":
+            continue
+        stake, price = r["stake"], r["price"]
+        pnl = None
+        unit = "₽" if stake else "ед."
+        if state in ("won", "lost", "void") and price:
+            base = stake or 1.0
+            pnl = round(base * ((price - 1) if state == "won" else
+                                0 if state == "void" else -1), 2)
+        clv = (round(price / r["close_price"] - 1, 4)
+               if price and r["close_price"] else None)
+        rows.append({"date": r["created_at"], "sport": sp,
+                     "match": f"{r['home']} — {r['away']}", "bet": r["bet"],
+                     "odds": price, "prob": r["prob"], "result": state,
+                     "pnl": pnl, "pnl_unit": unit, "clv": clv,
+                     "source": r["source"]})
+
+    try:
+        real = db.execute("SELECT * FROM real_bets WHERE date >= ? "
+                          "ORDER BY date DESC", (since[:10],)).fetchall()
+    except Exception:
+        real = []                     # таблицы real_bets нет — блок только из picks
+    from . import real_bets as rb
+    for r in real:
+        sp = (r["sport"] or "").lower()
+        sp = {"hockey": "nhl", "basketball": "nba"}.get(sp, sp)
+        if sport and sp != sport:
+            continue
+        state = {"won": "won", "lost": "lost", "void": "void"}.get(
+            r["actual_result"], "pending")
+        if status == "won" and state != "won":
+            continue
+        if status == "lost" and state != "lost":
+            continue
+        try:
+            home, away = rb._split_match(r["match"])
+            bet = _sel_label(r["market"], r["side"], r["point"] or "", home, away)
+        except Exception:
+            bet = f"{r['market']} {r['side']} {r['point'] or ''}".strip()
+        rows.append({"date": r["date"], "sport": sp, "match": r["match"],
+                     "bet": bet, "odds": r["odds"], "prob": r["fair_prob"],
+                     "result": state,
+                     "pnl": round(r["pnl"] * 100, 2) if r["pnl"] is not None else None,
+                     "pnl_unit": "% банка", "clv": r["clv"], "source": "real"})
+
+    rows.sort(key=lambda r: r["date"] or "", reverse=True)
+    settled = [r for r in rows if r["result"] in ("won", "lost")]
+    won = sum(1 for r in settled if r["result"] == "won")
+    with_odds = [r for r in settled if r["odds"]]
+    roi = (sum((r["odds"] - 1) if r["result"] == "won" else -1
+               for r in with_odds) / len(with_odds)) if with_odds else None
+    clvs = [r["clv"] for r in rows if r["clv"] is not None]
+    summary = {"n": len(rows), "won": won, "lost": len(settled) - won,
+               "pending": sum(1 for r in rows if r["result"] == "pending"),
+               "void": sum(1 for r in rows if r["result"] == "void"),
+               "winrate": won / len(settled) if settled else None,
+               "roi": roi,
+               "avg_odds": (sum(r["odds"] for r in with_odds) / len(with_odds))
+               if with_odds else None,
+               "avg_clv": sum(clvs) / len(clvs) if clvs else None,
+               "clv_n": len(clvs)}
+    return {"rows": rows[:limit], "summary": summary,
+            "days": days, "sport": sport, "status": status}
+
+
 def collect(db_path: Optional[str] = None) -> dict:
     from . import journal
     path = db_path or journal.DEFAULT_DB

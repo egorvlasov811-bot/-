@@ -201,3 +201,105 @@ def test_selections_shadows_and_reasons(tmp_path):
     assert value["verdict"] == "можно" and "перевес" in value["why"]
     d = dashboard.collect(str(tmp_path / "t.db"))
     assert "selections" in d
+
+
+def _jh_seed(path):
+    """Советы picks (разные спорты/статусы/даты) + одна реальная ставка."""
+    from datetime import datetime, timedelta, timezone
+    from footy import picks, real_bets as rb
+    db = picks.connect(path)
+    db.executescript(rb.SCHEMA)
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    recent = (now - timedelta(days=1)).isoformat()
+    old = (now - timedelta(days=20)).isoformat()
+
+    def pick(created, sport, result, price, stake=None, close=None, prob=0.55):
+        db.execute("INSERT INTO picks (created_at, source, sport, home, away, bet, "
+                   "prob, price, stake, result, close_price, kickoff) "
+                   "VALUES (?, 'paper', ?, 'H', 'A', 'ТБ 5.5', ?, ?, ?, ?, ?, ?)",
+                   (created, sport, prob, price, stake, result, close, created))
+
+    pick(recent, "hockey", 1, 1.9, close=1.8)          # won, CLV +5.6%, флэт 1 ед.
+    pick(recent, "hockey", 0, 2.1, stake=100)          # lost, −100 ₽
+    pick(recent, "basketball", None, 1.7)              # pending
+    pick(old, "football", 1, 1.5)                      # won, вне 7 дней
+    pick(recent, "basketball", 0.5, 2.0)               # void
+    bid = rb.add_bet(db, date=recent[:10], sport="nhl",
+                     match="Boston Bruins vs Toronto Maple Leafs", market="ml",
+                     side="home", point="", stake_pct=0.005, odds=1.9, fair_prob=0.55)
+    rb.settle_bet(db, bid, "won", closing=1.8)
+    db.commit()
+    return db
+
+
+def test_picks_history_filters_and_summary(tmp_path):
+    path = str(tmp_path / "jh.db")
+    _jh_seed(path).close()
+    d = dashboard.picks_history(path)
+    s = d["summary"]
+    assert s["n"] == 6 and s["won"] == 3 and s["lost"] == 1
+    assert s["pending"] == 1 and s["void"] == 1
+    assert s["winrate"] == 0.75
+    assert abs(s["roi"] - (0.9 - 1 + 0.5 + 0.9) / 4) < 1e-9
+    assert abs(s["avg_odds"] - 1.85) < 1e-9
+    assert s["clv_n"] == 2 and abs(s["avg_clv"] - (1.9 / 1.8 - 1)) < 1e-3
+    dates = [r["date"] for r in d["rows"]]
+    assert dates == sorted(dates, reverse=True)
+    real = next(r for r in d["rows"] if r["source"] == "real")
+    assert real["pnl_unit"] == "% банка" and abs(real["pnl"] - 0.45) < 1e-9
+    assert real["bet"] == "Победа Boston Bruins"
+    flat = next(r for r in d["rows"] if r["source"] == "paper" and r["result"] == "won"
+                and r["odds"] == 1.9)
+    assert flat["pnl"] == 0.9 and flat["pnl_unit"] == "ед."
+
+    d7 = dashboard.picks_history(path, days=7)
+    assert d7["summary"]["n"] == 5 and d7["summary"]["won"] == 2
+    nhl = dashboard.picks_history(path, sport="nhl")
+    assert nhl["summary"]["n"] == 3
+    won = dashboard.picks_history(path, status="won")
+    assert {r["result"] for r in won["rows"]} == {"won"} and won["summary"]["n"] == 3
+    two = dashboard.picks_history(path, limit=2)
+    assert len(two["rows"]) == 2 and two["summary"]["n"] == 6
+
+    import pytest
+    with pytest.raises(ValueError):
+        dashboard.picks_history(path, sport="tennis")
+    with pytest.raises(ValueError):
+        dashboard.picks_history(path, status="pending")
+    with pytest.raises(ValueError):
+        dashboard.picks_history(path, days=0)
+    empty = dashboard.picks_history(str(tmp_path / "empty.db"))
+    assert empty["rows"] == [] and empty["summary"]["n"] == 0
+
+
+def test_picks_history_endpoint(tmp_path):
+    import json
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+    from footy.web import make_handler
+    path = str(tmp_path / "jh.db")
+    _jh_seed(path).close()
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(None))
+    import threading
+    t = threading.Thread(target=httpd.serve_forever, daemon=True)
+    t.start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        with urllib.request.urlopen(base + f"/api/picks-history?days=30&db={path}",
+                                    timeout=5) as r:
+            d = json.load(r)
+        assert d["summary"]["n"] == 6 and len(d["rows"]) == 6
+        with urllib.request.urlopen(base + f"/api/picks-history?days=7&sport=nhl"
+                                    f"&status=won&db={path}", timeout=5) as r:
+            d = json.load(r)
+        assert d["summary"]["n"] == 2
+        assert {r["result"] for r in d["rows"]} == {"won"}
+        assert any(r["source"] == "real" for r in d["rows"])
+        try:
+            urllib.request.urlopen(base + "/api/picks-history?sport=tennis", timeout=5)
+            assert False, "ожидали 400"
+        except urllib.error.HTTPError as e:
+            assert e.code == 400
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

@@ -85,6 +85,12 @@
   .clv-row .track::before { content:""; position:absolute; left:50%; top:-2px; bottom:-2px; width:1px; background:#3a4453; }
   .clv-row .fill { position:absolute; top:2px; bottom:2px; border-radius:3px; }
   .clv-row .val { width:110px; flex:none; text-align:right; }
+
+  /* ---- журнал советов: фильтры + таблица ---- */
+  .jh-filters { display:flex; gap:16px; flex-wrap:wrap; margin-bottom:10px; font-size:12.5px; color:#7d8590; }
+  .jh-filters select { background:#12161d; color:#d7dce3; border:1px solid #262e3a; border-radius:6px;
+                       padding:4px 8px; font:inherit; margin-left:6px; }
+  #jh-table td.nowrap, #jh-table th { white-space:nowrap; }
 </style>
 </head>
 <body>
@@ -142,6 +148,16 @@
 <div class="card" id="calibration"></div>
 <h2 style="margin-top:22px">📈 CLV-метрики <span class="desc">реальные ставки против закрытия Pinnacle: clv = кэф ставки / закрытие − 1; плюс = взяли цену лучше закрытия</span></h2>
 <div class="card" id="clv"></div>
+<h2 style="margin-top:22px">📊 Журнал советов <span class="desc">советы модели (picks) и реальные ставки (real_bets): сводка за весь отфильтрованный период, таблица — последние 20; ROI в единицах ставки, P&amp;L реальных — в % банка</span></h2>
+<div class="card">
+  <div class="jh-filters">
+    <label>Период <select id="jh-days" onchange="jhLoad()"><option value="7">7 дней</option><option value="30" selected>30 дней</option></select></label>
+    <label>Спорт <select id="jh-sport" onchange="jhLoad()"><option value="">все</option><option value="nhl">NHL</option><option value="nba">NBA</option><option value="football">футбол</option></select></label>
+    <label>Статус <select id="jh-status" onchange="jhLoad()"><option value="all">все</option><option value="won">выигранные</option><option value="lost">проигранные</option></select></label>
+  </div>
+  <div class="clv-cards" id="jh-summary"></div>
+  <div style="overflow-x:auto"><table id="jh-table"></table></div>
+</div>
 <h2 style="margin-top:22px">Лаборатория <span class="desc">тестовые счета по 100 на каждую линию рынка по цене Пари — что реально в плюсе</span></h2>
 <pre id="lab">—</pre>
 </details>
@@ -326,6 +342,52 @@ function renderClv(c) {
      : `<div class="muted">когорт пока нет — закройте ставки: <code>footy real-bet settle ID --result won --closing 1.85</code> (НХЛ/НБА закрытие тянется из журналов автоматически)</div>`);
 }
 
+// ---- журнал советов (picks + real_bets), отдельный эндпоинт с фильтрами ----
+const JH_RES = {won: ["✅ won", "pos"], lost: ["❌ lost", "neg"],
+                pending: ["⏳ ожидает", "muted"], void: ["↩️ возврат", "muted"],
+                ann: ["🚫 аннул", "muted"]};
+const JH_SRC = {real: "💰 реальная", paper: "бумажный", footy: "разбор бота",
+                bank: "🤖 банк", sandbox: "🎰 песочница", user: "моя", value: "value"};
+function jhLoad() {
+  const p = new URLSearchParams({
+    days: document.getElementById("jh-days").value,
+    sport: document.getElementById("jh-sport").value,
+    status: document.getElementById("jh-status").value});
+  document.getElementById("jh-table").innerHTML = "<tr><td class='muted'>…</td></tr>";
+  fetch("/api/picks-history?" + p.toString())
+    .then(r => r.json()).then(renderJournal)
+    .catch(e => { document.getElementById("jh-summary").innerHTML = `<span class="err">${e}</span>`; });
+}
+function renderJournal(d) {
+  const S = document.getElementById("jh-summary"), T = document.getElementById("jh-table");
+  if (!d || d.error) { S.innerHTML = err(d) || "<span class='muted'>нет данных</span>"; T.innerHTML = ""; return; }
+  const s = d.summary || {};
+  const sc = (title, val, c="zero", sub="") => `<div class="clv-card"><div class="muted">${title}</div>
+    <div class="big ${c}">${val}</div>${sub ? `<div class="muted">${sub}</div>` : ""}</div>`;
+  S.innerHTML =
+    sc("Winrate", s.winrate != null ? pc(s.winrate) : "—", "zero",
+       `${s.won || 0}–${s.lost || 0} · ожидает ${s.pending || 0} · всего ${s.n || 0}`) +
+    sc("ROI (на ед. ставки)", s.roi != null ? pc(s.roi) : "—", cls(s.roi)) +
+    sc("Средний кэф", s.avg_odds != null ? num(s.avg_odds) : "—") +
+    sc("Средний CLV", s.avg_clv != null ? pc(s.avg_clv) : "—", cls(s.avg_clv),
+       s.clv_n ? `n=${s.clv_n}` : "закрытий нет");
+  const rows = d.rows || [];
+  T.innerHTML = "<tr><th>Дата</th><th>Матч</th><th>Ставка</th><th>Кэф</th><th>Шанс</th><th>Результат</th><th>P&amp;L</th><th>CLV</th><th>Источник</th></tr>" +
+    (rows.length ? rows.map(r => {
+      const [label, c] = JH_RES[r.result] || [r.result, "muted"];
+      const pnl = r.pnl == null ? "—" :
+        `<span class="${cls(r.pnl)}">${r.pnl >= 0 ? "+" : ""}${num(r.pnl)} ${r.pnl_unit}</span>`;
+      return `<tr>
+        <td class="nowrap muted">${new Date(r.date).toLocaleString("ru-RU", MSK)}</td>
+        <td>${r.match}</td><td>${r.bet}</td>
+        <td class="nowrap">${num(r.odds)}</td><td class="nowrap">${pc(r.prob)}</td>
+        <td class="nowrap ${c}">${label}</td><td class="nowrap">${pnl}</td>
+        <td class="nowrap ${cls(r.clv)}">${r.clv != null ? pc(r.clv) : "—"}</td>
+        <td class="muted nowrap">${JH_SRC[r.source] || r.source}</td></tr>`;
+    }).join("")
+     : "<tr><td colspan=9 class='muted'>за выбранный период советов нет</td></tr>");
+}
+
 function render(d) {
   setStamp(d.db);
   renderBoard(d.premium_board);
@@ -464,6 +526,7 @@ async function load() {
   } catch (e) {
     document.getElementById("journals").innerHTML = `<span class="err">${e}</span>`;
   }
+  jhLoad();
 }
 load();
 </script>

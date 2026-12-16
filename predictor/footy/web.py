@@ -5,6 +5,7 @@
   GET /api/upcoming?c=PL&days=7
   GET /api/match?c=PL&id=<fixture_id>
   GET /api/predict?c=PL&home=Arsenal&away=Chelsea
+  GET /api/picks-history?days=30&sport=nhl&status=all&limit=20
 """
 
 from __future__ import annotations
@@ -78,6 +79,13 @@ def make_handler(service: FootyService):
                 elif url.path == "/api/dashboard":
                     from . import dashboard
                     self._json(dashboard.collect(q.get("db") or None))
+                elif url.path == "/api/picks-history":
+                    from . import dashboard
+                    self._json(dashboard.picks_history(
+                        q.get("db") or None, days=int(q.get("days", 30)),
+                        sport=q.get("sport") or None,
+                        status=q.get("status") or None,
+                        limit=int(q.get("limit", 20))))
                 elif url.path == "/api/refresh-line":
                     # ручное обновление снимков линий (кнопка на дашборде).
                     # ВНЕШНИЕ ЗАПРОСЫ: The Odds API (3 кредита на вид спорта)
