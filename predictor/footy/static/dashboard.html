@@ -310,7 +310,7 @@ function renderBoard(pb) {
         ${(w.extra || []).length ? `<div class="muted" style="margin-top:6px">доп. рынки Pinnacle (ИТБ/периоды):</div>` +
           w.extra.map(x => `<div class="leg">▸ ${x.label} – ${num(x.price)} · ${(x.prob*100).toFixed(0)}% · <span class="${cls(x.ev)}">EV ${(x.ev*100).toFixed(1)}%</span></div>`).join("") : ""}
       </div>`).join("")
-     : `<div class="muted">ближайших окон нет — снимки создадут прогоны 15:00/00:00 МСК</div>`);
+     : `<div class="muted">ближайших окон нет — снимки создадут прогоны 10:30/21:00</div>`);
   const anti = pb.anti || [];
   A.innerHTML = `<h3>🚫 Антилист</h3>` +
     (anti.length ? anti.map(a => `<div class="anti-item">❌ ${a}</div>`).join("")
@@ -439,7 +439,7 @@ function render(d) {
   const S = d.selections || [];
   document.getElementById("selections").innerHTML = err(S) ||
     (S.length ? S.map(selCard).join("") :
-      "<span class='muted'>нет данных — прогоны 15:00/00:00 МСК создадут снимки</span>");
+      "<span class='muted'>нет данных — прогоны 10:30/21:00 создадут снимки</span>");
   // открытые билеты
   const O = d.open_bets || [];
   document.getElementById("openbets").innerHTML = err(O) ||
