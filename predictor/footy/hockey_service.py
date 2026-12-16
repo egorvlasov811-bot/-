@@ -166,6 +166,38 @@ class HockeyService:
                 best, score = g, sh + sa
         return best
 
+    # ------------------------------------------------------------ спецбригады
+    def _special_teams(self, g: NhlGame):
+        """(pp, pk) хозяев и гостей из standings NHL API (кэш на день).
+        Поля не найдены / ошибка сети -> None — поправка не применяется."""
+        today = datetime.now(timezone.utc).date().isoformat()
+        if getattr(self, "_st_day", None) != today:
+            self._st, self._st_day = {}, today
+            try:
+                js = self.data.get("https://api-web.nhle.com/v1/standings/now")
+                for row in js.get("standings") or []:
+                    abbr = ((row.get("teamAbbrev") or {}).get("default")
+                            or (row.get("teamAbbrev") or {}))
+                    stats = row.get("teamStats") or row
+                    pp = pk = None
+                    for k in ("ppPct", "powerPlayPct", "ppPercentage"):
+                        if stats.get(k) is not None:
+                            pp = float(stats[k]); break
+                    for k in ("pkPct", "penaltyKillPct", "pkPercentage"):
+                        if stats.get(k) is not None:
+                            pk = float(stats[k]); break
+                    if pp is not None and pk is not None:
+                        self._st[str(abbr)] = (pp, pk)
+            except Exception:
+                self._st = {}
+        def of(name, abbr):
+            for key in (abbr, name):
+                if key in self._st:
+                    return self._st[key]
+            return (None, None)
+        sh, sa = of(g.home, g.home_abbr), of(g.away, g.away_abbr)
+        return (*sh, *sa)
+
     # ------------------------------------------------------------ линия
     def odds(self) -> list:
         if self.odds_provider is None:
@@ -258,8 +290,20 @@ class HockeyService:
 
     # ------------------------------------------------------------ разбор
     def analyze(self, g: NhlGame, with_odds: bool = True) -> HView:
-        m = self.model().probs(g.home, g.away)
+        st = self._special_teams(g)
+        mdl = self.model()
+        if st and hasattr(mdl, "probs_with_special_teams"):
+            m = mdl.probs_with_special_teams(g.home, g.away, *st)
+        else:
+            m = mdl.probs(g.home, g.away)
         v = HView(g, m)
+        if st and hasattr(mdl, "probs_with_special_teams"):
+            d = hk.special_teams_delta(*st)
+            if d:
+                who = g.home if d > 0 else g.away
+                v.warnings.append(f"⚡ спецбригады: разница PP%+PK% > "
+                                  f"{hk.SPECIAL_TEAMS_MIN_PP:g} п.п. — бонус «{who}» "
+                                  f"(λ {abs(d):.2f})")
         self.context(v)
         try:
             from . import context

@@ -18,8 +18,12 @@
 
 from __future__ import annotations
 
+import itertools
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence, Tuple
+from datetime import datetime, timedelta, timezone
+from typing import Dict, List, Optional, Sequence, Set, Tuple
+
+from .value import kelly_fraction
 
 MIN_PROB = 0.60      # нога слабее — не «надёжная»
 MIN_PRICE = 1.20     # нога дешевле почти ничего не добавляет к кэфу, но рискует
@@ -298,3 +302,291 @@ def to_dict(variants: List[Express]) -> List[dict]:
                        "price": l.price, "est_price": round(l.est_price, 3),
                        "fair": round(l.fair, 3)} for l in e.legs]}
             for e in variants]
+
+
+# ============================================================================
+# Институциональные value-экспрессы (Блок А ТЗ): двойники и тройники с EV ≥ 6%
+# ============================================================================
+VALUE_MAX_LEGS = 3          # только двойники и тройники; 4+ события запрещены
+MIN_LEG_EV = 0.04           # индивидуальный EV каждой ноги ≥ +4%
+MIN_COMBINED_EV = 0.06      # комбинированный EV экспресса ≥ +6%
+EXPRESS_KELLY_FRAC = 0.25   # дробный Келли
+# потолок доли банка: двойник 0.3–0.5%, тройник 0.2–0.3%
+EXPRESS_STAKE_CAPS = {2: 0.005, 3: 0.003}
+STOP_WINDOW_MIN = 10        # стоп-лист: T-10 минут до старта
+
+
+def combined_ev(evs: Sequence[float]) -> float:
+    """(1 + EV_1) * (1 + EV_2) * (1 + EV_3) - 1 для независимых ног."""
+    acc = 1.0
+    for ev in evs:
+        acc *= 1.0 + ev
+    return acc - 1.0
+
+
+def combined_prob(probs: Sequence[float]) -> float:
+    """Prob_1 * Prob_2 * Prob_3 (для SGP — модельная joint probability)."""
+    acc = 1.0
+    for p in probs:
+        acc *= p
+    return acc
+
+
+def express_stake_cap(n_legs: int) -> float:
+    if n_legs > VALUE_MAX_LEGS:
+        raise ValueError("Экспрессы из 4+ событий запрещены")
+    return EXPRESS_STAKE_CAPS.get(n_legs, 0.0)
+
+
+def express_stake_pct(n_legs: int, prob: float, odds: float,
+                      kelly_frac: float = EXPRESS_KELLY_FRAC) -> float:
+    """Дробный Келли с жёстким потолком: двойник ≤ 0.5%, тройник ≤ 0.3% банка."""
+    cap = express_stake_cap(n_legs)
+    if cap <= 0.0 or odds <= 1.0:
+        return 0.0
+    return min(kelly_fraction(prob, odds, kelly_frac, cap), cap)
+
+
+@dataclass
+class ValueLeg:
+    """Нога value-экспресса (одинар с индивидуальным EV ≥ 4%)."""
+
+    home: str
+    away: str
+    start: str
+    league: str
+    market: str
+    side: str
+    point: str
+    prob: float
+    odds: float
+    joint_prob: Optional[float] = None   # SGP: совместная вероятность модели
+    injured: bool = False                # травма ключевого игрока / вратарь не подтв.
+    b2b: bool = False                    # back-to-back (учтён моделью)
+
+    @property
+    def ev(self) -> float:
+        return self.prob * self.odds - 1.0
+
+    @property
+    def match_key(self) -> tuple:
+        return (self.home, self.away, self.start[:10])
+
+    def label(self) -> str:
+        from .value_bets import bet_label
+        return bet_label({"home": self.home, "away": self.away,
+                          "market": self.market, "side": self.side,
+                          "point": self.point})
+
+    def short(self) -> str:
+        return f"{self.home}—{self.away} {self.label()} ({self.odds:.2f})"
+
+
+@dataclass
+class ValueExpress:
+    """Готовый value-экспресс (двойник или тройник)."""
+
+    legs: List[ValueLeg]
+    prob: float
+    odds: float
+    ev: float
+    stake_pct: float
+
+    @property
+    def n_legs(self) -> int:
+        return len(self.legs)
+
+    @property
+    def kind(self) -> str:
+        return {2: "Двойник", 3: "Тройник"}.get(self.n_legs, f"Экспресс {self.n_legs}")
+
+    def leg_keys(self) -> Set[tuple]:
+        return {(l.home, l.away, l.market, l.side, str(l.point)) for l in self.legs}
+
+
+def make_value_leg(row: dict) -> ValueLeg:
+    if isinstance(row, ValueLeg):
+        return row
+    odds = float(row["odds"])
+    prob = float(row["prob"])
+    return ValueLeg(
+        home=row["home"], away=row["away"], start=row["start"],
+        league=row.get("league") or row.get("competition") or "",
+        market=row["market"], side=row["side"], point=str(row.get("point") or ""),
+        prob=prob, odds=odds, joint_prob=row.get("joint_prob"),
+        injured=bool(row.get("injured", False)), b2b=bool(row.get("b2b", False)))
+
+
+def leg_stop_reason(leg: ValueLeg, *, now: Optional[datetime] = None,
+                    blocked_matches: Sequence[tuple] = (),
+                    decayed: Sequence[dict] = ()) -> Optional[str]:
+    """Причина стоп-листа для ноги: T-10 мин, травма, падение кэфа, блок аудита."""
+    now = now or datetime.now(timezone.utc)
+    try:
+        start = datetime.fromisoformat((leg.start or "").replace("Z", "+00:00"))
+        if start.tzinfo is None:
+            start = start.replace(tzinfo=timezone.utc)
+        if start <= now + timedelta(minutes=STOP_WINDOW_MIN):
+            return f"T-{STOP_WINDOW_MIN} мин до старта"
+    except ValueError:
+        return "некорректное время старта"
+    if leg.injured:
+        return "травма / состав не подтверждён"
+    bset = set(blocked_matches)
+    if leg.match_key in bset or (leg.home, leg.away) in bset:
+        return "матч в стоп-листе"
+    for d in decayed:
+        if (d.get("home"), d.get("away")) == (leg.home, leg.away) and \
+                d.get("market") == leg.market and d.get("side") == leg.side:
+            return "кэф упал, EV исчез"
+    return None
+
+
+def express_stopped(legs: Sequence[ValueLeg], *, now: Optional[datetime] = None,
+                    blocked_matches: Sequence[tuple] = (),
+                    decayed: Sequence[dict] = ()) -> bool:
+    """Весь экспресс аннулируется, если хотя бы одна нога попала в стоп-лист."""
+    return any(leg_stop_reason(l, now=now, blocked_matches=blocked_matches,
+                               decayed=decayed) for l in legs)
+
+
+def combine_value_legs(legs: Sequence[ValueLeg], *,
+                       kelly_frac: float = EXPRESS_KELLY_FRAC,
+                       joint_prob: Optional[float] = None) -> ValueExpress:
+    """Собирает экспресс: разные матчи — перемножение; один матч (SGP) —
+    только при явной joint probability от модели."""
+    if not (2 <= len(legs) <= VALUE_MAX_LEGS):
+        raise ValueError("Допустимы только двойники и тройники (2–3 события)")
+    matches = [l.match_key for l in legs]
+    if len(set(matches)) < len(matches):
+        if joint_prob is None or joint_prob <= 0:
+            raise ValueError("SGP без явной joint probability запрещён")
+        prob = joint_prob
+    else:
+        prob = combined_prob([l.prob for l in legs])
+    odds = 1.0
+    for l in legs:
+        odds *= l.odds
+    ev = prob * odds - 1.0
+    return ValueExpress(legs=list(legs), prob=prob, odds=odds, ev=ev,
+                        stake_pct=express_stake_pct(len(legs), prob, odds, kelly_frac))
+
+
+def build_value_expresses(
+    rows: Sequence[dict],
+    *,
+    max_legs: int = VALUE_MAX_LEGS,
+    min_leg_ev: float = MIN_LEG_EV,
+    min_combined_ev: float = MIN_COMBINED_EV,
+    kelly_frac: float = EXPRESS_KELLY_FRAC,
+    now: Optional[datetime] = None,
+    blocked_matches: Sequence[tuple] = (),
+    decayed: Sequence[dict] = (),
+    sgp_joint: Optional[dict] = None,
+) -> List[ValueExpress]:
+    """Генерирует все комбинации 2..max_legs событий и фильтрует по EV.
+
+    * нога берётся только с EV ≥ min_leg_ev (4%) и вне стоп-листа;
+    * приоритет — независимые матчи (одна нога на матч); SGP из одного матча
+      допускается только если в sgp_joint явно задана совместная вероятность;
+    * экспресс отбрасывается, если комбинированный EV < min_combined_ev (6%).
+    """
+    if max_legs > VALUE_MAX_LEGS:
+        raise ValueError("Экспрессы из 4+ событий запрещены")
+    if max_legs < 2:
+        return []
+    now = now or datetime.now(timezone.utc)
+    by_match: Dict[tuple, List[ValueLeg]] = {}
+    for r in rows:
+        leg = make_value_leg(r)
+        if leg.ev < min_leg_ev or leg_stop_reason(
+                leg, now=now, blocked_matches=blocked_matches, decayed=decayed):
+            continue
+        by_match.setdefault(leg.match_key, []).append(leg)
+    for legs in by_match.values():
+        legs.sort(key=lambda l: (-l.ev, -l.prob))
+
+    out: List[ValueExpress] = []
+    seen: Set[tuple] = set()
+    keys = sorted(by_match)
+    for k in range(2, max_legs + 1):
+        for mcombo in itertools.combinations(keys, k):
+            # лучшая нога каждого матча даёт максимум Combined EV для набора матчей
+            expr = combine_value_legs([by_match[m][0] for m in mcombo],
+                                      kelly_frac=kelly_frac)
+            if expr.ev >= min_combined_ev:
+                seen.add(tuple(sorted(expr.leg_keys())))
+                out.append(expr)
+    if sgp_joint:
+        singles = [l for ls in by_match.values() for l in ls]
+        for pair in itertools.combinations(singles, 2):
+            if pair[0].match_key != pair[1].match_key:
+                continue
+            jk = frozenset({(pair[0].home, pair[0].away, pair[0].market, pair[0].side, pair[0].point),
+                            (pair[1].home, pair[1].away, pair[1].market, pair[1].side, pair[1].point)})
+            jp = sgp_joint.get(jk)
+            if not jp:
+                continue
+            try:
+                expr = combine_value_legs(list(pair), kelly_frac=kelly_frac, joint_prob=jp)
+            except ValueError:
+                continue
+            sig = tuple(sorted(expr.leg_keys()))
+            if expr.ev >= min_combined_ev and sig not in seen:
+                seen.add(sig)
+                out.append(expr)
+    out.sort(key=lambda e: (-e.ev, -e.prob))
+    return out
+
+
+def value_express_to_dict(e: ValueExpress) -> dict:
+    return {
+        "type": e.kind, "n_legs": e.n_legs, "odds": round(e.odds, 3),
+        "prob": round(e.prob, 4), "ev": round(e.ev, 4),
+        "stake_pct": round(e.stake_pct, 5),
+        "legs": [{"league": l.league, "home": l.home, "away": l.away,
+                  "start": l.start, "bet": l.label(), "market": l.market,
+                  "side": l.side, "point": l.point,
+                  "prob": round(l.prob, 4), "odds": l.odds,
+                  "ev": round(l.ev, 4)} for l in e.legs],
+    }
+
+
+def render_value_table(exps: Sequence[ValueExpress], *,
+                       bankroll: Optional[float] = None,
+                       limit: int = 20) -> str:
+    """Таблица CLI: [Тип] | [События (Кэф)] | Общий Кэф | Общий EV | Prob | Ставка."""
+    if not exps:
+        return "Подходящих экспрессов нет (нужно ≥2 будущих матчей с EV ноги ≥4% и EV экспресса ≥6%)."
+    lines = [f"{'Тип':<9} | {'События (Кэф)':<68} | {'Общий Кэф':>9} | "
+             f"{'Общий EV':>8} | {'Prob':>6} | Ставка",
+             "-" * 122]
+    for e in exps[:limit]:
+        legs_s = " + ".join(f"{l.home}—{l.away} {l.label()} ({l.odds:.2f})" for l in e.legs)
+        stake = f"{e.stake_pct * 100:.2f}% банка"
+        if bankroll:
+            stake += f" (~{bankroll * e.stake_pct:.0f} ₽)"
+        lines.append(f"{e.kind:<9} | {legs_s[:68]:<68} | {e.odds:>9.2f} | "
+                     f"{e.ev * 100:>+7.1f}% | {e.prob * 100:>5.1f}% | {stake}")
+    return "\n".join(lines)
+
+
+def render_value_markdown(exps: Sequence[ValueExpress], *, limit: int = 5) -> str:
+    """Блок Telegram (Markdown): «💎 Рекомендуемые двойники/комбо»."""
+    if not exps:
+        return ""
+    nums = ("1️⃣", "2️⃣", "3️⃣")
+    lines = ["💎 *Рекомендуемые двойники/комбо*", ""]
+    for e in exps[:limit]:
+        lines.append(f"💎 *{e.kind} (EV: {e.ev * 100:+.1f}%)*")
+        for i, l in enumerate(e.legs):
+            lbl = l.label()
+            for ch in ("*", "_", "`"):
+                lbl = lbl.replace(ch, "\\" + ch)
+            lines.append(f"{nums[i]} {lbl} (Кэф: {l.odds:.2f}, "
+                         f"Prob: {l.prob * 100:.0f}%)")
+        lines.append(f"📊 *Итоговый кэф:* {e.odds:.2f} | *Общая вероятность:* "
+                     f"{e.prob * 100:.1f}%")
+        lines.append(f"💰 *Рекомендуемая ставка:* {e.stake_pct * 100:.1f}% банка")
+        lines.append("")
+    return "\n".join(lines).rstrip()

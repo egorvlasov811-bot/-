@@ -246,3 +246,16 @@ def test_playerline_usg_and_star_out_reduction():
     assert red == 39.0                   # только звезда со usage >25
     red2 = svc._star_out_reduction([Absence("Star", "Doubtful", 15.0, 0.25, "1")])
     assert red2 == 0.0                   # не точный out — без поправки
+
+
+def test_schedule_density_flags_third_game_in_four_nights():
+    """ТЗ: 3-й матч за 4 ночи -> плотный календарь (тотал команды −5%)."""
+    g = [NbaGame(1, "2025-11-01", "2025-11-01T00:00:00Z", "A", "B", "A", "B", "post", 100, 90),
+         NbaGame(2, "2025-11-02", "2025-11-02T00:00:00Z", "A", "C", "A", "C", "post", 100, 90),
+         NbaGame(3, "2025-11-04", "2025-11-04T00:00:00Z", "A", "D", "A", "D", "post", 100, 90),
+         NbaGame(4, "2025-11-01", "2025-11-01T00:00:00Z", "E", "C", "E", "C", "post", 100, 90)]
+    dens = bb.schedule_density(g)
+    assert date(2025, 11, 4) in dens.get("A", set())      # 3 матча за 4 ночи
+    assert date(2025, 11, 1) not in dens.get("A", set())  # первый — не плотный
+    assert "C" not in dens                                # 2 игры за 4 ночи — норма
+    assert "B" not in dens and "D" not in dens and "E" not in dens

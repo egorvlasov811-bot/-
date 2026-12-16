@@ -72,3 +72,17 @@ def test_no_day_limit_but_no_duplicates(tmp_path):
              "prob": .5, "odds": 2.2, "ev": .1} for i in range(6)]
     assert vb.place_today(db, rows=rows, bank=20000) == 6
     assert vb.place_today(db, rows=rows, bank=20000) == 0
+
+
+def test_find_decayed_flags_dead_value(tmp_path):
+    """Кэф упал: на раннем снимке EV ≥3%, на последнем <2% -> decayed."""
+    db = _db(tmp_path)
+    # на последнем снимке кэф ТБ 6.5 упал до 1.80 (EV -12.7%), был 2.20
+    db.execute("UPDATE nhl_lines SET best=1.80 WHERE snapshot_id=1 AND side='over'")
+    db.commit()
+    dec = vb.find_decayed(db)
+    assert len(dec) == 1 and dec[0]["market"] == "totals" and dec[0]["side"] == "over"
+    assert dec[0]["decay_from"] == 2.2 and dec[0]["ev"] < 0.02
+    from footy.daily_alerts import render
+    text = render([], dec)
+    assert "Кэф упал, EV исчез" in text and "2.20" in text

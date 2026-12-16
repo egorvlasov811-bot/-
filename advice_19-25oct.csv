@@ -1,0 +1,181 @@
+﻿дата;матч;ставка;статус;шанс;кэф;контора;итог;результат ₽ (1000)
+2026-10-20 16:45;Sabah FK — Borussia Dortmund;ИТБ2 (1.5);LEAN;72%;1.4;;✅;400
+2026-10-20 16:45;Fenerbahçe SK — SK Slavia Praha;Обе забьют: да;LEAN;59%;1.7;;✅;700
+2026-10-20 16:45;Sabah FK — Borussia Dortmund;Ж/К ТМ (4.5);LEAN;72%;1.42;;✅;420
+2026-10-20 19:00;VfB Stuttgart — Club Atlético de Madrid;X2;VALUE;72%;1.4;pari;✅;400
+2026-10-20 19:00;Liverpool FC — Villarreal CF;П1;LEAN;64%;1.58;;✅;580
+2026-10-20 19:00;Liverpool FC — Villarreal CF;Ж/К ТБ (2.5);LEAN;71%;1.42;;❌;-1000
+2026-10-21 16:45;Lille OSC — Galatasaray SK;ТМ (3.5);VALUE;64%;1.6;pari;❌;-1000
+2026-10-21 16:45;Lille OSC — Galatasaray SK;Ж/К ТБ (4.5);VALUE;45%;2.37;pari;❌;-1000
+2026-10-21 16:45;Como 1907 — Manchester United FC;Ж/К ТБ (3.5);VALUE;47%;2.25;marathon;✅;1250
+2026-10-21 16:45;Como 1907 — Manchester United FC;X2;LEAN;59%;1.68;marathon;❌;-1000
+2026-10-21 19:00;Club Brugge KV — Racing Club de Lens;Ж/К ТБ (3.5);VALUE;60%;1.7;pari;✅;700
+2026-10-21 19:00;Real Madrid CF — RB Leipzig;Ж/К ТБ (3.5);VALUE;52%;2.06;marathon;❌;-1000
+2026-10-21 19:00;Real Betis Balompié — Feyenoord Rotterdam;Ж/К ТБ (3.5);VALUE;66%;1.59;marathon;❌;-1000
+2026-10-21 19:00;FC Internazionale Milano — FK Shakhtar Donetsk;Ж/К ТБ (3.5);VALUE;47%;2.19;marathon;✅;1190
+2026-10-21 19:00;FC Bayern München — Arsenal FC;ТМ (2.5);LEAN;38%;2.65;pari;❌;-1000
+2026-10-21 19:00;Aston Villa FC — Viking FK;ИТБ2 (0.5);LEAN;59%;1.6;pari;✅;600
+2026-10-21 19:00;Sporting Clube de Portugal — LASK Linz;ТМ (3.5);LEAN;50%;1.98;pari;❌;-1000
+2026-10-22 16:45;Getafe — FC Lugano;ТБ (1.5);VALUE;73%;1.4;pari;✅;400
+2026-10-22 16:45;Dinamo Zagreb — NEC Nijmegen;Ж/К ТМ (3.5);VALUE;59%;1.77;pari;✅;770
+2026-10-22 16:45;Lech Poznań — Sunderland;Ж/К ТМ (3.5);VALUE;56%;1.85;pari;✅;850
+2026-10-22 16:45;Union Saint-Gilloise — Hapoel Be'er Sheva;ТБ (2.5);LEAN;63%;1.55;pari;✅;550
+2026-10-22 16:45;FC Ararat-Armenia — AZ Alkmaar;Обе забьют: да;LEAN;55%;1.8;pari;❌;-1000
+2026-10-22 16:45;OFI Crete — Bayer Leverkusen;Ж/К ТМ (2.5);VALUE;38%;2.95;pari;❌;-1000
+2026-10-22 16:45;OFI Crete — Bayer Leverkusen;Ж/К ТМ (3.5);VALUE;55%;1.87;pari;❌;-1000
+2026-10-22 16:45;Dinamo Zagreb — NEC Nijmegen;Ж/К ТМ (2.5);VALUE;40%;2.77;pari;❌;-1000
+2026-10-22 16:45;Juventus — Rennes;Ж/К ТМ (2.5);VALUE;42%;2.62;pari;✅;1620
+2026-10-22 16:45;Juventus — Rennes;Ж/К ТМ (3.5);VALUE;60%;1.7;pari;✅;700
+2026-10-22 16:45;Juventus — Rennes;ТБ (2.5);LEAN;60%;1.63;pari;✅;630
+2026-10-22 16:45;Lech Poznań — Sunderland;Ж/К ТМ (2.5);VALUE;38%;3.15;pari;✅;2150
+2026-10-22 16:45;SK Sturm Graz — Marseille;Ж/К ТМ (3.5);VALUE;51%;1.99;pari;❌;-1000
+2026-10-22 16:45;OFI Crete — Bayer Leverkusen;ИТБ1 (0.5);VALUE;55%;1.85;pari;❌;-1000
+2026-10-22 16:45;SK Sturm Graz — Marseille;П2;LEAN;52%;1.91;marathon;❌;-1000
+2026-10-22 16:45;Pafos FC — Riga FC;П1;VALUE;60%;1.72;marathon;❌;-1000
+2026-10-22 16:45;Dinamo Zagreb — NEC Nijmegen;12;LEAN;80%;1.222;marathon;✅;222
+2026-10-22 19:00;Besiktas JK — Crystal Palace;Ж/К ТМ (3.5);VALUE;55%;1.9;pari;✅;900
+2026-10-22 19:00;Bournemouth — AC Milan;X2;LEAN;53%;1.87;marathon;❌;-1000
+2026-10-22 19:00;Jagiellonia Białystok — Anderlecht;Ж/К ТМ (3.5);VALUE;44%;2.45;pari;❌;-1000
+2026-10-22 19:00;Besiktas JK — Crystal Palace;Ж/К ТМ (2.5);VALUE;37%;3.0;pari;❌;-1000
+2026-10-22 19:00;Celtic — Celta Vigo;1X;LEAN;65%;1.52;marathon;❌;-1000
+2026-10-22 19:00;Lillestrom — Real Sociedad;Ж/К ТМ (2.5);VALUE;39%;2.75;pari;❌;-1000
+2026-10-22 19:00;Lillestrom — Real Sociedad;Угловые ТМ (9.5);VALUE;45%;2.27;pari;✅;1270
+2026-10-22 19:00;Braga — Gent;ТБ (1.5);LEAN;73%;1.37;pari;✅;370
+2026-10-22 19:00;Bournemouth — AC Milan;П1;LEAN;51%;1.94;marathon;✅;940
+2026-10-22 19:00;Lillestrom — Real Sociedad;ИТБ1 (0.5);VALUE;66%;1.55;pari;❌;-1000
+2026-10-22 19:00;Lillestrom — Real Sociedad;Обе забьют: да;LEAN;60%;1.65;pari;❌;-1000
+2026-10-22 19:00;Viktoria Plzeň — PFC Levski Sofia;ТБ (2.5);LEAN;55%;1.8;pari;✅;800
+2026-10-23 18:30;VfB Stuttgart — Borussia Mönchengladbach;ИТБ2 (0.5);LEAN;67%;1.47;pari;✅;470
+2026-10-23 19:00;Deportivo Alavés — Málaga;П1;LEAN;58%;1.7;marathon;❌;-1000
+2026-10-24 11:30;Sheffield United FC — Derby County FC;Угловые ТБ (10.5);LEAN;48%;1.87;pari;✅;870
+2026-10-24 11:30;Sheffield United FC — Derby County FC;1X и ТМ 4.5;COMBO;65%;1.43;marathon;✅;430
+2026-10-24 11:30;Sheffield United FC — Derby County FC;12 и ТМ 4.5;COMBO;62%;1.52;marathon;❌;-1000
+2026-10-24 11:30;Charlton Athletic FC — Norwich City FC;Угловые ТБ (9.5);LEAN;52%;1.77;pari;✅;770
+2026-10-24 11:30;Charlton Athletic FC — Norwich City FC;X2 и ТМ 4.5;COMBO;62%;1.52;marathon;✅;520
+2026-10-24 11:30;Charlton Athletic FC — Norwich City FC;12 и ТМ 4.5;COMBO;60%;1.52;marathon;✅;520
+2026-10-24 11:30;Portsmouth FC — Millwall FC;Угловые ТБ (11.5);LEAN;42%;2.18;marathon;❌;-1000
+2026-10-24 11:30;Portsmouth FC — Millwall FC;12 и ТМ 4.5;COMBO;60%;1.54;marathon;✅;540
+2026-10-24 11:30;Portsmouth FC — Millwall FC;1X и ТМ 4.5;COMBO;60%;1.57;marathon;✅;570
+2026-10-24 11:30;Portsmouth FC — Millwall FC;X2 и ТМ 4.5;COMBO;56%;1.65;marathon;❌;-1000
+2026-10-24 11:30;Aston Villa FC — Manchester City FC;Ж/К ТМ (4.5);LEAN;62%;1.46;pari;❌;-1000
+2026-10-24 11:30;Aston Villa FC — Manchester City FC;Угловые ТБ (8.5);LEAN;63%;1.45;pari;✅;450
+2026-10-24 11:30;Aston Villa FC — Manchester City FC;X2 и ТБ 1.5;COMBO;69%;1.38;marathon;❌;-1000
+2026-10-24 11:30;Aston Villa FC — Manchester City FC;12 и ТБ 1.5;COMBO;67%;1.44;marathon;✅;440
+2026-10-24 11:30;Aston Villa FC — Manchester City FC;Ж/К ТБ (2.5);LEAN;67%;1.29;pari;✅;290
+2026-10-24 11:30;Aston Villa FC — Manchester City FC;Угловые ТБ (9.5);LEAN;51%;1.83;pari;✅;830
+2026-10-24 11:30;Aston Villa FC — Manchester City FC;обе забьют и ТБ 2.5;COMBO;56%;1.65;marathon;✅;650
+2026-10-24 12:00;Rayo Vallecano de Madrid — Elche CF;Ж/К ТБ (3.5);LEAN;65%;1.41;pari;✅;410
+2026-10-24 12:00;Rayo Vallecano de Madrid — Elche CF;Угловые ТБ (10.5);LEAN;43%;2.2;pari;❌;-1000
+2026-10-24 12:00;Rayo Vallecano de Madrid — Elche CF;1X и ТМ 4.5;COMBO;67%;1.39;marathon;❌;-1000
+2026-10-24 12:00;Rayo Vallecano de Madrid — Elche CF;12 и ТМ 4.5;COMBO;61%;1.53;marathon;✅;530
+2026-10-24 13:00;Cagliari Calcio — Bologna FC 1909;ТБ (1.5);PLAY;69%;1.45;pari;✅;450
+2026-10-24 13:00;Cagliari Calcio — Bologna FC 1909;ИТБ1 (0.5);PLAY;68%;1.45;pari;❌;-1000
+2026-10-24 13:00;Cagliari Calcio — Bologna FC 1909;Ж/К ТБ (2.5);LEAN;59%;1.49;pari;✅;490
+2026-10-24 13:00;Cagliari Calcio — Bologna FC 1909;X2 и ТМ 4.5;COMBO;64%;1.47;marathon;✅;470
+2026-10-24 13:00;Cagliari Calcio — Bologna FC 1909;12 и ТМ 4.5;COMBO;60%;1.571;marathon;✅;571
+2026-10-24 13:00;Como 1907 — US Sassuolo Calcio;Ж/К ТБ (3.5);LEAN;42%;2.15;marathon;✅;1150
+2026-10-24 13:00;Como 1907 — US Sassuolo Calcio;Угловые ТМ (9.5);LEAN;47%;1.96;marathon;❌;-1000
+2026-10-24 13:00;Como 1907 — US Sassuolo Calcio;1X и ТБ 1.5;COMBO;75%;1.26;marathon;✅;260
+2026-10-24 13:00;Como 1907 — US Sassuolo Calcio;12 и ТБ 1.5;COMBO;71%;1.34;marathon;✅;340
+2026-10-24 13:00;Como 1907 — US Sassuolo Calcio;П1 и ТБ 1.5;COMBO;59%;1.6;marathon;✅;600
+2026-10-24 13:00;Cagliari Calcio — Bologna FC 1909;Угловые ТБ (8.5);LEAN;57%;1.65;pari;❌;-1000
+2026-10-24 13:30;1. FSV Mainz 05 — SV Werder Bremen;ТБ (1.5);VALUE;84%;1.2;pari;✅;200
+2026-10-24 13:30;1. FC Köln — FC Schalke 04;ТБ (2.5);LEAN;58%;1.7;pari;❌;-1000
+2026-10-24 13:30;1. FC Köln — FC Schalke 04;Угловые ТБ (10.5);LEAN;42%;2.25;pari;✅;1250
+2026-10-24 13:30;1. FC Köln — FC Schalke 04;12 и ТБ 1.5;COMBO;61%;1.55;marathon;❌;-1000
+2026-10-24 13:30;1. FC Köln — FC Schalke 04;1X и ТМ 4.5;COMBO;59%;1.6;marathon;✅;600
+2026-10-24 13:30;1. FSV Mainz 05 — SV Werder Bremen;Ж/К ТБ (2.5);LEAN;58%;1.51;pari;✅;510
+2026-10-24 13:30;1. FSV Mainz 05 — SV Werder Bremen;Угловые ТБ (10.5);LEAN;41%;2.32;pari;✅;1320
+2026-10-24 13:30;1. FSV Mainz 05 — SV Werder Bremen;1X и ТБ 1.5;COMBO;67%;1.43;marathon;❌;-1000
+2026-10-24 13:30;1. FSV Mainz 05 — SV Werder Bremen;12 и ТБ 1.5;COMBO;65%;1.46;marathon;✅;460
+2026-10-24 13:30;SC Paderborn 07 — Hamburger SV;X2;LEAN;58%;1.69;marathon;❌;-1000
+2026-10-24 13:30;RB Leipzig — SV 07 Elversberg;Ж/К ТБ (2.5);LEAN;51%;1.6;pari;❌;-1000
+2026-10-24 13:30;SC Paderborn 07 — Hamburger SV;Угловые ТБ (10.5);LEAN;42%;2.25;pari;❌;-1000
+2026-10-24 13:30;SC Paderborn 07 — Hamburger SV;Ж/К ТБ (3.5);LEAN;53%;1.73;pari;❌;-1000
+2026-10-24 13:30;SC Paderborn 07 — Hamburger SV;12 и ТБ 1.5;COMBO;62%;1.52;marathon;❌;-1000
+2026-10-24 13:30;SC Paderborn 07 — Hamburger SV;1X и ТБ 1.5;COMBO;57%;1.66;marathon;❌;-1000
+2026-10-24 13:30;RB Leipzig — SV 07 Elversberg;Угловые ТБ (10.5);LEAN;48%;1.92;marathon;❌;-1000
+2026-10-24 13:30;RB Leipzig — SV 07 Elversberg;12 и ТБ 2.5;COMBO;66%;1.41;marathon;✅;410
+2026-10-24 13:30;RB Leipzig — SV 07 Elversberg;обе забьют и ТБ 2.5;COMBO;60%;1.55;marathon;❌;-1000
+2026-10-24 13:30;FC Augsburg — 1. FC Union Berlin;Ж/К ТБ (2.5);LEAN;67%;1.31;pari;✅;310
+2026-10-24 13:30;FC Augsburg — 1. FC Union Berlin;Угловые ТБ (10.5);LEAN;49%;1.909;marathon;❌;-1000
+2026-10-24 13:30;FC Augsburg — 1. FC Union Berlin;12 и ТБ 1.5;COMBO;66%;1.43;marathon;❌;-1000
+2026-10-24 13:30;FC Augsburg — 1. FC Union Berlin;1X и ТБ 1.5;COMBO;65%;1.444;marathon;✅;444
+2026-10-24 14:00;Stoke City FC — Bristol City FC;Угловые ТБ (10.5);LEAN;46%;2.1;pari;✅;1100
+2026-10-24 14:00;Stoke City FC — Bristol City FC;1X и ТМ 4.5;COMBO;61%;1.52;marathon;✅;520
+2026-10-24 14:00;Stoke City FC — Bristol City FC;12 и ТМ 4.5;COMBO;60%;1.54;marathon;❌;-1000
+2026-10-24 14:00;Stoke City FC — Bristol City FC;X2 и ТМ 4.5;COMBO;56%;1.71;marathon;✅;710
+2026-10-24 14:00;Cardiff City FC — Birmingham City FC;Угловые ТМ (10.5);LEAN;48%;1.92;marathon;✅;920
+2026-10-24 14:00;Cardiff City FC — Birmingham City FC;12 и ТБ 1.5;COMBO;63%;1.52;marathon;❌;-1000
+2026-10-24 14:00;Preston North End FC — West Bromwich Albion FC;Угловые ТБ (9.5);LEAN;57%;1.55;marathon;✅;550
+2026-10-24 14:00;Preston North End FC — West Bromwich Albion FC;X2 и ТМ 4.5;COMBO;65%;1.44;marathon;✅;440
+2026-10-24 14:00;Preston North End FC — West Bromwich Albion FC;12 и ТМ 4.5;COMBO;61%;1.52;marathon;❌;-1000
+2026-10-24 14:00;West Ham United FC — Southampton FC;Угловые ТБ (10.5);LEAN;48%;1.8;pari;✅;800
+2026-10-24 14:00;West Ham United FC — Southampton FC;1X и ТБ 1.5;COMBO;68%;1.35;marathon;❌;-1000
+2026-10-24 14:00;West Ham United FC — Southampton FC;12 и ТБ 1.5;COMBO;67%;1.39;marathon;✅;390
+2026-10-24 14:00;Lincoln City FC — Burnley FC;Угловые ТБ (9.5);LEAN;53%;1.75;pari;❌;-1000
+2026-10-24 14:00;Lincoln City FC — Burnley FC;12 и ТМ 4.5;COMBO;61%;1.53;marathon;❌;-1000
+2026-10-24 14:00;Lincoln City FC — Burnley FC;X2 и ТМ 4.5;COMBO;57%;1.6;marathon;❌;-1000
+2026-10-24 14:00;Blackburn Rovers FC — Wrexham AFC;Угловые ТБ (10.5);LEAN;46%;2.15;pari;✅;1150
+2026-10-24 14:00;Blackburn Rovers FC — Wrexham AFC;12 и ТМ 4.5;COMBO;61%;1.52;marathon;✅;520
+2026-10-24 14:00;Blackburn Rovers FC — Wrexham AFC;X2 и ТМ 4.5;COMBO;60%;1.56;marathon;❌;-1000
+2026-10-24 14:00;Wolverhampton Wanderers FC — Watford FC;Угловые ТБ (10.5);LEAN;47%;1.96;pari;✅;960
+2026-10-24 14:00;Blackburn Rovers FC — Wrexham AFC;1X и ТМ 4.5;COMBO;59%;1.58;marathon;✅;580
+2026-10-24 14:00;Wolverhampton Wanderers FC — Watford FC;1X и ТБ 1.5;COMBO;73%;1.27;marathon;❌;-1000
+2026-10-24 14:00;Wolverhampton Wanderers FC — Watford FC;12 и ТБ 1.5;COMBO;68%;1.38;marathon;❌;-1000
+2026-10-24 14:00;Wolverhampton Wanderers FC — Watford FC;П1 и ТБ 1.5;COMBO;59%;1.55;marathon;❌;-1000
+2026-10-24 14:00;Arsenal FC — Everton FC;Ж/К ТБ (2.5);LEAN;58%;1.46;pari;✅;460
+2026-10-24 14:00;Arsenal FC — Everton FC;ТМ (2.5);LEAN;50%;1.96;marathon;✅;960
+2026-10-24 14:00;Arsenal FC — Everton FC;Угловые ТМ (10.5);LEAN;59%;1.56;pari;❌;-1000
+2026-10-24 14:00;Arsenal FC — Everton FC;1X и ТМ 4.5;COMBO;76%;1.26;marathon;✅;260
+2026-10-24 14:00;Arsenal FC — Everton FC;12 и ТМ 4.5;COMBO;65%;1.444;marathon;✅;444
+2026-10-24 14:00;Coventry City FC — Fulham FC;Угловые ТБ (8.5);LEAN;62%;1.48;pari;✅;480
+2026-10-24 14:00;Coventry City FC — Fulham FC;X2 и ТМ 4.5;COMBO;59%;1.58;marathon;✅;580
+2026-10-24 14:00;Coventry City FC — Fulham FC;12 и ТБ 1.5;COMBO;58%;1.62;marathon;❌;-1000
+2026-10-24 14:00;Arsenal FC — Everton FC;Угловые ТМ (9.5);LEAN;49%;1.88;pari;❌;-1000
+2026-10-24 14:00;Arsenal FC — Everton FC;П1 и ТБ 1.5;COMBO;55%;1.7;marathon;✅;700
+2026-10-24 14:15;Real Racing Club de Santander — RCD Espanyol de Barcelona;ТМ (3.5);PLAY;64%;1.55;pari;✅;550
+2026-10-24 14:15;Real Racing Club de Santander — RCD Espanyol de Barcelona;Ж/К ТМ (5.5);LEAN;48%;1.7;marathon;❌;-1000
+2026-10-24 14:15;Real Racing Club de Santander — RCD Espanyol de Barcelona;Угловые ТБ (10.5);LEAN;44%;2.19;marathon;✅;1190
+2026-10-24 14:15;Real Racing Club de Santander — RCD Espanyol de Barcelona;12 и ТБ 1.5;COMBO;61%;1.57;marathon;✅;570
+2026-10-24 14:15;Real Racing Club de Santander — RCD Espanyol de Barcelona;1X и ТМ 4.5;COMBO;56%;1.666;marathon;✅;666
+2026-10-24 14:30;FC Utrecht — PEC Zwolle;ТБ (1.5);PLAY;84%;1.18;pari;✅;180
+2026-10-24 14:30;FC Utrecht — PEC Zwolle;ИТБ2 (0.5);PLAY;68%;1.45;pari;✅;450
+2026-10-24 14:30;FC Utrecht — PEC Zwolle;1X и ТБ 1.5;COMBO;68%;1.38;marathon;✅;380
+2026-10-24 14:30;FC Utrecht — PEC Zwolle;12 и ТБ 1.5;COMBO;66%;1.46;marathon;❌;-1000
+2026-10-24 16:00;SSC Napoli — AS Roma;ТМ (3.5);PLAY;71%;1.4;pari;❌;-1000
+2026-10-24 16:00;SSC Napoli — AS Roma;Ж/К ТМ (4.5);LEAN;68%;1.39;marathon;❌;-1000
+2026-10-24 16:00;SSC Napoli — AS Roma;Угловые ТМ (8.5);LEAN;43%;2.22;pari;❌;-1000
+2026-10-24 16:00;SSC Napoli — AS Roma;12 и ТМ 4.5;COMBO;58%;1.6;marathon;❌;-1000
+2026-10-24 16:00;SSC Napoli — AS Roma;X2 и ТМ 4.5;COMBO;57%;1.666;marathon;❌;-1000
+2026-10-24 16:00;SSC Napoli — AS Roma;1X и ТМ 4.5;COMBO;57%;1.64;marathon;❌;-1000
+2026-10-24 16:30;Borussia Dortmund — Eintracht Frankfurt;Ж/К ТБ (2.5);LEAN;59%;1.47;pari;❌;-1000
+2026-10-24 16:30;Borussia Dortmund — Eintracht Frankfurt;Угловые ТБ (10.5);LEAN;42%;2.23;pari;✅;1230
+2026-10-24 16:30;Borussia Dortmund — Eintracht Frankfurt;1X и ТБ 1.5;COMBO;74%;1.26;marathon;❌;-1000
+2026-10-24 16:30;Borussia Dortmund — Eintracht Frankfurt;12 и ТБ 1.5;COMBO;72%;1.31;marathon;❌;-1000
+2026-10-24 16:30;Borussia Dortmund — Eintracht Frankfurt;П1 и ТБ 1.5;COMBO;58%;1.61;marathon;❌;-1000
+2026-10-24 16:30;Chelsea FC — Tottenham Hotspur FC;Ж/К ТМ (5.5);LEAN;56%;1.7;pari;✅;700
+2026-10-24 16:30;Chelsea FC — Tottenham Hotspur FC;Угловые ТБ (10.5);LEAN;52%;1.8;pari;❌;-1000
+2026-10-24 16:30;Chelsea FC — Tottenham Hotspur FC;12 и ТБ 1.5;COMBO;65%;1.444;marathon;✅;444
+2026-10-24 16:30;Chelsea FC — Tottenham Hotspur FC;1X и ТБ 1.5;COMBO;65%;1.44;marathon;❌;-1000
+2026-10-24 16:30;Chelsea FC — Tottenham Hotspur FC;ТБ (1.5);PLAY;84%;1.19;pari;✅;190
+2026-10-24 16:30;Valencia CF — Villarreal CF;Ж/К ТМ (5.5);LEAN;57%;1.5;marathon;❌;-1000
+2026-10-24 16:30;Valencia CF — Villarreal CF;Угловые ТБ (9.5);LEAN;52%;1.78;pari;✅;780
+2026-10-24 16:30;Valencia CF — Villarreal CF;X2 и ТМ 4.5;COMBO;61%;1.55;marathon;✅;550
+2026-10-24 16:30;Valencia CF — Villarreal CF;12 и ТБ 1.5;COMBO;60%;1.6;marathon;✅;600
+2026-10-24 18:45;Racing Club de Lens — Paris FC;Ж/К ТБ (3.5);LEAN;54%;1.65;pari;✅;650
+2026-10-24 18:45;Racing Club de Lens — Paris FC;Угловые ТБ (10.5);LEAN;40%;2.32;pari;❌;-1000
+2026-10-24 18:45;Racing Club de Lens — Paris FC;12 и ТБ 1.5;COMBO;61%;1.58;marathon;✅;580
+2026-10-24 18:45;SS Lazio — Parma Calcio 1913;Ж/К ТБ (3.5);LEAN;43%;2.06;marathon;❌;-1000
+2026-10-24 18:45;SS Lazio — Parma Calcio 1913;Угловые ТБ (9.5);LEAN;47%;2.03;pari;✅;1030
+2026-10-24 18:45;SS Lazio — Parma Calcio 1913;1X и ТМ 4.5;COMBO;75%;1.24;marathon;✅;240
+2026-10-24 18:45;SS Lazio — Parma Calcio 1913;12 и ТМ 4.5;COMBO;65%;1.42;marathon;✅;420
+2026-10-24 19:00;ADO Den Haag — SC Heerenveen;12 и ТБ 1.5;COMBO;66%;1.444;marathon;✅;444
+2026-10-24 19:00;ADO Den Haag — SC Heerenveen;X2 и ТБ 1.5;COMBO;63%;1.51;marathon;✅;510
+2026-10-24 19:00;ADO Den Haag — SC Heerenveen;обе забьют и ТБ 2.5;COMBO;56%;1.66;marathon;✅;660
+2026-10-24 19:00;Club Atlético de Madrid — RC Deportivo La Coruña;Ж/К ТБ (3.5);LEAN;51%;1.81;marathon;✅;810
+2026-10-24 19:00;Club Atlético de Madrid — RC Deportivo La Coruña;Угловые ТБ (10.5);LEAN;44%;2.08;pari;❌;-1000
+2026-10-24 19:00;Club Atlético de Madrid — RC Deportivo La Coruña;1X и ТБ 1.5;COMBO;77%;1.26;marathon;❌;-1000
+2026-10-24 19:00;Club Atlético de Madrid — RC Deportivo La Coruña;12 и ТБ 1.5;COMBO;71%;1.333;marathon;❌;-1000
+2026-10-24 19:00;Club Atlético de Madrid — RC Deportivo La Coruña;П1 и ТБ 1.5;COMBO;65%;1.46;marathon;❌;-1000
+2026-10-24 19:30;Vitoria — Atletico Paranaense;ТМ (3.5);PLAY;73%;1.35;pari;✅;350

@@ -103,8 +103,14 @@ def add_pick(db, *, source: str, home: str, away: str, kickoff: str, bet: str,
         "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (_now(), source, coupon_id, sport, competition, kickoff, home, away, bet,
          group_of(bet), prob, lo, hi, need, price, book, status, stake, note))
-    db.commit()
-    return cur.lastrowid if cur.rowcount else None
+    pid = cur.lastrowid if cur.rowcount else None
+    if pid and source in ("footy", "value", "bank", "paper"):
+        try:
+            from . import advice_journal
+            advice_journal.log_tip(db, pid)
+        except Exception as e:
+            print(f"advice_journal: {e}")
+    return pid
 
 
 def record_card(db, d: dict, picks: Sequence[dict]) -> int:
@@ -498,6 +504,11 @@ def grade(db, res=None, now: Optional[datetime] = None) -> int:
         done += 1
     _grade_coupons(db)
     db.commit()
+    try:
+        from . import advice_journal
+        advice_journal.sync(db)
+    except Exception as e:
+        print(f"advice_journal: {e}")
     return done
 
 

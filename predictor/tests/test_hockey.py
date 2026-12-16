@@ -121,3 +121,22 @@ def test_bot_back_buttons():
     assert Bot.back("c:PL")[0][0]["callback_data"] == "c:PL"
     assert [b["callback_data"] for b in Bot.back("c:PL")[0]] == ["c:PL", "menu"]
     assert len(Bot.back("menu")[0]) == 1
+
+
+def test_special_teams_delta_and_probs(tmp_path):
+    """ТЗ: разница PP%+PK% > 5 п.п. -> бонус λ команде с сильными спецбригадами."""
+    from footy import hockey as hk
+    assert hk.special_teams_delta(25.0, 82.0, 18.0, 78.0) > 0    # 107 vs 96: +11 п.п.
+    assert hk.special_teams_delta(20.0, 80.0, 19.0, 79.0) == 0.0  # 100 vs 98: тихо
+    assert hk.special_teams_delta(None, 80.0, 19.0, 79.0) == 0.0  # нет данных
+    assert hk.special_teams_delta(45.0, 95.0, 10.0, 70.0) <= hk.SPECIAL_TEAMS_CAP
+    games = _league()
+    mdl = hk.HockeyModel(games, "2026-12-31")
+    p0 = mdl.probs("Home", "Away")
+    p1 = mdl.probs_with_special_teams("Home", "Away", 30.0, 85.0, 15.0, 75.0)
+    assert p1["lam_home"] > p0["lam_home"]            # бонус хозяевам
+    assert p1["lam_away"] == p0["lam_away"]
+    assert p1["ml_home"] > p0["ml_home"]              # фора и исход честнее
+    assert p1["over_6.5"] > p0["over_6.5"]            # тотал выше
+    p2 = mdl.probs_with_special_teams("Home", "Away", None, None, None, None)
+    assert p2 == p0                                   # без данных — как probs()

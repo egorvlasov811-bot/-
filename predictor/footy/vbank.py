@@ -13,7 +13,9 @@
      (у экспресса маржа перемножается);
   4. «Премиум» — отдельный счёт: ноги ≥ 80% по цене не ниже честной,
      окно сверки T-60…T-10 минут до старта, сумма — ¼ Келли;
-  5. сумма — четверть Келли от свободного банка, не больше MAX_SHARE банка.
+  5. сумма — четверть Келли от свободного банка с жёсткими потолками:
+     одинар ≤ 0.7% банка, двойник ≤ 0.5%, тройник ≤ 0.3%;
+  6. 2 луза подряд (в т.ч. ординар + экспресс) → СТОП новых ставок на день.
 Ставки — купоны source='bank' в общем архиве: рассчитываются тем же
 picks.grade, банк = старт + выигрыши − ставки. Один матч — одна ставка в день.
 
@@ -32,8 +34,10 @@ from typing import Dict, List, Optional, Tuple
 START = 10000.0
 TARGET = 100000.0
 KELLY = 0.25
-MAX_SHARE = 0.05
-MIN_STAKE = 100.0      # меньше не ставим — сумма смысла не имеет (банк/премиум)
+MAX_SHARE = 0.05             # абсолютный аварийный потолок; рабочие — ниже
+SINGLE_MAX_SHARE = 0.007     # одинар: ¼ Келли, но не больше 0.7% банка (норма 0.5–0.7%)
+MIN_STAKE = 30.0             # 0.3% от стартовых 10 000 = 30 (тройник); меньше не ставим
+STOP_AFTER_LOSSES = 2        # 2 луза подряд -> СТОП на день
 MIN_EV = 0.06          # «Песок»: одинар от +6% ожидания
 EXPRESS_EV = 0.06
 PRIOR = 15.0                 # сглаживание обучения: столько «ожидаемых» заходов
@@ -47,7 +51,7 @@ FOOTBALL_VALUE_LEAGUES = ("champions", "лига чемпионов", "premier l
 PREMIUM_START = 10000.0      # премиум-контур: отдельный счёт, ноги от 80%
 PREMIUM_MIN_P = 0.80
 PREMIUM_T = (10, 60)         # окно сверки: от T-60 до T-10 минут до старта
-# сумма — как в основном банке: ¼ Келли (stake_for), потолка 1% нет
+# сумма — ¼ Келли (stake_for): одинар ≤ 0.7%, двойник ≤ 0.5% банка
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS vbank_cands (
@@ -158,10 +162,22 @@ def state(db) -> dict:
             "settled": settled, "pending": pending}
 
 
-def stake_for(p: float, price: float, free: float, bank: float) -> float:
+def stake_for(p: float, price: float, free: float, bank: float,
+              cap: float = SINGLE_MAX_SHARE) -> float:
     k = (p * price - 1) / (price - 1) if price > 1 else 0.0
-    s = min(KELLY * k * bank, MAX_SHARE * bank, free)
+    s = min(KELLY * k * bank, cap * bank, MAX_SHARE * bank, free)
     return float(int(s // 10 * 10)) if s >= MIN_STAKE else 0.0
+
+
+def _stopped_today(db, day: str, premium: bool = False) -> bool:
+    """2 луза подряд по расчётам дня (ординары + экспрессы вместе) -> СТОП."""
+    cond = "note='premium'" if premium else "note IN ('single','express')"
+    rows = db.execute(
+        f"SELECT result FROM coupons WHERE source='bank' AND {cond} "
+        "AND result IS NOT NULL AND substr(COALESCE(settled_at, created_at),1,10)=? "
+        "ORDER BY COALESCE(settled_at, created_at) DESC, id DESC LIMIT ?",
+        (day, STOP_AFTER_LOSSES)).fetchall()
+    return len(rows) == STOP_AFTER_LOSSES and all(r["result"] == 0 for r in rows)
 
 
 # ------------------------------------------------------------------ кандидаты и ставки
@@ -337,35 +353,39 @@ def decide(db, now: Optional[datetime] = None, sport: Optional[str] = None) -> i
             best[k] = c
     n = 0
     free = st["free"]
-    rest = []
-    for c in sorted(best.values(), key=lambda c: -c["ev"]):
-        if c["ev"] >= MIN_EV:
-            s = stake_for(c["padj"], c["price"], free, st["bank"])
-            if s:
-                _place(db, [c], s, "single")
-                free -= s
-                n += 1
+    stopped = _stopped_today(db, now.date().isoformat())
+    if not stopped:
+        rest = []
+        for c in sorted(best.values(), key=lambda c: -c["ev"]):
+            if c["ev"] >= MIN_EV:
+                s = stake_for(c["padj"], c["price"], free, st["bank"])
+                if s:
+                    _place(db, [c], s, "single")
+                    free -= s
+                    n += 1
+                    continue
+            rest.append(c)
+        # экспресс: 2–3 плюсовые ноги из разных матчей одного дня
+        from . import express as ex
+        by_day: Dict[str, List[dict]] = {}
+        for c in rest:
+            by_day.setdefault(c["day"], []).append(c)
+        for day, cs in by_day.items():
+            cs.sort(key=lambda c: -c["ev"])
+            legs = cs[:3]
+            if len(legs) < 2:
                 continue
-        rest.append(c)
-    # экспресс: 2–3 плюсовые ноги из разных матчей одного дня
-    by_day: Dict[str, List[dict]] = {}
-    for c in rest:
-        by_day.setdefault(c["day"], []).append(c)
-    for day, cs in by_day.items():
-        cs.sort(key=lambda c: -c["ev"])
-        legs = cs[:3]
-        if len(legs) < 2:
-            continue
-        p = price = 1.0
-        for l in legs:
-            p *= l["padj"]
-            price *= l["price"]
-        if p * price - 1 >= EXPRESS_EV:
-            s = stake_for(p, price, free, st["bank"])
-            if s:
-                _place(db, legs, s, "express")
-                free -= s
-                n += 1
+            p = price = 1.0
+            for l in legs:
+                p *= l["padj"]
+                price *= l["price"]
+            if p * price - 1 >= EXPRESS_EV:
+                s = stake_for(p, price, free, st["bank"],
+                              cap=ex.express_stake_cap(len(legs)))
+                if s:
+                    _place(db, legs, s, "express")
+                    free -= s
+                    n += 1
     if sport is None:
         n += premium_decide(db, now)
     return n
@@ -396,6 +416,8 @@ def premium_decide(db, now: Optional[datetime] = None) -> int:
     иначе одинар лучшей ноги."""
     from .value import min_price
     now = now or _now()
+    if _stopped_today(db, now.date().isoformat(), premium=True):
+        return 0
     st = premium_state(db)
     if st["bank"] < MIN_STAKE:
         return 0
@@ -422,7 +444,8 @@ def premium_decide(db, now: Optional[datetime] = None) -> int:
         p = legs[0]["padj"] * legs[1]["padj"]
         price = round(legs[0]["price"] * legs[1]["price"], 3)
         if p * price - 1 >= 0:
-            s = stake_for(p, price, st["free"], st["bank"])
+            from . import express as ex
+            s = stake_for(p, price, st["free"], st["bank"], cap=ex.express_stake_cap(2))
             if s:
                 _place(db, legs, s, "premium")
                 return 1
@@ -491,8 +514,9 @@ def render(db, now: Optional[datetime] = None) -> str:
         out.append("  пока мало рассчитанных ставок для выводов (нужно 8+ в сегменте)")
     out.append(f"<i>Правила: «Песок» — EV ≥ +{MIN_EV * 100:.0f}%, edge ≥ "
                f"{SAND_EDGE * 100:.0f} п.п., шанс ≥ {SAND_P * 100:.0f}%, потолка кэфа нет; "
-               f"экспресс 2–3 ноги от +{EXPRESS_EV * 100:.0f}%, сумма — ¼ Келли, "
-               f"не больше {MAX_SHARE * 100:.0f}% банка.</i>")
+               f"экспресс 2–3 ноги от +{EXPRESS_EV * 100:.0f}%, сумма — ¼ Келли: "
+               f"одинар ≤ {SINGLE_MAX_SHARE * 100:.1f}%, двойник ≤ 0.5%, тройник ≤ 0.3% банка; "
+               f"2 луза подряд → СТОП на день.</i>")
     return "\n".join(out)
 
 

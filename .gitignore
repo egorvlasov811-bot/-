@@ -9,3 +9,4 @@ hist/
 *.db
 *.db-wal
 *.db-shm
+predictor/logs/

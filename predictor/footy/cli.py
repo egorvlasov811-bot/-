@@ -313,6 +313,11 @@ def cmd_sandbox(args: argparse.Namespace) -> int:
         print(f"Закрыто ставок: {len(sb.settle(db))}")
     elif args.action == "lab":
         print(sb.lab_report(db))
+    elif args.action == "journal":
+        from . import advice_journal
+        rep = advice_journal.report(db, days=args.days, limit=args.limit)
+        print(json.dumps(rep, ensure_ascii=False, indent=2, default=str)
+              if args.json else advice_journal.render(rep))
     elif args.action == "events":
         cat = sb.Catalog()
         for e in sorted(cat.events().values(), key=lambda e: e["start_dt"]):
@@ -335,6 +340,65 @@ def cmd_sandbox(args: argparse.Namespace) -> int:
             roi = f"{p['roi'] * 100:+.1f}%" if p["roi"] is not None else "—"
             print(f"{i}. {p['name']}: {p['total']:.0f} (счёт {p['balance']:.0f}, "
                   f"в игре {p['in_play']:.0f}), ставок {p['settled']}, ROI {roi}")
+    return 0
+
+
+def cmd_tips_journal(args: argparse.Namespace) -> int:
+    """Журнал всех советов модели и зашедших событий песочницы."""
+    _load_dotenv()
+    from . import advice_journal
+    db = advice_journal.connect(args.db)
+    if args.daily:
+        rows = advice_journal.daily_pnl(db, days=args.days, bankroll=args.bankroll)
+        print(json.dumps(rows, ensure_ascii=False, indent=2, default=str)
+              if args.json else advice_journal.render_daily(rows))
+        return 0
+    rep = advice_journal.report(db, days=args.days, limit=args.limit)
+    if args.json:
+        print(json.dumps(rep, ensure_ascii=False, indent=2, default=str))
+    else:
+        print(advice_journal.render(rep))
+    return 0
+
+
+def cmd_real_bet(args: argparse.Namespace) -> int:
+    """Журнал реальных ставок: add — ввод, settle — расчёт, stats — когорты."""
+    _load_dotenv()
+    from datetime import date as date_cls
+    from . import real_bets as rb
+    db = rb.connect(args.db)
+    if args.action == "add":
+        if args.no_input or args.match:
+            if not args.match or args.market is None or args.stake_pct is None or args.odds is None:
+                print("Ошибка: в неинтерактивном режиме нужны --match, --market, "
+                      "--stake-pct и --odds", file=sys.stderr)
+                return 1
+            bet_id = rb.add_bet(
+                db, date=args.date or date_cls.today().isoformat(),
+                sport=args.sport or "nhl", match=args.match, market=args.market,
+                side=args.side or "", point=args.point or "",
+                stake_pct=rb.parse_stake_pct(args.stake_pct),
+                odds=args.odds, fair_prob=rb.parse_prob(args.fair_prob or ""),
+                ev=args.ev, actual_result=rb.parse_result(args.result or "open"),
+                note=args.note or "")
+            row = db.execute("SELECT * FROM real_bets WHERE id=?", (bet_id,)).fetchone()
+            print(rb.render_bet(row))
+            if row["stake_pct"] > rb.WARN_STAKE_PCT:
+                print("⚠️ Ставка выше рабочего лимита 0.7% банка для одинаров.")
+        else:
+            return rb.interactive_add(db, args)
+    elif args.action == "settle":
+        res = args.result or input("Реальный исход (won / lost / void / open): ")
+        row = rb.settle_bet(db, int(args.id), res)
+        if row is None:
+            print(f"Ставка №{args.id} не найдена в real_bets", file=sys.stderr)
+            return 1
+        print(rb.render_bet(row))
+    else:
+        rep = rb.stats(db, days=args.days, sport=args.sport,
+                       merge_points=args.merge_points)
+        print(json.dumps(rep, ensure_ascii=False, indent=2)
+              if args.json else rb.render_stats(rep))
     return 0
 
 
@@ -556,6 +620,33 @@ def cmd_backup(args: argparse.Namespace) -> int:
     return backup.run(args.db or DEFAULT_DB, args.dir or backup.DIR, notify)
 
 
+def cmd_stats(args: argparse.Namespace) -> int:
+    """Когортный аудит: ставки по спорту × рынку за 90 дней (win rate, ROI)."""
+    from datetime import datetime, timedelta, timezone
+    from . import journal
+    db = journal.connect(args.db or journal.DEFAULT_DB)
+    since = (datetime.now(timezone.utc) - timedelta(days=args.days)).date().isoformat()
+    aliases = {"тоталы": "totals", "тотал": "totals", "форы": "spread", "фора": "spread",
+               "исходы": "outcome", "исход": "outcome", "инд.тоталы": "team",
+               "индтоталы": "team", "комбо": "combo", "угловые": "corners",
+               "карточки": "cards", "победы": "ml", "п1п2": "ml"}
+    market = aliases.get(args.market.lower(), args.market.lower())
+    rows = db.execute("SELECT result, price FROM picks WHERE price IS NOT NULL "
+                      "AND result IN (0, 1) AND sport=? AND grp=? "
+                      "AND substr(kickoff, 1, 10) >= ?", (args.sport, market, since)).fetchall()
+    print(f"Когорта: {args.sport} × {market} · последние {args.days} дней (с {since})")
+    if not rows:
+        print("ставок нет")
+        return 0
+    n = len(rows)
+    won = sum(r["result"] for r in rows)
+    avg_price = sum(r["price"] for r in rows) / n
+    roi = sum((r["price"] - 1) if r["result"] else -1 for r in rows) / n
+    print(f"ставок: {n} · win rate: {won / n * 100:.1f}% · средний кэф: {avg_price:.2f} "
+          f"· ROI (флэт 1): {roi * 100:+.1f}%")
+    return 0
+
+
 def cmd_today(args: argparse.Namespace) -> int:
     """Валуи на сегодня: будущие матчи НХЛ/НБА из последних снимков линий."""
     from . import journal, value_bets as vb
@@ -595,6 +686,28 @@ def cmd_moves(args: argparse.Namespace) -> int:
 def cmd_express(args: argparse.Namespace) -> int:
     _load_dotenv()
     from . import express as ex
+    from . import journal, value_bets as vb
+    if args.max_legs > ex.VALUE_MAX_LEGS:
+        print("Ошибка: экспрессы из 4+ событий запрещены (максимум 3 ноги)",
+              file=sys.stderr)
+        return 1
+    if args.sport in ("nhl", "nba") or args.min_combined_ev is not None:
+        db = journal.connect(args.db or journal.DEFAULT_DB)
+        exps = vb.find_value_expresses(
+            db, max_legs=args.max_legs, min_leg_ev=args.min_leg_ev,
+            min_combined_ev=args.min_combined_ev or ex.MIN_COMBINED_EV,
+            sport=args.sport if args.sport in ("nhl", "nba") else None,
+            limit=args.limit)
+        if args.json:
+            print(json.dumps([ex.value_express_to_dict(e) for e in exps],
+                             ensure_ascii=False, indent=2))
+        else:
+            print(ex.render_value_table(exps, bankroll=args.bankroll, limit=args.limit))
+        if args.place:
+            n = vb.place_expresses(db, exps=exps, max_place=2)
+            print(f"Записано экспрессов в контур value: {n}")
+        return 0
+
     from .service import EXPRESS_COMPS, FootyService
     comps = EXPRESS_COMPS if args.competition == "ALL" else (args.competition,)
     kw = {"target": args.target} if args.target else {"min_prob": args.min_prob}
@@ -1120,21 +1233,60 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--port", type=int, default=8060)
     sp.set_defaults(func=cmd_miniapp)
 
+    sp = sub.add_parser("real-bet", parents=[common],
+                        help="журнал реальных ставок: add / settle / stats (только real_bets)")
+    sp.add_argument("action", choices=["add", "settle", "stats"])
+    sp.add_argument("id", nargs="?", default=None, help="settle: ID записи real_bets")
+    sp.add_argument("--date", default=None, help="дата матча ГГГГ-ММ-ДД (деф. сегодня)")
+    sp.add_argument("--sport", default=None, help="nhl | nba | football (фильтр в stats)")
+    sp.add_argument("--match", default=None, help="матч: «Home vs Away»")
+    sp.add_argument("--market", default=None, help="totals | ml | spreads | team ...")
+    sp.add_argument("--side", default=None, help="over | under | home | away ...")
+    sp.add_argument("--point", default=None, help="линия: 6.5, +1.5 и т.п.")
+    sp.add_argument("--stake-pct", default=None,
+                    help="размер ставки: 0.5%% или 0.5 (в %% банка) либо доля 0.005")
+    sp.add_argument("--odds", type=float, default=None, help="кэф букмекера")
+    sp.add_argument("--fair-prob", default=None,
+                    help="вероятность модели: 54%% или 0.54 (EV посчитается сам)")
+    sp.add_argument("--ev", type=float, default=None, help="ручной EV, если без fair_prob")
+    sp.add_argument("--result", default=None,
+                    help="won | lost | void | open (или 1 / 0 / 0.5)")
+    sp.add_argument("--note", default=None)
+    sp.add_argument("--no-input", action="store_true",
+                    help="не спрашивать интерактивно, только флаги")
+    sp.add_argument("--days", type=int, default=90,
+                    help="stats: период в днях (0 = за всё время, деф. 90)")
+    sp.add_argument("--merge-points", action="store_true",
+                    help="stats: объединять тоталы/форы разных линий в один когорт")
+    sp.add_argument("--db", default=None, help="путь к SQLite (деф. footy.db)")
+    sp.set_defaults(func=cmd_real_bet)
+
     sp = sub.add_parser("review", parents=[common],
                         help="разбор: калибровка, аудит, почему не зашло, блок-лист сегментов, лимиты")
     sp.add_argument("--db", default=None)
     sp.set_defaults(func=cmd_review)
 
     sp = sub.add_parser("sandbox", parents=[common],
-                        help="песочница: report / grant / revoke / access / events / bet / settle")
-    sp.add_argument("action", choices=["report", "grant", "revoke", "access", "events", "bet", "settle", "lab"])
+                        help="песочница: report / journal / grant / revoke / access / events / bet / settle")
+    sp.add_argument("action", choices=["report", "journal", "grant", "revoke", "access", "events", "bet", "settle", "lab"])
     sp.add_argument("--uid", default=None)
     sp.add_argument("--name", default=None)
     sp.add_argument("--text", default=None, help="events: фильтр по названию (и показать рынки)")
     sp.add_argument("--legs", default=None, help="bet: id:ключ через запятую")
     sp.add_argument("--stake", type=float, default=100)
+    sp.add_argument("--days", type=int, default=30)
+    sp.add_argument("--limit", type=int, default=15)
     sp.add_argument("--db", default=None)
     sp.set_defaults(func=cmd_sandbox)
+
+    sp = sub.add_parser("tips-journal", parents=[common],
+                        help="журнал всех советов модели и зашедших событий песочницы")
+    sp.add_argument("--daily", action="store_true",
+                    help="дневной реестр реальных результатов: P&L по NHL/NBA/футболу")
+    sp.add_argument("--days", type=int, default=30, help="период сводки советов (деф. 30 дней)")
+    sp.add_argument("--limit", type=int, default=15, help="сколько последних записей показать")
+    sp.add_argument("--db", default=None, help="путь к SQLite (деф. footy.db)")
+    sp.set_defaults(func=cmd_tips_journal)
 
     sp = sub.add_parser("journal", parents=[common],
                         help="журнал прогнозов: run — снимок+результаты, report — метрики")
@@ -1199,6 +1351,15 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--db", default=None)
     sp.set_defaults(func=cmd_today)
 
+    sp = sub.add_parser("stats", parents=[common],
+                        help="когортный аудит: спорт × рынок за 90 дней (win rate, ROI)")
+    sp.add_argument("--sport", required=True, help="football | hockey | basketball")
+    sp.add_argument("--market", required=True,
+                    help="totals | spread | outcome | team | ml | combo ...")
+    sp.add_argument("--days", type=int, default=90)
+    sp.add_argument("--db", default=None)
+    sp.set_defaults(func=cmd_stats)
+
     sp = sub.add_parser("daily-alerts", parents=[common],
                         help="утренние алерты с валуями в Telegram (09:00 МСК)")
     sp.add_argument("--dry-run", action="store_true", help="только показать текст")
@@ -1255,15 +1416,28 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=cmd_nba_journal)
 
     sp = sub.add_parser("express", parents=[common],
-                        help="экспрессы с макс. шансом захода (итог от линии)")
+                        help="value-экспрессы (2–3 ноги, EV ≥6%%) или макс. шанс захода для футбола")
+    sp.add_argument("--sport", default=None, choices=["nhl", "nba", "football"],
+                    help="nhl / nba — институциональные value-экспрессы из валуев дня")
+    sp.add_argument("--max-legs", type=int, default=3,
+                    help="максимум событий в экспрессе: 2 или 3 (4+ запрещены)")
+    sp.add_argument("--min-leg-ev", type=float, default=0.04,
+                    help="минимальный индивидуальный EV каждой ноги (деф. 0.04 = 4%%)")
+    sp.add_argument("--min-combined-ev", type=float, default=None,
+                    help="минимальный комбинированный EV экспресса (деф. 0.06 = 6%%)")
+    sp.add_argument("--limit", type=int, default=20,
+                    help="сколько строк таблицы показать")
+    sp.add_argument("--place", action="store_true",
+                    help="записать топ-экспрессы в купоны контура value")
+    sp.add_argument("--db", default=None, help="путь к SQLite (деф. footy.db)")
     sp.add_argument("--competition", default="ALL",
-                    help="ALL (ЛЧ + топ-5) или код турнира")
+                    help="футбол: ALL (ЛЧ + топ-5) или код турнира")
     sp.add_argument("--hours", type=float, default=48.0,
-                    help="матчи, начинающиеся в ближайшие N часов")
+                    help="футбол: матчи, начинающиеся в ближайшие N часов")
     sp.add_argument("--min-prob", type=float, default=0.60,
-                    help="минимальная вероятность ноги")
+                    help="футбол: минимальная вероятность ноги")
     sp.add_argument("--target", type=float, default=None,
-                    help="целевой кэф (напр. 3 или 5): макс. шанс при кэфе ≥ цели")
+                    help="футбол: целевой кэф (напр. 3 или 5): макс. шанс при кэфе ≥ цели")
     sp.set_defaults(func=cmd_express)
 
     sp = sub.add_parser("digest", parents=[common],

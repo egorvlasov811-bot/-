@@ -26,6 +26,9 @@ B2B_OWN = 2.25   # свои очки команды после вчерашне�
 B2B_OPP = 0.75   # соперник тоже тускнеет: итого тотал −3, фора −1.5
 REST_ADV_DAYS = 3    # столько дней отдыха для фактора «rest advantage»
 REST_ADV_PTS = 2.0   # очка отдохнувшей команде против вчерашней
+DENSITY_NIGHTS = 4   # окно ночей для плотности календаря
+DENSITY_GAMES = 3    # столько матчей в окне — плотный календарь
+DENSITY_PENALTY = 0.05   # тотал команды −5% при плотном календаре
 
 
 @dataclass
@@ -73,6 +76,27 @@ def rest_info(games: Sequence) -> Dict[int, Tuple[bool, bool, int, int]]:
                      last.get(g.away) == d - timedelta(days=1), dh, da)
         last[g.home] = d
         last[g.away] = d
+    return out
+
+
+def schedule_density(games: Sequence) -> Dict[str, set]:
+    """Плотность календаря (ТЗ): {команда: даты}, где матч команды —
+    третий (или более) за DENSITY_NIGHTS ночей, включая эту игру."""
+    per: Dict[str, List[date]] = {}
+    for g in games:
+        d = _d(g.start) if len(g.start) >= 10 else _d(g.date)
+        per.setdefault(g.home, []).append(d)
+        per.setdefault(g.away, []).append(d)
+    out: Dict[str, set] = {}
+    for team, ds in per.items():
+        days = sorted(set(ds))
+        dense = set()
+        for d in days:
+            n = sum(1 for x in days if d - timedelta(days=DENSITY_NIGHTS - 1) <= x <= d)
+            if n >= DENSITY_GAMES:
+                dense.add(d)
+        if dense:
+            out[team] = dense
     return out
 
 

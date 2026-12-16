@@ -15,7 +15,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import Callable, List, Optional, Sequence
 
-from . import journal, value_bets as vb
+from . import express as ex, journal, value_bets as vb
 
 MSK = timezone(timedelta(hours=3))
 LOG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -46,9 +46,16 @@ def _start_msk(start: str) -> str:
     return t.astimezone(MSK).strftime("%d.%m %H:%M")
 
 
-def render(rows: List[dict]) -> str:
-    """Сообщение по формату ТЗ: блоки по лигам, нумерация, правила риска."""
+def render(rows: List[dict], decayed: Optional[List[dict]] = None,
+           expresses: Optional[List[ex.ValueExpress]] = None,
+           stopped: bool = False) -> str:
+    """Сообщение по формату ТЗ: топ ординаров, рекомендуемые двойники/комбо,
+    упавшие кэфы (⚠️) и правила риска. При stopped=True (2 луза подряд)
+    ставки не рекомендуются — показываются только для наблюдения."""
     lines = ["🎯 *Топ валуи на сегодня*", ""]
+    if stopped:
+        lines += ["⛔ *СТОП на сегодня: 2 луза подряд.* Новые ординары и экспрессы "
+                  "не открываем, список ниже — только для наблюдения.", ""]
     for league in ("NHL", "NBA"):
         ls = [r for r in rows if r["league"] == league]
         if not ls:
@@ -58,13 +65,28 @@ def render(rows: List[dict]) -> str:
             lines.append(f"{i}. {_esc(r['home'])} vs {_esc(r['away'])}")
             lines.append(f"   {vb.bet_label(r)} | Prob: {r['prob'] * 100:.1f}% | "
                          f"Кэф: {r['odds']:.2f} | EV: {r['ev'] * 100:+.2f}%")
-            lines.append(f"   💰 Рекомендация: {r['stake_pct'] * 100:.1f}% банка | "
+            stake_s = "0% (СТОП)" if stopped else f"{r['stake_pct'] * 100:.1f}% банка"
+            lines.append(f"   💰 Рекомендация: {stake_s} | "
                          f"⏰ Старт: {_start_msk(r['start'])} МСК")
+        lines.append("")
+    if expresses and not stopped:
+        lines.append(ex.render_value_markdown(expresses))
+        lines.append("")
+    elif expresses and stopped:
+        lines.append("💎 Экспрессы скрыты: действует СТОП после 2 лузов подряд.")
+        lines.append("")
+    if decayed:
+        lines.append("⚠️ *Кэф упал, EV исчез (не брать):*")
+        for r in decayed:
+            lines.append(f"   • {_esc(r['home'])} vs {_esc(r['away'])}: "
+                         f"{vb.bet_label(r)} — кэф был {r['decay_from']:.2f}, "
+                         f"EV {r['ev'] * 100:+.1f}%")
         lines.append("")
     lines += ["---",
               "⚠️ *Правила риск-менеджмента:*",
-              "• 0.5-1% банка на ставку",
-              "• Если 2 луза подряд → СТОП"]
+              "• Ординары: 0.5-0.7% банка; экспрессы: ≤0.5% (двойник) / ≤0.3% (тройник)",
+              "• Экспрессы: только 2–3 независимых события, EV ноги ≥4%, общий EV ≥6%",
+              "• Если 2 луза подряд (ординары + экспрессы) → СТОП"]
     return "\n".join(lines)
 
 
@@ -75,15 +97,20 @@ def send_daily_picks(db=None, send: Optional[Callable[[int, str], None]] = None,
     _log()
     db = db or journal.connect()
     now = now or datetime.now(timezone.utc)
-    rows = vb.find(db, limit=limit)
-    text = render(rows) if rows else "🎯 *Топ валуи на сегодня*\n\nСегодня валуев нет 📭"
+    stopped = vb._stopped_today(db, now.date().isoformat())
+    rows = vb.find(db, limit=limit, now=now)
+    decayed = vb.find_decayed(db)
+    expresses = vb.find_value_expresses(db, limit=5, now=now)
+    text = render(rows, decayed, expresses, stopped=stopped) if rows or decayed or expresses else \
+        "🎯 *Топ валуи на сегодня*\n\nСегодня валуев нет 📭"
     if send is not None and recipients:
         for chat in recipients:
             try:
                 send(chat, text)
             except Exception as e:
                 logger.error("send %s: %s", chat, e)
-    logger.info("%s валуев на %s", len(rows), now.date().isoformat())
+    logger.info("%s валуев, %s экспрессов, %s decayed на %s", len(rows),
+                len(expresses), len(decayed), now.date().isoformat())
     return len(rows)
 
 
@@ -93,6 +120,8 @@ def main(argv=None) -> int:
     ap.add_argument("--dry-run", action="store_true", help="только показать текст")
     ap.add_argument("--place", action="store_true",
                     help="записать виртуальные ставки контура (source='value')")
+    ap.add_argument("--place-expresses", action="store_true",
+                    help="записать и топ-экспрессы контура value")
     ap.add_argument("--db", default=None)
     args = ap.parse_args(argv)
     from .cli import _load_dotenv
@@ -101,11 +130,21 @@ def main(argv=None) -> int:
     if args.place:
         n = vb.place_today(db)
         print(f"ставок контура записано: {n}")
+    if args.place_expresses:
+        n = vb.place_expresses(db)
+        print(f"экспрессов контура записано: {n}")
     ids = [int(x) for x in os.environ.get("TELEGRAM_ALLOWED_IDS", "")
            .replace(" ", "").split(",") if x]
     if args.dry_run or not ids:
+        now = datetime.now(timezone.utc)
+        stopped = vb._stopped_today(db, now.date().isoformat())
         rows = vb.find(db)
-        print(render(rows) if rows else "🎯 *Топ валуи на сегодня*\n\nСегодня валуев нет 📭")
+        decayed = vb.find_decayed(db)
+        expresses = vb.find_value_expresses(db, limit=5)
+        if rows or decayed or expresses:
+            print(render(rows, decayed, expresses, stopped=stopped))
+        else:
+            print("🎯 *Топ валуи на сегодня*\n\nСегодня валуев нет 📭")
         if not ids:
             print("(TELEGRAM_ALLOWED_IDS не задан — отправка пропущена)")
         return 0

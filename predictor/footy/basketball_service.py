@@ -65,6 +65,7 @@ class BView:
     b2b: Tuple[bool, bool] = (False, False)
     rest_adv: Optional[str] = None        # фактор «отдых 3+ дней против вчерашней игры»
     star_out: Tuple[float, float] = (0.0, 0.0)   # минус тоталу за звёзд out (х, г)
+    dense: Tuple[bool, bool] = (False, False)    # плотный календарь (х, г)
 
 
 def _play(status: str) -> float:
@@ -241,6 +242,23 @@ class BasketballService:
         info = bb.rest_info(self._games + [g])
         bh, ba, dh, da = info.get(g.id, (False, False, 999, 999))
         m = model.predict(g.home, g.away, bh, ba)
+        # плотность календаря (ТЗ): 3-й матч за 4 ночи -> тотал команды −5%
+        dense_h = dense_a = False
+        try:
+            dens = bb.schedule_density(self._games + [g])
+            gd = bb._d(g.start) if len(g.start) >= 10 else bb._d(g.date)
+            dense_h = gd in dens.get(g.home, set())
+            dense_a = gd in dens.get(g.away, set())
+        except Exception:
+            pass
+        if dense_h:
+            m["pts_home"] *= (1 - bb.DENSITY_PENALTY)
+        if dense_a:
+            m["pts_away"] *= (1 - bb.DENSITY_PENALTY)
+        if dense_h or dense_a:
+            m["margin"] = m["pts_home"] - m["pts_away"]
+            m["total"] = m["pts_home"] + m["pts_away"]
+            m["p_home"] = bb._phi(m["margin"] / m["sigma"])
         # rest advantage (ТЗ): соперник вчера играл, команда отдыхала 3+ дня -> +2
         rest_adv = None
         if dh >= bb.REST_ADV_DAYS and ba:
@@ -272,7 +290,7 @@ class BasketballService:
             m["total"] -= red_a
         m["p_home"] = bb._phi(m["margin"] / m["sigma"])
         v = BView(g, m, absent=(ah, aa), b2b=(bh, ba), rest_adv=rest_adv,
-                  star_out=(red_h, red_a))
+                  star_out=(red_h, red_a), dense=(dense_h, dense_a))
         try:
             from . import context
             v.context_lines = context.game_context(self._games or [],
@@ -421,6 +439,10 @@ def render(v: BView) -> str:
     b2b = [team for team, f in ((g.home, v.b2b[0]), (g.away, v.b2b[1])) if f]
     if b2b:
         extra.append(f"😴 Вчера играли (тотал −3, фора −1.5): {', '.join(_esc(x) for x in b2b)}")
+    dense = [team for team, f in ((g.home, v.dense[0]), (g.away, v.dense[1])) if f]
+    if dense:
+        extra.append(f"📅 Плотный календарь (3 матча за 4 ночи, тотал −5%): "
+                     f"{', '.join(_esc(x) for x in dense)}")
     if v.rest_adv:
         extra.append(_esc(v.rest_adv))
     sh, sa = v.star_out

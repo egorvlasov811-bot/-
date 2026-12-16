@@ -463,6 +463,12 @@ def settle(db, res=None, now: Optional[datetime] = None) -> List[dict]:
             db.execute("UPDATE sb_accounts SET balance=balance+? WHERE uid=?", (payout, b["uid"]))
         closed.append({**dict(b), "status": status, "payout": payout})
     db.commit()
+    if closed:
+        try:
+            from . import advice_journal
+            advice_journal.sync(db)
+        except Exception as e:
+            print(f"advice_journal: {e}")
     return closed
 
 
@@ -592,6 +598,12 @@ def autobet(db, cat: Catalog, now: Optional[datetime] = None) -> int:
         except BetError as e:
             print(f"sandbox autobet {r['home']}-{r['away']}: {e}")
     db.commit()
+    if n:
+        try:
+            from . import advice_journal
+            advice_journal.sync(db)
+        except Exception as e:
+            print(f"advice_journal: {e}")
     return n
 
 

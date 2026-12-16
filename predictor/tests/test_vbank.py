@@ -30,11 +30,44 @@ def test_single_and_express_choice(tmp_path):
     kinds = sorted(c["note"] for c in cs)
     assert kinds == ["single"] * 5
     st = vbank.state(db)
-    assert all(c["stake"] <= vbank.MAX_SHARE * vbank.START for c in cs)
+    assert all(c["stake"] <= vbank.SINGLE_MAX_SHARE * vbank.START for c in cs)
+    assert all(c["stake"] == 70.0 for c in cs)         # жёсткий потолок 0.7% от 10 000
     assert st["locked"] == sum(c["stake"] for c in cs)
     assert vbank.decide(db, NOW) == 0                  # один матч — одна ставка
     # премиум вне окна сверки (T-60…T-10) не ставит
     assert vbank.premium_decide(db, NOW) == 0
+
+
+def test_express_cap_and_stop_after_two_losses(tmp_path):
+    """Экспресс банка ≤0.5% (двойник) / ≤0.3% (тройник); 1 луз одинара + 1 луз
+    экспресса подряд закрывают банк на день."""
+    db = vbank.connect(str(tmp_path / "b.db"))
+    _cand(db, "A", "П1", 0.70, 1.60)                   # +12%
+    _cand(db, "B", "П1", 0.65, 1.70)                   # +10.5% — в одинар тоже берётся
+    assert vbank.decide(db, NOW) == 2
+    cs = db.execute("SELECT id, stake FROM coupons WHERE source='bank' AND note='single'").fetchall()
+    assert [c["stake"] for c in cs] == [70.0, 70.0]
+    # вручную добавим проигранный экспресс (ноги без _sand_ok одинара)
+    db.execute("INSERT INTO coupons (created_at, source, stake, price, note) "
+               "VALUES (?, 'bank', 50.0, 3.5, 'express')", (NOW.isoformat(),))
+    cid = db.execute("SELECT MAX(id) FROM coupons").fetchone()[0]
+    for h in ("E1", "E2"):
+        picks.add_pick(db, source="bank", coupon_id=cid, home=h, away=h + " B",
+                       kickoff="2026-10-24T18:00:00Z", bet="П1", prob=0.6, price=1.8)
+    db.execute("UPDATE coupons SET result=0.0, payout=0.0, settled_at=? WHERE id=?",
+               (NOW.isoformat(), cid))
+    db.execute("UPDATE coupons SET result=0.0, payout=0.0, settled_at=? "
+               "WHERE id=(SELECT MIN(id) FROM coupons)", (NOW.isoformat(),))
+    db.commit()
+    assert vbank._stopped_today(db, NOW.date().isoformat()) is True
+    _cand(db, "New", "П1", 0.80, 1.60)
+    assert vbank.decide(db, NOW) == 0                  # СТОП: новых ставок нет
+    # потолки экспрессов банка: двойник ≤0.5% (50 ₽), тройник ≤0.3% (30 ₽)
+    from footy import express as ex
+    p2, k2 = 0.66 * 0.68, 1.60 * 1.65
+    assert vbank.stake_for(p2, k2, 10000, 10000, cap=ex.express_stake_cap(2)) == 50.0
+    assert vbank.stake_for(p2 * 0.65, k2 * 1.60, 10000, 10000,
+                           cap=ex.express_stake_cap(3)) == 30.0
 
 
 def test_bank_settles_through_archive(tmp_path):
@@ -181,7 +214,7 @@ def test_premium_picks_double_from_high_prob_legs(tmp_path):
     st = vbank.premium_state(db)
     assert len(st["pending"]) == 1
     stake = st["pending"][0]["stake"]
-    assert vbank.MIN_STAKE <= stake <= vbank.MAX_SHARE * vbank.PREMIUM_START   # ¼ Келли с потолком 5%
+    assert vbank.MIN_STAKE <= stake <= 0.005 * vbank.PREMIUM_START   # ¼ Келли, потолок 0.5%
     n_legs = db.execute("SELECT COUNT(*) FROM picks WHERE source='bank' AND status='PREMIUM'").fetchone()[0]
     assert n_legs == 2                                                # двойник
     assert vbank.premium_decide(db, now) == 0     # на матчи уже есть премиум-ставки

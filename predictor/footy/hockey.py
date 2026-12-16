@@ -68,6 +68,26 @@ def _pois(k: int, lam: float) -> float:
     return math.exp(-lam) * lam ** k / math.factorial(k)
 
 
+# ------------------------------------------------------------------ спецбригады (ТЗ)
+SPECIAL_TEAMS_MIN_PP = 5.0    # разница (PP%+PK%) между командами, п.п.
+SPECIAL_TEAMS_PER_PP = 0.015  # гола ожидания за каждый п.п. сверх порога
+SPECIAL_TEAMS_CAP = 0.12      # потолок сдвига λ за спецбригады
+
+
+def special_teams_delta(pp_home: Optional[float], pk_home: Optional[float],
+                        pp_away: Optional[float], pk_away: Optional[float]) -> float:
+    """Микро-корректировка спецбригад: разница сумм PP%+PK% > 5 п.п. ->
+    небольшой бонус λ команде с сильными спецбригадами (форы и тоталы фаворита
+    спецбригад честнее). >0 — хозяева сильнее, <0 — гости. Без данных — 0."""
+    if None in (pp_home, pk_home, pp_away, pk_away):
+        return 0.0
+    diff = (pp_home + pk_home) - (pp_away + pk_away)
+    excess = abs(diff) - SPECIAL_TEAMS_MIN_PP
+    if excess <= 0:
+        return 0.0
+    return math.copysign(min(SPECIAL_TEAMS_CAP, SPECIAL_TEAMS_PER_PP * excess), diff)
+
+
 class HockeyModel:
     def __init__(self, games: Sequence, ref_date: str,
                  params: Optional[HockeyParams] = None):
@@ -135,6 +155,24 @@ class HockeyModel:
 
     def probs(self, home: str, away: str) -> Dict[str, float]:
         lh, la = self.lambdas(home, away)
+        return self._probs_from(lh, la)
+
+    def probs_with_special_teams(self, home: str, away: str,
+                                 pp_home: Optional[float], pk_home: Optional[float],
+                                 pp_away: Optional[float], pk_away: Optional[float]
+                                 ) -> Dict[str, float]:
+        """probs() с микро-корректировкой спецбригад (ТЗ): разница (PP%+PK%)
+        > 5 п.п. -> небольшой бонус λ команде с сильными спецбригадами.
+        Без данных — обычный probs()."""
+        lh, la = self.lambdas(home, away)
+        d = special_teams_delta(pp_home, pk_home, pp_away, pk_away)
+        if d > 0:
+            lh += d
+        elif d < 0:
+            la -= d
+        return self._probs_from(lh, la)
+
+    def _probs_from(self, lh: float, la: float) -> Dict[str, float]:
         m = self.matrix(lh, la)
         n = len(m)
         reg_h = sum(m[i][j] for i in range(n) for j in range(n) if i > j)
