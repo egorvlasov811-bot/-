@@ -36,6 +36,13 @@ def _price(odds: dict, key: tuple) -> Optional[float]:
         src = (reg.get("team1" if key[1] == "home" else "team2")
                or odds.get("team1" if key[1] == "home" else "team2") or {})
         return (src.get(f"{float(key[3]):g}") or {}).get(key[2])
+    if key[0] == "pteam":    # инд. тотал периода: ('pteam', p, home/away, ou, line)
+        src = ((odds.get("pteam") or {}).get(key[1]) or {}) \
+            .get("team1" if key[2] == "home" else "team2") or {}
+        return (src.get(f"{float(key[4]):g}") or {}).get(key[3])
+    if key[0] == "psp":      # фора периода: ('psp', p, home/away, line)
+        src = ((odds.get("pspreads") or {}).get(key[1]) or {}).get(key[2]) or {}
+        return src.get(f"{float(key[3]):g}")
     return None
 
 

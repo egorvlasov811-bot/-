@@ -12,20 +12,23 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from typing import List, Optional
 
-MARKETS = {"hockey": ("team_totals", "totals_p1", "totals_p2",
-                      "spreads_p1", "spreads_p2"),
+MARKETS = {"hockey": ("team_totals", "team_totals_p1", "team_totals_p2",
+                      "totals_p1", "totals_p2", "spreads_p1", "spreads_p2"),
            "basketball": ("team_totals", "totals_h1", "totals_q1",
                           "spreads_h1", "spreads_q1")}
+# тот же фильтр, что у основных советов: коридор 1.2–1.8, EV ≥ +1%
+PRICE_LO, PRICE_HI, MIN_EV = 1.2, 1.8, 0.01
 SPORT_KEY = {"hockey": "icehockey_nhl", "basketball": "basketball_nba"}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS extra_lines (
   id INTEGER PRIMARY KEY, sport TEXT, game_id TEXT, taken_at TEXT,
   market TEXT, side TEXT, point TEXT, fair REAL, ru REAL, ev REAL,
-  home TEXT, away TEXT, start TEXT,
+  home TEXT, away TEXT, start TEXT, prices TEXT, best_book TEXT,
   UNIQUE(sport, game_id, market, side, point)
 );
 """
@@ -43,16 +46,19 @@ def _premium_leg(v) -> bool:
 
 
 def _period_key(market: str) -> str:
-    """totals_p1 → «1» (ключ периодов в линиях), totals_h1 → «h1»."""
-    p = market.split("_", 1)[1]
+    """totals_p1 / team_totals_p1 → «1» (ключ периодов), totals_h1 → «h1»."""
+    p = market.rsplit("_", 1)[1]
     return {"p1": "1", "p2": "2", "p3": "3"}.get(p, p)
 
 
 def _label(market: str, side: str, point: str, home: str, away: str) -> str:
-    if market == "team_totals":
+    if market.startswith("team_totals"):
         team, ou = side.split("_", 1)
         who = home if team == "team1" else away
-        return f"{'ИТБ' if ou == 'over' else 'ИТМ'} {who} {point}"
+        base = f"{'ИТБ' if ou == 'over' else 'ИТМ'} {who} {point}"
+        if market == "team_totals":
+            return base
+        return base + f" ({PERIOD_LABEL.get(_period_key(market), _period_key(market))})"
     period = _period_key(market)
     pl = PERIOD_LABEL.get(period, period)
     if market.startswith("totals"):
@@ -63,9 +69,11 @@ def _label(market: str, side: str, point: str, home: str, away: str) -> str:
 
 def _pairs(pin: dict, market: str):
     """Бинарные пары сырой линии Pinnacle: (side, point, {over/home: k, …})."""
-    if market == "team_totals":
+    if market.startswith("team_totals"):
+        src = pin if market == "team_totals" else \
+            (pin.get("pteam") or {}).get(_period_key(market)) or {}
         for team in ("team1", "team2"):
-            for ln, sd in (pin.get(team) or {}).items():
+            for ln, sd in (src.get(team) or {}).items():
                 if sd.get("over") and sd.get("under"):
                     yield f"{team}_over", ln, {"over": sd["over"], "under": sd["under"]}
                     yield f"{team}_under", ln, {"over": sd["over"], "under": sd["under"]}
@@ -89,22 +97,31 @@ def _pairs(pin: dict, market: str):
                     yield side, ln, {side: price, other: op}
 
 
-def _ru_price(ru_odds: dict, market: str, side: str, point: str) -> Optional[float]:
-    """Лучшая цена Пари/Фонбет по доп. рынку (формат us_ru)."""
+def _ru_prices(ru_odds: dict, market: str, side: str, point: str) -> dict:
+    """Цены по конторам {pari/fonbet/marathon: кэф} — line-shopping.
+    Конторы без рынка просто отсутствуют (прочерк, не ноль)."""
     from . import us_ru
-    if market == "team_totals":
+    if market.startswith("team_totals"):
         team, ou = side.split("_", 1)
-        key = ("team", "home" if team == "team1" else "away", ou, point)
+        who = "home" if team == "team1" else "away"
+        key = ("team", who, ou, point) if market == "team_totals" else \
+            ("pteam", _period_key(market), who, ou, point)
     elif market.startswith("totals"):
         key = ("ptot", _period_key(market), side, point)
     else:
-        return None                     # периодных фор у Пари нет
-    best = None
-    for odds in ru_odds.values():
+        key = ("psp", _period_key(market), side, point)   # форы периодов есть у Пари
+    out = {}
+    for book, odds in ru_odds.items():
         x = us_ru._price(odds, key)
-        if x and (best is None or x > best):
-            best = x
-    return best
+        if x:
+            out[book] = x
+    return out
+
+
+def _ru_price(ru_odds: dict, market: str, side: str, point: str) -> Optional[float]:
+    """Лучшая (максимальная) цена среди RU-контор."""
+    p = _ru_prices(ru_odds, market, side, point)
+    return max(p.values()) if p else None
 
 
 def collect(v, sport: str, provider, event_id: str, db=None,
@@ -117,6 +134,11 @@ def collect(v, sport: str, provider, event_id: str, db=None,
         return []
     db = db if db is not None else vbank.connect()
     db.executescript(SCHEMA)
+    cols = {r[1] for r in db.execute("PRAGMA table_info(extra_lines)")}
+    for col in ("prices", "best_book"):        # миграция старых баз
+        if col not in cols:
+            db.execute(f"ALTER TABLE extra_lines ADD COLUMN {col} TEXT")
+    db.commit()
     now = now or datetime.now(timezone.utc)
     stamp = now.isoformat(timespec="seconds")
     g = v.game
@@ -135,42 +157,60 @@ def collect(v, sport: str, provider, event_id: str, db=None,
                 continue
             seen.add(k)
             p = remove_margin_shin(odds_pair)
-            pk = side.split("_")[-1] if market == "team_totals" else side
+            pk = side.split("_")[-1] if market.startswith("team_totals") else side
             fair = p.get(pk)
             if fair is None:
                 continue
-            ru = _ru_price(ru_odds, market, side, point)
+            prices = _ru_prices(ru_odds, market, side, point)
+            ru = max(prices.values()) if prices else None
+            best_book = max(prices, key=prices.get) if prices else None
             ev = round(fair * ru - 1, 4) if ru else None
             db.execute(
                 "INSERT OR REPLACE INTO extra_lines (sport, game_id, taken_at, market, "
-                "side, point, fair, ru, ev, home, away, start) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                "side, point, fair, ru, ev, home, away, start, prices, best_book) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (sport, event_id, stamp, market, side, point, round(fair, 4), ru, ev,
-                 g.home, g.away, g.start))
+                 g.home, g.away, g.start, json.dumps(prices), best_book))
             out.append({"market": market, "side": side, "point": point,
                         "label": _label(market, side, point, g.home, g.away),
-                        "fair": round(fair, 4), "ru": ru, "ev": ev})
+                        "fair": round(fair, 4), "ru": ru, "ev": ev,
+                        "prices": prices, "best_book": best_book})
     db.commit()
     out.sort(key=lambda r: -(r["ev"] if r["ev"] is not None else -9))
     return out
 
 
-def for_match(db, home: str, away: str, limit: int = 4) -> List[dict]:
-    """Свежие доп. котировки матча для дашборда (только с ценой Пари и EV)."""
+def for_match(db, home: str, away: str, limit: int = 4) -> dict:
+    """Свежие доп. котировки матча для дашборда. Основная выдача — тот же
+    фильтр, что у главных советов: коридор 1.2–1.8 и EV ≥ +1%. Периодные
+    форы вне коридора — «экзотика/низкий лимит», в основную выдачу не идут."""
+    empty = {"legs": [], "exotic": []}
     try:
         rows = db.execute(
             "SELECT * FROM extra_lines WHERE home=? AND away=? AND ru IS NOT NULL "
             "ORDER BY taken_at DESC, ev DESC", (home, away)).fetchall()
     except Exception:
-        return []
-    seen, out = set(), []
+        return empty
+    seen, legs, exotic = set(), [], []
     for r in rows:
         k = (r["market"], r["side"], r["point"])
         if k in seen:
             continue
         seen.add(k)
-        out.append({"label": _label(r["market"], r["side"], r["point"], home, away),
-                    "market": r["market"], "price": r["ru"], "prob": r["fair"],
-                    "ev": r["ev"]})
-        if len(out) >= limit:
-            break
-    return out
+        prices = json.loads(r["prices"]) if r["prices"] else {}
+        item = {"label": _label(r["market"], r["side"], r["point"], home, away),
+                "market": r["market"], "price": r["ru"], "prob": r["fair"],
+                "ev": r["ev"],
+                "fair_pinnacle": round(1 / r["fair"], 2) if r["fair"] else None,
+                "pari": prices.get("pari"), "fonbet": prices.get("fonbet"),
+                "marathon": prices.get("marathon"),
+                "best_book": r["best_book"], "best_price": r["ru"],
+                "ev_by_best": r["ev"]}
+        corridor = PRICE_LO <= r["ru"] <= PRICE_HI
+        if r["market"].startswith("spreads") and not corridor:
+            exotic.append(item)
+            continue
+        if corridor and r["ev"] is not None and r["ev"] >= MIN_EV:
+            legs.append(item)
+    legs.sort(key=lambda x: -x["ev"])
+    return {"legs": legs[:limit], "exotic": exotic[:3]}

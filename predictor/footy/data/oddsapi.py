@@ -152,6 +152,12 @@ def _collect(event: dict, mode: str) -> dict:
                         if side:
                             prices.setdefault(("pspreads", period, side, ln),
                                               []).append(float(price))
+                    elif base in ("team_totals", "alternate_team_totals"):
+                        team = {home: "team1", away: "team2"}.get(oc.get("name"))
+                        side = (oc.get("description") or oc.get("name") or "").lower()
+                        if team and side in ("over", "under"):
+                            prices.setdefault(("pteam", period, team, ln, side),
+                                              []).append(float(price))
     agg = _robust_best if mode == "best" else (lambda xs: sum(xs) / len(xs))
     out: dict = {}
     for key, xs in prices.items():
@@ -172,6 +178,9 @@ def _collect(event: dict, mode: str) -> dict:
         elif key[0] == "pspreads":
             out.setdefault("pspreads", {}).setdefault(key[1], {}) \
                .setdefault(key[2], {})[key[3]] = val
+        elif key[0] == "pteam":
+            out.setdefault("pteam", {}).setdefault(key[1], {}) \
+               .setdefault(key[2], {}).setdefault(key[3], {})[key[4]] = val
         else:
             out.setdefault("totals", {}).setdefault(key[1], {})[key[2]] = val
     # двухисходный рынок (NHL с овертаймом) — отдельно как «ml»

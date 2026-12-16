@@ -198,9 +198,26 @@ def parse_us(data: dict) -> Dict[str, List["RuEvent"]]:
     for e in data.get("events", []):
         kid = e.get("kind")
         if kid in PERIODS and e.get("parentId") in mains and e["id"] not in blocked:
-            t = _pairs({f["f"]: f for f in factors.get(e["id"], []) if f.get("v")}, TOTALS)
+            fs = {f["f"]: f for f in factors.get(e["id"], []) if f.get("v")}
+            p = PERIODS[kid]
+            dst = mains[e["parentId"]]
+            dst.setdefault("periods_eid", {})[p] = e["id"]   # для росписи (ИТБ Fonbet)
+            t = _pairs(fs, TOTALS)
             if t:
-                mains[e["parentId"]].setdefault("periods", {})[PERIODS[kid]] = t
+                dst.setdefault("periods", {})[p] = t
+            # инд. тоталы периодов (есть в линии НХЛ): pteam[p][team1/team2]
+            for key, pairs in (("team1", TEAM1), ("team2", TEAM2)):
+                x = _pairs(fs, pairs)
+                if x:
+                    dst.setdefault("pteam", {}).setdefault(p, {})[key] = x
+            # форы периодов: pspreads[p][home/away][линия]
+            sp: dict = {}
+            for f1, f2 in HANDICAPS:
+                for f, side in ((f1, "home"), (f2, "away")):
+                    if f in fs and _line(fs[f].get("pt")) is not None:
+                        sp.setdefault(side, {})[f"{float(fs[f]['pt']):g}"] = fs[f]["v"]
+            if sp:
+                dst.setdefault("pspreads", {})[p] = sp
     return out
 
 
@@ -347,6 +364,7 @@ class RuBooks:
                     try:   # инд. тоталы есть только в росписи матча — один запрос
                         if sport == "hockey":
                             self._add_team_totals(book, best.odds)
+                            self._add_period_team_totals(book, best.odds)
                         else:
                             self._add_bb_team_totals(book, best.odds)
                     except Exception:
@@ -387,6 +405,24 @@ class RuBooks:
                 reg.setdefault(k, {})
                 for kk, vv in v.items():
                     reg[k].setdefault(kk, vv)
+
+    def _add_period_team_totals(self, book: str, odds: dict) -> None:
+        """ИТБ периодов из росписи дочернего события (у Fonbet в линии их нет,
+        в росписи есть). Только p1/p2 — их используют доп. рынки; кэш на диске,
+        бесплатно. Если в линии уже есть (Пари) — запрос не делается."""
+        for p, eid in (odds.get("periods_eid") or {}).items():
+            if p not in ("1", "2"):
+                continue
+            have = (odds.get("pteam") or {}).get(p) or {}
+            if have.get("team1") and have.get("team2"):
+                continue
+            fs = {f: v for f, v in self.event_factors(book, eid).items() if v.get("v")}
+            for key, pairs in (("team1", TEAM1), ("team2", TEAM2)):
+                if have.get(key):
+                    continue
+                x = _pairs(fs, pairs)
+                if x:
+                    odds.setdefault("pteam", {}).setdefault(p, {})[key] = x
 
     def _add_bb_team_totals(self, book: str, odds: dict) -> None:
         """Инд. тоталы НБА из росписи матча — отдельно, без reg-рынков хоккея."""

@@ -197,6 +197,8 @@
 <script>
 const SPORT_ICON = {hockey: "🏒", basketball: "🏀", football: "⚽"};
 const sportIcon = s => SPORT_ICON[s] || "";
+const RU_BOOK = {pari: "Пари", fonbet: "Фонбет", marathon: "Марафон"};
+const bk = x => x != null ? num(x) : "—";
 const pc = x => x == null ? "—" : (x*100).toFixed(1) + "%";
 const cls = x => x == null ? "zero" : x > 0.001 ? "pos" : x < -0.001 ? "neg" : "zero";
 const num = (x, d=2) => x == null ? "—" : (+x).toFixed(d);
@@ -309,8 +311,9 @@ function renderBoard(pb) {
         <div class="muted">${hhmm(w.start)} МСК · <span class="rel" data-open="${w.window_open}"></span></div>
         ${(w.legs || []).map(l => `<div class="leg">▸ ${l.bet} – ${num(l.price)} · ${(l.prob*100).toFixed(0)}%${l.premium ? '<span class="badge prem">💎 премиум</span>' : ""}</div>`).join("")}
         ${w.combo ? `<div class="combo">🔗 ${w.combo}</div>` : ""}
-        ${(w.extra || []).length ? `<div class="muted" style="margin-top:6px">доп. рынки Pinnacle (ИТБ/периоды):</div>` +
-          w.extra.map(x => `<div class="leg">▸ ${x.label} – ${num(x.price)} · ${(x.prob*100).toFixed(0)}% · <span class="${cls(x.ev)}">EV ${(x.ev*100).toFixed(1)}%</span></div>`).join("") : ""}
+        ${((w.extra || {}).legs || []).length ? `<div class="muted" style="margin-top:6px">доп. рынки Pinnacle (ИТБ/периоды, коридор 1.2–1.8 · EV ≥ +1%):</div>` +
+          w.extra.legs.map(x => `<div class="leg">${sportIcon(w.sport)} ${x.label} · честный ${num(x.fair_pinnacle)} · Пари ${bk(x.pari)} / Фонбет ${bk(x.fonbet)} / Марафон ${bk(x.marathon)} → лучш. ${num(x.best_price)} (${RU_BOOK[x.best_book] || "—"}) · <span class="${cls(x.ev)}">EV ${(x.ev*100).toFixed(1)}%</span></div>`).join("") : ""}
+        ${((w.extra || {}).exotic || []).map(x => `<div class="leg muted">${sportIcon(w.sport)} ${x.label} – ${num(x.price)} <span class="badge shadow">экзотика/низкий лимит</span></div>`).join("")}
       </div>`).join("")
      : `<div class="muted">ближайших окон нет — снимки создадут прогоны 15:00/00:00 МСК</div>`);
   const anti = pb.anti || [];
