@@ -104,6 +104,13 @@ def test_premium_board_three_columns(tmp_path):
     op = datetime.fromisoformat(w0["window_open"])
     assert (start - op).total_seconds() == 60 * 60
     assert any(l["premium"] for l in w0["legs"])
+    # эмодзи вида спорта в превью окон: sport есть в каждом окне,
+    # а шаблон дашборда ставит иконку перед названием матча (без переноса)
+    assert {w["sport"] for w in b["windows"]} == {"hockey", "basketball"}
+    from footy import web
+    html = open(web.DASHBOARD, encoding="utf-8").read()
+    assert 'hockey: "🏒"' in html and 'basketball: "🏀"' in html and 'football: "⚽"' in html
+    assert '<b class="nowrap">${sportIcon(w.sport)} ${w.home}' in html
     anti = "\n".join(b["anti"])
     assert "вне коридора 80–90%" in anti
     assert "цена 1.10" in anti and "для spread" in anti

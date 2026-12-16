@@ -195,6 +195,8 @@
 </details>
 
 <script>
+const SPORT_ICON = {hockey: "🏒", basketball: "🏀", football: "⚽"};
+const sportIcon = s => SPORT_ICON[s] || "";
 const pc = x => x == null ? "—" : (x*100).toFixed(1) + "%";
 const cls = x => x == null ? "zero" : x > 0.001 ? "pos" : x < -0.001 ? "neg" : "zero";
 const num = (x, d=2) => x == null ? "—" : (+x).toFixed(d);
@@ -303,7 +305,7 @@ function renderBoard(pb) {
   W.innerHTML = `<h3>👀 Превью ближайших окон <span class="desc">не слоты</span></h3>` +
     (ws.length ? ws.map(w => `
       <div class="win">
-        <b>${w.home} 🏠 – ${w.away}</b>
+        <b class="nowrap">${sportIcon(w.sport)} ${w.home} 🏠 – ${w.away}</b>
         <div class="muted">${hhmm(w.start)} МСК · <span class="rel" data-open="${w.window_open}"></span></div>
         ${(w.legs || []).map(l => `<div class="leg">▸ ${l.bet} – ${num(l.price)} · ${(l.prob*100).toFixed(0)}%${l.premium ? '<span class="badge prem">💎 премиум</span>' : ""}</div>`).join("")}
         ${w.combo ? `<div class="combo">🔗 ${w.combo}</div>` : ""}
