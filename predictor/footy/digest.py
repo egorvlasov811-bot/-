@@ -62,7 +62,8 @@ class Pick:
 def pick_candidates(d: dict) -> List[Pick]:
     """Кандидаты дня — все исходы с ценой: П1/X/П2 и тоталы голов (все линии)."""
     from .market_model import market_probs
-    fair, overs = market_probs(d.get("fair_odds") or {})
+    fair, overs = market_probs(d.get("fair_odds") or {},
+                               (d.get("book_odds") or {}).get("pinnacle"))
     if not fair:
         return []
     tot = (d.get("odds") or {}).get("totals") or {}

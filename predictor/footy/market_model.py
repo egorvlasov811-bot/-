@@ -16,7 +16,7 @@ import math
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from . import markets, poisson
-from .value import remove_margin
+from .value import remove_margin, remove_margin_shin
 
 # вес рынка в итоговом λ (геометрическое среднее). На 5 лигах (3800 матчей,
 # закрытие Pinnacle) 1X2 и тотал лучше всего при w→1, «обе забьют» и точный
@@ -59,8 +59,11 @@ def _nelder_mead(f: Callable[[Sequence[float]], float], x0: Sequence[float],
     return pts[min(range(n + 1), key=lambda i: vals[i])]
 
 
-def market_probs(odds: dict) -> Tuple[Optional[Dict[str, float]], Dict[float, float]]:
-    """(1X2 без маржи, {линия тотала: P(больше)} без маржи) из кэфов движка."""
+def market_probs(odds: dict, sharp: Optional[dict] = None
+                 ) -> Tuple[Optional[Dict[str, float]], Dict[float, float]]:
+    """(1X2 без маржи, {линия тотала: P(больше)} без маржи) из кэфов движка.
+    sharp — сырые кэфы Pinnacle: для его рынков/линий Shin (поправка на
+    favorite–longshot bias), для остальных — пропорциональный метод."""
     def ok(v):
         try:
             return float(v) > 1.0
@@ -68,9 +71,14 @@ def market_probs(odds: dict) -> Tuple[Optional[Dict[str, float]], Dict[float, fl
             return False
     p1x2 = None
     x = (odds or {}).get("1x2") or {}
-    if all(ok(x.get(k)) for k in ("home", "draw", "away")):
-        p1x2 = remove_margin({k: x[k] for k in ("home", "draw", "away")})
+    sx = (sharp or {}).get("1x2") or {}
+    keys = ("home", "draw", "away")
+    if all(ok(sx.get(k)) for k in keys):
+        p1x2 = remove_margin_shin({k: sx[k] for k in keys})
+    elif all(ok(x.get(k)) for k in keys):
+        p1x2 = remove_margin({k: x[k] for k in keys})
     overs: Dict[float, float] = {}
+    st = (sharp or {}).get("totals") or {}
     for ln, t in ((odds or {}).get("totals") or {}).items():
         try:
             line = float(ln)
@@ -80,7 +88,10 @@ def market_probs(odds: dict) -> Tuple[Optional[Dict[str, float]], Dict[float, fl
         # возврат/половина ставки — «больше» там не равно P(тотал > линии)
         if abs((line % 1) - 0.5) > 1e-9:
             continue
-        if ok(t.get("over")) and ok(t.get("under")):
+        sl = st.get(ln) or st.get(f"{line:g}") or {}
+        if ok(sl.get("over")) and ok(sl.get("under")):
+            overs[line] = remove_margin_shin({"over": sl["over"], "under": sl["under"]})["over"]
+        elif ok(t.get("over")) and ok(t.get("under")):
             overs[line] = remove_margin({"over": t["over"], "under": t["under"]})["over"]
     return p1x2, overs
 
@@ -118,16 +129,17 @@ def blend_lambdas(model: Tuple[float, float], market: Tuple[float, float],
                  for a, b in zip(model, market))  # type: ignore[return-value]
 
 
-def price_edges(fair: dict, best: dict, min_ev: float = 0.0) -> list:
+def price_edges(fair: dict, best: dict, min_ev: float = 0.0,
+                sharp: Optional[dict] = None) -> list:
     """Где лучший кэф среди контор выше честной линии (тот же исход, без модели).
 
     Сравнение ровно то, что проверено на истории (закрытие Pinnacle против
     лучшего кэфа рынка): в среднем ≈ 0 ROI. Это поиск ошибок в ценах, а не
-    прогноз.
+    прогноз. sharp — сырые кэфы Pinnacle для Shin-девига его рынков.
     """
     from .value import make_bet, rank_value_bets
     bets = []
-    p1x2, _ = market_probs(fair)
+    p1x2, _ = market_probs(fair, sharp)
     bx = (best or {}).get("1x2") or {}
     labels = {"home": "П1", "draw": "X", "away": "П2"}
     if p1x2:
@@ -135,11 +147,16 @@ def price_edges(fair: dict, best: dict, min_ev: float = 0.0) -> list:
             if bx.get(k):
                 bets.append(make_bet("1X2", labels[k], p, float(bx[k])))
     ft = (fair or {}).get("totals") or {}
+    st = (sharp or {}).get("totals") or {}
     for ln, sides in ((best or {}).get("totals") or {}).items():
         f = ft.get(ln) or {}
-        if not (f.get("over") and f.get("under")):
+        sl = st.get(ln) or {}
+        if sl.get("over") and sl.get("under"):
+            pf = remove_margin_shin({"over": sl["over"], "under": sl["under"]})
+        elif f.get("over") and f.get("under"):
+            pf = remove_margin({"over": f["over"], "under": f["under"]})
+        else:
             continue
-        pf = remove_margin({"over": f["over"], "under": f["under"]})
         for side, label in (("over", "Больше"), ("under", "Меньше")):
             if sides.get(side):
                 bets.append(make_bet(f"Тотал {float(ln):g}", label, pf[side],

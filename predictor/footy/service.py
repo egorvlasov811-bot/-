@@ -617,10 +617,11 @@ class FootyService:
         line = lookup_odds(self.odds_map(lg.code), home, away) if with_odds else None
         odds = (line or {}).get("best") or None
         fair = (line or {}).get("fair") or {}
+        pin = ((line or {}).get("per_book") or {}).get("pinnacle") or {}
 
         # чистая модель — второе мнение
         model_rep = analyze(hf, af, league_ctx, ctx, None, prior=prior)
-        p1x2, overs = mm.market_probs(fair)
+        p1x2, overs = mm.market_probs(fair, pin)
         if p1x2 and not overs:
             # у «честной» конторы нет тотала — берём из лучших цен (это
             # только форма кривой, маржу снимаем)
@@ -634,7 +635,7 @@ class FootyService:
             rep = analyze(hf, af, league_ctx, fctx, None, prior=final)
             # расхождения цен — против ЧИСТОЙ линии по тому же исходу (так
             # проверено на истории: Pinnacle vs лучший кэф ≈ 0 ROI)
-            rep.value_bets = mm.price_edges(fair, odds) if odds else []
+            rep.value_bets = mm.price_edges(fair, odds, sharp=pin) if odds else []
         else:
             rep = analyze(hf, af, league_ctx, ctx, odds, prior=prior)
 
@@ -649,8 +650,12 @@ class FootyService:
                 d["btts_odds"] = bt
                 fb = (bt.get("fair") or {}).get("btts") or {}
                 if fb.get("yes") and fb.get("no"):
-                    from .value import remove_margin
-                    pf = remove_margin({"yes": fb["yes"], "no": fb["no"]})
+                    from .value import remove_margin, remove_margin_shin
+                    pb = ((bt.get("per_book") or {}).get("pinnacle") or {}).get("btts") or {}
+                    if pb.get("yes") and pb.get("no"):
+                        pf = remove_margin_shin({"yes": pb["yes"], "no": pb["no"]})
+                    else:
+                        pf = remove_margin({"yes": fb["yes"], "no": fb["no"]})
                     d["btts"] = {"yes": round(pf["yes"], 4), "no": round(pf["no"], 4)}
         if with_props:
             d["props"] = self._props(d, lg.code, home, away, bt)

@@ -105,7 +105,8 @@ def _dutch(*odds) -> Optional[float]:
 def _fair_probs(d: dict):
     """Вероятности честной линии без маржи: (1X2 | None, {линия: P(больше)})."""
     from .market_model import market_probs
-    p1x2, overs = market_probs(d.get("fair_odds") or {})
+    p1x2, overs = market_probs(d.get("fair_odds") or {},
+                               (d.get("book_odds") or {}).get("pinnacle"))
     return p1x2, {f"{k:g}" if "." in f"{k:g}" else f"{k:g}.0": v
                   for k, v in overs.items()}
 

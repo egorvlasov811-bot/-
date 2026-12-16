@@ -914,7 +914,7 @@ predictor/
   footy/
     poisson.py          — ядро: матрица счёта (Пуассон + Диксон–Коулз)
     markets.py          — вывод всех рынков из матрицы
-    value.py            — маржа, EV, перевес, критерий Келли
+    value.py            — маржа (proportional + Shin для Pinnacle), EV, перевес, Келли
     analysis.py         — «аналитик»: форма (+xG, травмы) -> λ -> отчёт
     backtest.py         — бэктест стратегии на истории (без подглядывания) + CLV
     round_analyzer.py   — разбор целого тура + топ value-ставок

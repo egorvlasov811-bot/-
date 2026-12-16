@@ -58,7 +58,8 @@ def _football_lines(service, cands: List[tp.Candidate]) -> Dict[int, dict]:
             continue
         if not c.start:
             c.start = f.utc
-        fair, overs = market_probs(d.get("fair_odds") or {})
+        fair, overs = market_probs(d.get("fair_odds") or {},
+                                   (d.get("book_odds") or {}).get("pinnacle"))
         best = d.get("odds") or {}
         bx = best.get("1x2") or {}
         model, elo = d.get("model_1x2") or {}, d.get("elo_1x2") or {}
@@ -142,12 +143,19 @@ def _h2h_lines(cands: List[tp.Candidate]) -> Dict[int, dict]:
 
 
 def _two_way(e) -> Optional[dict]:
-    """Честные вероятности и лучшие цены h2h: 2 исхода (NHL с ОТ) или 3."""
-    from .value import remove_margin
+    """Честные вероятности и лучшие цены h2h: 2 исхода (NHL с ОТ) или 3.
+    Shin — только для рынков из сырой линии Pinnacle."""
+    from .value import remove_margin, remove_margin_shin
+    pin = (getattr(e, "per_book", None) or {}).get("pinnacle") or {}
     for m in ("ml", "1x2"):
         fair = (e.fair or {}).get(m)
         if fair:
-            return {"fair": remove_margin(fair), "best": (e.odds or {}).get(m) or {}}
+            pf = pin.get(m) or {}
+            if set(pf) == set(fair) and all(float(v) > 1.0 for v in pf.values()):
+                p = remove_margin_shin(pf)
+            else:
+                p = remove_margin(fair)
+            return {"fair": p, "best": (e.odds or {}).get(m) or {}}
     return None
 
 

@@ -95,7 +95,8 @@ def line_moves(db: sqlite3.Connection, d: dict, fixture_id, now: datetime) -> Li
     then = datetime.fromisoformat(row[0])
     if (now - then).total_seconds() < MOVE_MIN_AGE_MIN * 60:
         return []
-    fair, overs = market_probs(d.get("fair_odds") or {})
+    fair, overs = market_probs(d.get("fair_odds") or {},
+                               (d.get("book_odds") or {}).get("pinnacle"))
     if not fair:
         return []
     out = []
@@ -112,7 +113,8 @@ def line_moves(db: sqlite3.Connection, d: dict, fixture_id, now: datetime) -> Li
 
 
 def _bets(d: dict) -> List[Bet]:
-    fair, overs = market_probs(d.get("fair_odds") or {})
+    fair, overs = market_probs(d.get("fair_odds") or {},
+                               (d.get("book_odds") or {}).get("pinnacle"))
     if not fair:
         return []
     best = (d.get("odds") or {}).get("1x2") or {}
@@ -133,8 +135,12 @@ def _bets(d: dict) -> List[Bet]:
     bo = d.get("btts_odds") or {}
     fb = (bo.get("fair") or {}).get("btts") or {}
     if fb.get("yes") and fb.get("no"):
-        from .value import remove_margin
-        pf = remove_margin({"yes": fb["yes"], "no": fb["no"]})
+        from .value import remove_margin, remove_margin_shin
+        pb = (bo.get("per_book") or {}).get("pinnacle") or {}
+        if pb.get("yes") and pb.get("no"):
+            pf = remove_margin_shin({"yes": pb["yes"], "no": pb["no"]})
+        else:
+            pf = remove_margin({"yes": fb["yes"], "no": fb["no"]})
         bb, ba = (bo.get("best") or {}).get("btts") or {}, (bo.get("avg") or {}).get("btts") or {}
         mb = d.get("model_btts")
         out.append(Bet("Обе забьют — да", pf["yes"], bb.get("yes"), ba.get("yes"), mb, None,
@@ -163,7 +169,8 @@ def analyze_view(d: dict) -> MatchView:
         return v
     # расхождение модели с линией по 1X2
     model = d.get("model_1x2") or {}
-    fair, _ = market_probs(d.get("fair_odds") or {})
+    fair, _ = market_probs(d.get("fair_odds") or {},
+                           (d.get("book_odds") or {}).get("pinnacle"))
     if model and fair:
         gap_k = max(("home", "draw", "away"), key=lambda k: abs(model[k] - fair[k]))
         gap = model[gap_k] - fair[gap_k]

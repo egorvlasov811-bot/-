@@ -27,7 +27,7 @@ from . import basketball as bb
 from . import teams as tm
 from .data.nba import NbaData, NbaGame, _get
 from .hockey_service import HBet, _esc, _pct
-from .value import remove_margin
+from .value import remove_margin, remove_margin_shin
 
 MSK = timezone(timedelta(hours=3))
 SPORT_KEY = "basketball_nba"
@@ -311,9 +311,12 @@ class BasketballService:
                               "рекомендую; загляни ближе к матчу")
             return v
         fair, best, avg = e.fair or {}, e.odds or {}, e.avg or {}
+        pin = (getattr(e, "per_book", None) or {}).get("pinnacle") or {}
         ml = fair.get("ml") or {}
         if ml.get("home") and ml.get("away"):
-            p = remove_margin(ml)
+            pml = pin.get("ml") or {}
+            p = remove_margin_shin(pml) if pml.get("home") and pml.get("away") \
+                else remove_margin(ml)   # Shin — только для линии Pinnacle
             v.line["ml"] = p
             for side, lbl, mp in (("home", f"Победа {g.home}", m["p_home"]),
                                   ("away", f"Победа {g.away}", 1 - m["p_home"])):
@@ -330,7 +333,13 @@ class BasketballService:
             opp = (sp.get("away") or {}).get(f"{-float(pt):g}")
             if not opp:
                 continue
-            p = remove_margin({"h": price, "a": opp})
+            psp = (pin.get("spreads") or {}).get("home") or {}
+            popp = (pin.get("spreads") or {}).get("away") or {}
+            pa, pb = psp.get(pt), popp.get(f"{-float(pt):g}")
+            if pa and pb:
+                p = remove_margin_shin({"h": pa, "a": pb})
+            else:
+                p = remove_margin({"h": price, "a": opp})
             if not LINE_MIN <= p["h"] <= LINE_MAX:
                 continue                       # экзотику не показываем
             v.line.setdefault("spread", (float(pt), p["h"]))
@@ -344,7 +353,11 @@ class BasketballService:
         for ln, sides in (fair.get("totals") or {}).items():
             if not (sides.get("over") and sides.get("under")):
                 continue
-            p = remove_margin({"over": sides["over"], "under": sides["under"]})
+            pt = (pin.get("totals") or {}).get(ln) or {}
+            if pt.get("over") and pt.get("under"):
+                p = remove_margin_shin({"over": pt["over"], "under": pt["under"]})
+            else:
+                p = remove_margin({"over": sides["over"], "under": sides["under"]})
             if not LINE_MIN <= p["over"] <= LINE_MAX:
                 continue
             v.line.setdefault("total", (float(ln), p["over"]))

@@ -21,6 +21,25 @@ def test_market_probs_skips_bad_odds():
     assert abs(p["home"] - 0.5) < 1e-9 and abs(o[2.5] - 0.5) < 1e-9
 
 
+def test_market_probs_shin_only_for_pinnacle():
+    """Shin применяется к рынкам из сырой линии Pinnacle; без источника —
+    пропорциональный метод (рынки без Pinnacle не трогаем)."""
+    from footy import value
+    fair = {"1x2": {"home": 2.1, "draw": 3.4, "away": 3.3},
+            "totals": {"2.5": {"over": 1.9, "under": 1.95}}}
+    p_no, o_no = mm.market_probs(fair)
+    assert p_no == value.remove_margin(fair["1x2"])
+    pin = {"1x2": dict(fair["1x2"]), "totals": {"2.5": dict(fair["totals"]["2.5"])}}
+    p_sh, o_sh = mm.market_probs(fair, pin)
+    assert p_sh == value.remove_margin_shin(pin["1x2"])
+    assert p_sh["home"] > p_no["home"]
+    assert o_sh[2.5] > o_no[2.5]             # фаворит тотала (over) подрастает
+    # тотал, которого нет у Pinnacle, — пропорционально
+    fair2 = {**fair, "totals": {**fair["totals"], "3.5": {"over": 2.4, "under": 1.6}}}
+    _, o2 = mm.market_probs(fair2, pin)
+    assert abs(o2[3.5] - value.remove_margin(fair2["totals"]["3.5"])["over"]) < 1e-12
+
+
 def test_blend_weight_bounds():
     hi = mm.blend_lambdas((1.0, 1.0), (2.0, 3.0), 1.0)
     lo = mm.blend_lambdas((1.0, 1.0), (2.0, 3.0), 0.0)

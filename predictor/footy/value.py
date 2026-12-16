@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Dict, List
 
@@ -27,6 +28,33 @@ def remove_margin(odds: Dict[str, float]) -> Dict[str, float]:
     inv = {k: 1.0 / v for k, v in odds.items()}
     s = sum(inv.values())
     return {k: v / s for k, v in inv.items()}
+
+
+def remove_margin_shin(odds: Dict[str, float]) -> Dict[str, float]:
+    """Метод Shin: оценивает долю инсайдеров z по overround рынка и снимает
+    маржу с поправкой на favorite–longshot bias (пропорциональный метод
+    занижает честную вероятность фаворитов). Сумма вероятностей = 1.
+    При overround ≤ 1 совпадает с пропорциональным. Только для рынков
+    sharp-конторы (Pinnacle) — для средних/лучших цен не применять."""
+    inv = {k: 1.0 / v for k, v in odds.items()}
+    s = sum(inv.values())
+    if s <= 1.0 + 1e-9:
+        return {k: v / s for k, v in inv.items()}
+
+    def probs(z: float) -> Dict[str, float]:
+        return {k: (math.sqrt(z * z + 4 * (1 - z) * q * q / s) - z) / (2 * (1 - z))
+                for k, q in inv.items()}
+
+    lo, hi = 0.0, 1.0 - 1e-9      # Σp(0)=√s>1, Σp(1)=Σq²/s<1 — бисекция
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        if sum(probs(mid).values()) > 1.0:
+            lo = mid
+        else:
+            hi = mid
+    p = probs((lo + hi) / 2)
+    t = sum(p.values())
+    return {k: v / t for k, v in p.items()}
 
 
 def overround(odds: Dict[str, float]) -> float:

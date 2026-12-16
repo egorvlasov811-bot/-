@@ -22,7 +22,7 @@ from . import hockey as hk
 from . import teams as tm
 from .data.goalies import LEAGUE_SV, Goalie, GoalieSource, played_on
 from .data.nhl import NhlData, NhlGame
-from .value import remove_margin
+from .value import remove_margin, remove_margin_shin
 
 MSK = timezone(timedelta(hours=3))
 SPORT_KEY = "icehockey_nhl"
@@ -274,11 +274,11 @@ class HockeyService:
         ml = pin.get("ml") or {}
         if not (ml.get("home") and ml.get("away")):
             return
-        p_ml = remove_margin({"home": ml["home"], "away": ml["away"]})["home"]
+        p_ml = remove_margin_shin({"home": ml["home"], "away": ml["away"]})["home"]
         tot = None
         for ln, sd in (pin.get("totals") or {}).items():
             if sd.get("over") and sd.get("under"):
-                po = remove_margin({"over": sd["over"], "under": sd["under"]})["over"]
+                po = remove_margin_shin({"over": sd["over"], "under": sd["under"]})["over"]
                 if tot is None or abs(po - 0.5) < abs(tot[1] - 0.5):
                     tot = (float(ln), po)
         mdl, m, g = self.model(), v.model, v.game
@@ -325,9 +325,12 @@ class HockeyService:
                               "пока только модель, ставку не рекомендую; загляни ближе к матчу")
             return v
         fair, best, avg = e.fair or {}, e.odds or {}, e.avg or {}
+        pin = (getattr(e, "per_book", None) or {}).get("pinnacle") or {}
         ml = fair.get("ml") or {}
         if ml.get("home") and ml.get("away"):
-            p = remove_margin(ml)
+            pml = pin.get("ml") or {}
+            p = remove_margin_shin(pml) if pml.get("home") and pml.get("away") \
+                else remove_margin(ml)   # Shin — только для линии Pinnacle
             v.line["ml"] = p
             for side, lbl in (("home", f"Победа {g.home} (с ОТ)"), ("away", f"Победа {g.away} (с ОТ)")):
                 v.bets.append(HBet(lbl, p[side], (best.get("ml") or {}).get(side),
@@ -343,7 +346,11 @@ class HockeyService:
             line = float(ln)
             if abs((line % 1) - 0.5) > 1e-9 or not (sides.get("over") and sides.get("under")):
                 continue
-            p = remove_margin({"over": sides["over"], "under": sides["under"]})
+            pt = (pin.get("totals") or {}).get(ln) or {}
+            if pt.get("over") and pt.get("under"):
+                p = remove_margin_shin({"over": pt["over"], "under": pt["under"]})
+            else:
+                p = remove_margin({"over": sides["over"], "under": sides["under"]})
             v.line[f"total_{ln}"] = p
             mo = m.get(f"over_{line:g}")
             bt, at = (best.get("totals") or {}).get(ln) or {}, (avg.get("totals") or {}).get(ln) or {}
@@ -358,7 +365,13 @@ class HockeyService:
                 opp = (sp.get(other) or {}).get(f"{-float(pt):g}")
                 if not opp or abs(abs(float(pt)) - 1.5) > 1e-9:
                     continue
-                p = remove_margin({"a": price, "b": opp})["a"]
+                psp = (pin.get("spreads") or {}).get(side) or {}
+                popp = (pin.get("spreads") or {}).get(other) or {}
+                pa, pb = psp.get(pt), popp.get(f"{-float(pt):g}")
+                if pa and pb:
+                    p = remove_margin_shin({"a": pa, "b": pb})["a"]
+                else:
+                    p = remove_margin({"a": price, "b": opp})["a"]
                 team = g.home if side == "home" else g.away
                 mkey = f"pl_{side}_{'m15' if float(pt) < 0 else 'p15'}"
                 v.bets.append(HBet(f"Фора {team} {float(pt):+g}", p,
