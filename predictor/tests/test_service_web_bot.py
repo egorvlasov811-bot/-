@@ -117,7 +117,13 @@ def test_parse_match_text():
     assert parse_match_text("привет") is None
 
 
-def test_bot_flow(tmp_path):
+def test_bot_flow(tmp_path, monkeypatch):
+    # tips_service.collect ходит в football-data.org реальным провайдером,
+    # injuries — в FPL: мокаем, тест остаётся офлайн
+    from footy import tips_service
+    monkeypatch.setattr(tips_service, "collect", lambda *a, **k: ([], {}))
+    monkeypatch.setattr(FootyService, "injuries",
+                        lambda self: (_ for _ in ()).throw(RuntimeError("offline")))
     sent = []
     bot = Bot(_service(tmp_path), lambda m, p: sent.append((m, p)) or {"ok": True})
     bot.handle({"callback_query": {"id": "1", "from": {"id": 5},

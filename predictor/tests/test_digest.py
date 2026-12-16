@@ -43,8 +43,16 @@ def test_best_picks_requires_agreement_and_price():
     assert picks[0].selection in ("ТБ 2.5", "П1 (Good)")   # все рынки
 
 
-def test_full_run_saves_and_reports_next_day(tmp_path):
+def test_full_run_saves_and_reports_next_day(tmp_path, monkeypatch):
     db = journal.connect(str(tmp_path / "d.db"))
+    # внешние бесплатные API (NHL/ESPN/football-data) не трогаем: итоги NHL/NBA
+    # и расчёт архива мокаем, connect журналов уводим в тестовую базу
+    from footy import basketball_journal as bj, hockey_journal as hj, picks as pk
+    monkeypatch.setattr(hj, "update_results", lambda *a, **k: 0)
+    monkeypatch.setattr(bj, "update_results", lambda *a, **k: 0)
+    monkeypatch.setattr(hj, "connect", lambda *a, **k: db)
+    monkeypatch.setattr(bj, "connect", lambda *a, **k: db)
+    monkeypatch.setattr(pk, "grade", lambda *a, **k: None)
 
     class Svc:
         class provider:
