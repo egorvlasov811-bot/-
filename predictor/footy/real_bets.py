@@ -44,7 +44,9 @@ CREATE TABLE IF NOT EXISTS real_bets (
   actual_result TEXT NOT NULL DEFAULT 'open',
   pnl REAL,
   settled_at TEXT,
-  note TEXT DEFAULT ''
+  note TEXT DEFAULT '',
+  closing_pinnacle_odds REAL,   -- закрытие Pinnacle по тому же исходу
+  clv REAL                      -- closing line value: odds / closing − 1
 );
 CREATE INDEX IF NOT EXISTS real_bets_date ON real_bets(date DESC);
 CREATE INDEX IF NOT EXISTS real_bets_cohort ON real_bets(sport, market, side, point);
@@ -68,6 +70,11 @@ RESULT_ALIASES = {
 def connect(path: Optional[str] = None) -> sqlite3.Connection:
     db = picks.connect(path)
     db.executescript(SCHEMA)
+    cols = {r[1] for r in db.execute("PRAGMA table_info(real_bets)")}
+    for c in ("closing_pinnacle_odds", "clv"):
+        if c not in cols:   # миграция баз, созданных до CLV-колонок
+            db.execute(f"ALTER TABLE real_bets ADD COLUMN {c} REAL")
+    db.commit()
     return db
 
 
@@ -185,8 +192,11 @@ def add_bet(db, *, date: str, sport: str, match: str, market: str,
 
 
 def settle_bet(db, bet_id: int, result: str,
-               now: Optional[datetime] = None) -> Optional[dict]:
-    """Проставляет исход ранее открытой реальной ставки и пересчитывает P&L."""
+               now: Optional[datetime] = None,
+               closing: Optional[float] = None) -> Optional[dict]:
+    """Проставляет исход ранее открытой реальной ставки и пересчитывает P&L.
+    После закрытия матча дотягивает финальный кэф Pinnacle (closing вручную
+    или resolve_closing из журналов/снимков) и считает CLV = odds/closing − 1."""
     db.executescript(SCHEMA)
     row = db.execute("SELECT * FROM real_bets WHERE id=?", (bet_id,)).fetchone()
     if row is None:
@@ -196,8 +206,135 @@ def settle_bet(db, bet_id: int, result: str,
     settled = _now_iso(now) if res != "open" else None
     db.execute("UPDATE real_bets SET actual_result=?, pnl=?, settled_at=? WHERE id=?",
                (res, pnl, settled, bet_id))
+    if res != "open":
+        cl = closing if closing is not None else resolve_closing(db, row)
+        if cl and cl > 1.0:
+            db.execute("UPDATE real_bets SET closing_pinnacle_odds=?, clv=? WHERE id=?",
+                       (cl, row["odds"] / cl - 1.0, bet_id))
     db.commit()
     return dict(db.execute("SELECT * FROM real_bets WHERE id=?", (bet_id,)).fetchone())
+
+
+def _split_match(match: str):
+    import re
+    parts = re.split(r"\s+(?:vs\.?|[-–—])\s+", (match or "").strip(), maxsplit=1)
+    return (parts[0].strip(), parts[1].strip()) if len(parts) == 2 else (None, None)
+
+
+def resolve_closing(db, row) -> Optional[float]:
+    """Финальный кэф Pinnacle по рынку ставки после закрытия матча.
+    ml — сырое закрытие из nhl_results/nba_results (журналы дотягивают и
+    кэшируют его навсегда); остальные рынки — честный кэф последнего
+    предматчевого снимка (1/fair). None — закрытие неизвестно (футбол без
+    ручного --closing, нет снимков/результатов)."""
+    from . import teams
+    home, away = _split_match(row["match"])
+    if not home or not away:
+        return None
+    sport = (row["sport"] or "").upper()
+    if sport not in ("NHL", "NBA"):
+        return None
+    s_t, l_t, r_t = (("nhl_snapshots", "nhl_lines", "nhl_results") if sport == "NHL"
+                     else ("nba_snapshots", "nba_lines", "nba_results"))
+    try:
+        games = db.execute(f"SELECT game_id, home, away, start FROM {s_t} "
+                           "GROUP BY game_id").fetchall()
+    except sqlite3.OperationalError:
+        return None
+    g = teams.match_pair(home, away, {(x["home"], x["away"]): x for x in games})
+    if g is None:
+        return None
+    market = (row["market"] or "").lower()
+    side = (row["side"] or "").lower()
+    if market in ("ml", "moneyline"):
+        if side not in ("home", "away"):
+            side = "home" if teams.best_match(side, [g["home"]]) else \
+                "away" if teams.best_match(side, [g["away"]]) else None
+        if side:
+            try:
+                r = db.execute(f"SELECT ml_home, ml_away FROM {r_t} WHERE game_id=?",
+                               (g["game_id"],)).fetchone()
+            except sqlite3.OperationalError:
+                r = None
+            if r and r["ml_home" if side == "home" else "ml_away"]:
+                return r["ml_home" if side == "home" else "ml_away"]
+    try:
+        r = db.execute(
+            f"SELECT l.fair FROM {l_t} l JOIN {s_t} s ON s.id = l.snapshot_id "
+            "WHERE s.game_id=? AND l.market=? AND l.side=? AND l.point=? "
+            "AND s.taken_at <= s.start AND l.fair IS NOT NULL "
+            "ORDER BY s.id DESC LIMIT 1",
+            (g["game_id"], market, row["side"] or "", row["point"] or "")).fetchone()
+    except sqlite3.OperationalError:
+        return None
+    return round(1.0 / r["fair"], 3) if r and r["fair"] > 0 else None
+
+
+def odds_bucket(odds: float) -> str:
+    return "<1.5" if odds < 1.5 else "1.5–2.0" if odds < 2.0 \
+        else "2.0–3.0" if odds < 3.0 else "≥3.0"
+
+
+def clv_report(db, days: int = 30, sport: Optional[str] = None,
+               now: Optional[datetime] = None) -> dict:
+    """CLV-аудит реальных ставок: средний CLV, % положительных, когорты
+    спорт × рынок × диапазон кэфов. Только real_bets с известным закрытием."""
+    db.executescript(SCHEMA)
+    now = now or datetime.now(timezone.utc)
+    q = "SELECT * FROM real_bets WHERE actual_result != 'open'"
+    params: list = []
+    if days and days > 0:
+        q += " AND date >= ?"
+        params.append((now - timedelta(days=days)).date().isoformat())
+    if sport:
+        q += " AND sport = ?"
+        params.append(norm_sport(sport))
+    rows = db.execute(q + " ORDER BY date, id", params).fetchall()
+    with_clv = [r for r in rows if r["clv"] is not None]
+
+    def agg(rs):
+        clvs = [r["clv"] for r in rs]
+        return {"n": len(clvs),
+                "mean": sum(clvs) / len(clvs) if clvs else None,
+                "positive": sum(1 for c in clvs if c > 0) / len(clvs) if clvs else None}
+
+    buckets: Dict[tuple, list] = {}
+    for r in with_clv:
+        buckets.setdefault((r["sport"], r["market"], odds_bucket(r["odds"])), []).append(r)
+    cohorts = [{"sport": k[0], "market": k[1], "odds_range": k[2],
+                "label": f"{k[0]} {k[1]} {k[2]}", **agg(rs)}
+               for k, rs in sorted(buckets.items())]
+    return {"days": days, "sport": norm_sport(sport) if sport else None,
+            "settled": len(rows), "with_clv": len(with_clv),
+            "coverage": len(with_clv) / len(rows) if rows else None,
+            "total": agg(with_clv), "cohorts": cohorts}
+
+
+def render_clv(rep: dict) -> str:
+    period = f"последние {rep['days']} дн." if rep["days"] else "за всё время"
+    scope = f" · {rep['sport']}" if rep["sport"] else ""
+    lines = [f"📈 CLV РЕАЛЬНЫХ СТАВОК ({period}{scope})",
+             "clv = кэф ставки / закрытие Pinnacle − 1; плюс = взяли цену лучше закрытия."]
+    t = rep["total"]
+    if not t["n"]:
+        lines.append(f"Ставок с известным закрытием нет (рассчитано {rep['settled']}). "
+                     "Закрытие тянется из журналов НХЛ/НБА при settle или вручную: "
+                     "`footy real-bet settle ID --result won --closing 1.85`.")
+        return "\n".join(lines)
+    lines.append(f"Средний CLV: {_signed_pct2(t['mean'])} · положительных "
+                 f"{t['positive'] * 100:.0f}% · n={t['n']} "
+                 f"(покрытие {rep['coverage'] * 100:.0f}% рассчитанных)")
+    lines.append("Когорты (спорт × рынок × кэф):")
+    for c in rep["cohorts"]:
+        lines.append(f"  {c['label']}: {_signed_pct2(c['mean'])} · "
+                     f"{c['positive'] * 100:.0f}% плюс · n={c['n']}")
+    return "\n".join(lines)
+
+
+def clv_metrics(db, now: Optional[datetime] = None) -> dict:
+    """Блок дашборда «CLV-метрики»: средний CLV за 7/30 дней + когорты."""
+    return {"d7": clv_report(db, days=7, now=now),
+            "d30": clv_report(db, days=30, now=now)}
 
 
 def _cohort(row, merge_points: bool) -> tuple:

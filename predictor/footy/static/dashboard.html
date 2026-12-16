@@ -74,6 +74,17 @@
   .badge.prem { border-color:#4d3a12; background:#241c08; color:#ffd479; margin:0 0 0 6px; padding:1px 6px; font-size:10px; }
   .anti-item { padding:5px 0; border-bottom:1px solid #1c232e; font-size:12.5px; color:#fca5a5; }
   .anti-item:last-child { border-bottom:0; }
+
+  /* ---- CLV: карточки 7/30 дней + diverging-бары когорт вокруг нуля ---- */
+  .clv-cards { display:flex; gap:12px; flex-wrap:wrap; margin-bottom:10px; }
+  .clv-card { flex:1; min-width:180px; background:#12161d; border:1px solid #262e3a; border-radius:8px; padding:10px 12px; }
+  .clv-card .big { font-size:20px; font-weight:700; }
+  .clv-row { display:flex; align-items:center; gap:8px; padding:3px 0; font-size:12.5px; }
+  .clv-row .lbl { width:210px; flex:none; color:#d7dce3; }
+  .clv-row .track { flex:1; position:relative; height:14px; background:#12161d; border-radius:4px; }
+  .clv-row .track::before { content:""; position:absolute; left:50%; top:-2px; bottom:-2px; width:1px; background:#3a4453; }
+  .clv-row .fill { position:absolute; top:2px; bottom:2px; border-radius:3px; }
+  .clv-row .val { width:110px; flex:none; text-align:right; }
 </style>
 </head>
 <body>
@@ -129,6 +140,8 @@
 <div class="grid" id="picks"></div>
 <h2 style="margin-top:22px">Калибровка линии <span class="desc">обещанный шанс → фактический заход по корзинам</span></h2>
 <div class="card" id="calibration"></div>
+<h2 style="margin-top:22px">📈 CLV-метрики <span class="desc">реальные ставки против закрытия Pinnacle: clv = кэф ставки / закрытие − 1; плюс = взяли цену лучше закрытия</span></h2>
+<div class="card" id="clv"></div>
 <h2 style="margin-top:22px">Лаборатория <span class="desc">тестовые счета по 100 на каждую линию рынка по цене Пари — что реально в плюсе</span></h2>
 <pre id="lab">—</pre>
 </details>
@@ -285,9 +298,38 @@ function renderBoard(pb) {
   updateRel();
 }
 
+function renderClv(c) {
+  const el = document.getElementById("clv");
+  if (!c || c.error) { el.innerHTML = err(c) || "<span class='muted'>нет данных</span>"; return; }
+  const card = (rep, title) => {
+    const t = rep.total || {};
+    if (!t.n) return `<div class="clv-card"><div class="muted">${title}</div>
+      <div class="big zero">—</div>
+      <div class="muted">ставок с закрытием нет (рассчитано ${rep.settled || 0})</div></div>`;
+    const cls = t.mean > 0 ? "pos" : t.mean < 0 ? "neg" : "zero";
+    return `<div class="clv-card"><div class="muted">${title}</div>
+      <div class="big ${cls}">${(t.mean * 100).toFixed(2)}%</div>
+      <div class="muted">${(t.positive * 100).toFixed(0)}% положительных · n=${t.n} · покрытие ${(rep.coverage * 100).toFixed(0)}%</div></div>`;
+  };
+  const cohorts = (c.d30 && c.d30.cohorts) || [];
+  const max = Math.max(0.01, ...cohorts.map(x => Math.abs(x.mean || 0)));
+  const bars = cohorts.map(x => {
+    const w = Math.abs(x.mean || 0) / max * 48;   // ≤48% трека от нуля в каждую сторону
+    const pos = (x.mean || 0) >= 0;
+    // вторичное кодирование кроме цвета: знак значения и сторона от нуля
+    return `<div class="clv-row"><span class="lbl">${x.label} <span class="muted">n=${x.n}</span></span>
+      <span class="track"><span class="fill" style="${pos ? "left:50%" : `right:50%`};width:${w}%;background:${pos ? "#4ade80" : "#f87171"}"></span></span>
+      <span class="val ${pos ? "pos" : "neg"}">${((x.mean || 0) * 100).toFixed(2)}% · ${(x.positive * 100).toFixed(0)}%+</span></div>`;
+  }).join("");
+  el.innerHTML = `<div class="clv-cards">${card(c.d7 || {}, "средний CLV · 7 дней")}${card(c.d30 || {}, "средний CLV · 30 дней")}</div>` +
+    (bars ? `<div class="muted" style="margin:6px 0 4px">когорты за 30 дней (спорт × рынок × кэф), шкала от нуля: вправо — плюс, влево — минус</div>${bars}`
+     : `<div class="muted">когорт пока нет — закройте ставки: <code>footy real-bet settle ID --result won --closing 1.85</code> (НХЛ/НБА закрытие тянется из журналов автоматически)</div>`);
+}
+
 function render(d) {
   setStamp(d.db);
   renderBoard(d.premium_board);
+  renderClv(d.clv);
   // отобранные котировки
   const S = d.selections || [];
   document.getElementById("selections").innerHTML = err(S) ||
@@ -414,7 +456,7 @@ async function refreshLine(btn) {
 }
 
 async function load() {
-  for (const id of ["vbank","mysb","premium","journals","picks","calibration","selections","openbets","markets","pb-candidate","pb-windows","pb-anti"])
+  for (const id of ["vbank","mysb","premium","journals","picks","calibration","clv","selections","openbets","markets","pb-candidate","pb-windows","pb-anti"])
     document.getElementById(id).innerHTML = "…";
   try {
     const r = await fetch("/api/dashboard");

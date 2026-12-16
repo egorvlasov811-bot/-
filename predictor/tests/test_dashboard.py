@@ -4,8 +4,9 @@ from footy import dashboard
 def test_collect_returns_all_blocks(tmp_path):
     d = dashboard.collect(str(tmp_path / "empty.db"))
     for key in ("football", "nhl", "nba", "vbank", "picks", "lab", "blocked",
-                "roles", "calibration"):
+                "roles", "calibration", "clv"):
         assert key in d, key
+    assert "d7" in d["clv"] and "d30" in d["clv"]
     assert d["vbank"]["bank"] == d["vbank"]["start"] == 10000.0
     assert d["vbank"]["target"] == 100000.0
     assert d["vbank"]["progress"] == 0.1

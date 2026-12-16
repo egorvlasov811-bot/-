@@ -56,6 +56,107 @@ def test_schema_and_auto_ev_pnl(tmp_path):
         _bet(db, 8, result="maybe")
 
 
+def test_clv_columns_and_migration(tmp_path):
+    """CLV-колонки есть в новой базе; старая база мигрирует без потери данных."""
+    path = str(tmp_path / "rb.db")
+    db = rb.connect(path)
+    cols = {r[1] for r in db.execute("PRAGMA table_info(real_bets)")}
+    assert {"closing_pinnacle_odds", "clv"} <= cols
+    db.close()
+    # имитируем старую схему: пересоздаём таблицу без CLV-колонок
+    import sqlite3
+    old = sqlite3.connect(path)
+    old.execute("DROP TABLE real_bets")
+    old.execute("CREATE TABLE real_bets (id INTEGER PRIMARY KEY, created_at TEXT, "
+                "date TEXT, sport TEXT, \"match\" TEXT, market TEXT, side TEXT, "
+                "point TEXT, stake_pct REAL, odds REAL, fair_prob REAL, ev REAL, "
+                "actual_result TEXT DEFAULT 'open', pnl REAL, settled_at TEXT, note TEXT)")
+    old.execute("INSERT INTO real_bets (created_at, date, sport, \"match\", market, "
+                "stake_pct, odds) VALUES ('t', '2026-12-01', 'NHL', 'A–B', 'ml', 0.005, 1.9)")
+    old.commit()
+    old.close()
+    db = rb.connect(path)                      # миграция добавляет колонки
+    cols = {r[1] for r in db.execute("PRAGMA table_info(real_bets)")}
+    assert {"closing_pinnacle_odds", "clv"} <= cols
+    r = db.execute("SELECT odds, closing_pinnacle_odds, clv FROM real_bets").fetchone()
+    assert r["odds"] == 1.9 and r["closing_pinnacle_odds"] is None and r["clv"] is None
+
+
+def _rb_bet(db, odds=1.9, sport="nba", match="Boston Celtics vs New York Knicks",
+         market="ml", side="home", point=""):
+    return rb.add_bet(db, date="2026-12-10", sport=sport, match=match, market=market,
+                      side=side, point=point, stake_pct=0.005, odds=odds)
+
+
+def test_settle_clv_manual_closing(tmp_path):
+    db = rb.connect(str(tmp_path / "rb.db"))
+    bid = _rb_bet(db, odds=1.9)
+    row = rb.settle_bet(db, bid, "won", closing=1.8)
+    assert row["closing_pinnacle_odds"] == 1.8
+    assert abs(row["clv"] - (1.9 / 1.8 - 1)) < 1e-9
+    assert row["pnl"] is not None                     # P&L-логика не тронута
+
+
+def test_settle_clv_auto_ml_from_results(tmp_path):
+    """ml: закрытие — сырой кэф из nba_results (журнал дотянул после матча)."""
+    db = rb.connect(str(tmp_path / "rb.db"))
+    db.executescript("""
+    CREATE TABLE nba_snapshots (id INTEGER PRIMARY KEY, taken_at TEXT, game_id INTEGER,
+      home TEXT, away TEXT, start TEXT, m_home REAL, f_home REAL);
+    CREATE TABLE nba_results (game_id INTEGER PRIMARY KEY, hs INTEGER, as_ INTEGER,
+      ml_home REAL, ml_away REAL, spread REAL, total REAL);
+    """)
+    db.execute("INSERT INTO nba_snapshots VALUES (1,'2026-12-10T12:00:00+00:00',77,"
+               "'Boston Celtics','New York Knicks','2026-12-11T00:00:00Z',.6,.62)")
+    db.execute("INSERT INTO nba_results VALUES (77,110,102,1.75,2.10,-3.5,218.5)")
+    db.commit()
+    bid = _rb_bet(db, odds=1.9)
+    row = rb.settle_bet(db, bid, "won")
+    assert row["closing_pinnacle_odds"] == 1.75
+    assert abs(row["clv"] - (1.9 / 1.75 - 1)) < 1e-9
+
+
+def test_settle_clv_auto_totals_from_last_snapshot(tmp_path):
+    """Не-ml: честный кэф последнего предматчевого снимка (1/fair)."""
+    db = rb.connect(str(tmp_path / "rb.db"))
+    db.executescript("""
+    CREATE TABLE nba_snapshots (id INTEGER PRIMARY KEY, taken_at TEXT, game_id INTEGER,
+      home TEXT, away TEXT, start TEXT, m_home REAL, f_home REAL);
+    CREATE TABLE nba_lines (snapshot_id INTEGER, game_id INTEGER, market TEXT,
+      side TEXT, point TEXT, fair REAL, best REAL, ru REAL);
+    """)
+    for sid, taken, fair in ((1, "2026-12-10T12:00:00+00:00", 0.50),
+                             (2, "2026-12-10T23:00:00+00:00", 0.55)):
+        db.execute("INSERT INTO nba_snapshots VALUES (?, ?, 77, 'Boston Celtics',"
+                   "'New York Knicks', '2026-12-11T00:00:00Z', .6, .62)", (sid, taken))
+        db.execute("INSERT INTO nba_lines VALUES (?, 77, 'totals', 'over', '218.5', ?, 1.9, 1.85)",
+                   (sid, fair))
+    db.commit()
+    bid = _rb_bet(db, odds=1.9, market="totals", side="over", point="218.5")
+    row = rb.settle_bet(db, bid, "lost")
+    assert row["closing_pinnacle_odds"] == round(1 / 0.55, 3)   # последний снимок до старта
+    assert abs(row["clv"] - (1.9 / round(1 / 0.55, 3) - 1)) < 1e-9
+
+
+def test_clv_report_cohorts_and_cli(tmp_path, capsys):
+    db = rb.connect(str(tmp_path / "rb.db"))
+    for odds, closing, res in ((1.4, 1.45, "won"), (1.9, 1.8, "lost"), (2.4, 2.5, "won")):
+        bid = _rb_bet(db, odds=odds)
+        rb.settle_bet(db, bid, res, closing=closing)
+    rep = rb.clv_report(db, days=0)
+    assert rep["settled"] == 3 and rep["with_clv"] == 3
+    assert rep["total"]["n"] == 3
+    assert 0 < rep["total"]["positive"] < 1           # плюс только 1.9/1.8; 1.4/1.45 и 2.4/2.5 — минус
+    labels = {c["label"] for c in rep["cohorts"]}
+    assert "NBA ml <1.5" in labels and "NBA ml 1.5–2.0" in labels and "NBA ml 2.0–3.0" in labels
+    text = rb.render_clv(rep)
+    assert "Средний CLV" in text and "Когорты" in text
+    db.close()
+    rc = cli.main(["clv-report", "--days", "0", "--db", str(tmp_path / "rb.db")])
+    out = capsys.readouterr().out
+    assert rc == 0 and "CLV РЕАЛЬНЫХ СТАВОК" in out
+
+
 def test_settle_open_bet(tmp_path):
     db = rb.connect(str(tmp_path / "rb.db"))
     bid = _bet(db, 1, odds=2.10, prob=0.50, result="open")

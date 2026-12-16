@@ -568,7 +568,9 @@ python -m footy real-bet add --sport nhl --match "Nashville vs Chicago" \
   --market totals --side over --point 6.5 --stake-pct 0.5% --odds 1.95 \
   --fair-prob 54% --result won --no-input
 python -m footy real-bet settle 12 --result won
+python -m footy real-bet settle 12 --result won --closing 1.85   # закрытие Pinnacle вручную
 python -m footy real-bet stats [--days 90] [--sport nhl] [--merge-points] [--json]
+python -m footy clv-report [--days 30] [--sport nhl] [--json]
 ```
 
 - Поля `real_bets`: `id`, `date`, `sport`, `match`, `market`, `side`, `point`,
@@ -581,6 +583,14 @@ python -m footy real-bet stats [--days 90] [--sport nhl] [--merge-points] [--jso
   ML разделены по кэфу 2.00): число ставок, Win Rate, ROI, P&L в % банка,
   средний кэф и средний заявленный EV против фактического захода:
   `NHL Totals Over 6.5: 15 ставок, Win Rate 46.7%, ROI -2.1%`.
+- **CLV-трекинг** (`closing_pinnacle_odds`, `clv`): при `settle` с известным
+  исходом финальный кэф Pinnacle тянется автоматически — для ML из
+  `nhl_results`/`nba_results` (журналы кэшируют закрытие навсегда), для
+  остальных рынков — честный кэф последнего предматчевого снимка (`1/fair`);
+  футбол и неизвестные рынки — вручную `--closing`. `clv = odds / closing − 1`
+  (плюс = взяли цену лучше закрытия). `clv-report` — средний CLV, %
+  положительных, когорты «спорт × рынок × диапазон кэфов»; на дашборде
+  секция «📈 CLV-метрики» (7/30 дней + бары когорт вокруг нуля).
 - **Важно:** оценка модели по реальным деньгам опирается **только на `real_bets`**.
   Таблицы `nhl_results` / `nba_results` и виртуальные купоны (`picks`/`coupons`)
   содержат снимки и бумажные контуры без реального отбора — в `real-bet stats`

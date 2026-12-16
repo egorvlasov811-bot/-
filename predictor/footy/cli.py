@@ -389,7 +389,7 @@ def cmd_real_bet(args: argparse.Namespace) -> int:
             return rb.interactive_add(db, args)
     elif args.action == "settle":
         res = args.result or input("Реальный исход (won / lost / void / open): ")
-        row = rb.settle_bet(db, int(args.id), res)
+        row = rb.settle_bet(db, int(args.id), res, closing=args.closing)
         if row is None:
             print(f"Ставка №{args.id} не найдена в real_bets", file=sys.stderr)
             return 1
@@ -399,6 +399,17 @@ def cmd_real_bet(args: argparse.Namespace) -> int:
                        merge_points=args.merge_points)
         print(json.dumps(rep, ensure_ascii=False, indent=2)
               if args.json else rb.render_stats(rep))
+    return 0
+
+
+def cmd_clv_report(args: argparse.Namespace) -> int:
+    """CLV реальных ставок: средний, % положительных, когорты спорт×рынок×кэф."""
+    _load_dotenv()
+    from . import real_bets as rb
+    db = rb.connect(args.db)
+    rep = rb.clv_report(db, days=args.days, sport=args.sport)
+    print(json.dumps(rep, ensure_ascii=False, indent=2)
+          if args.json else rb.render_clv(rep))
     return 0
 
 
@@ -1253,6 +1264,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--result", default=None,
                     help="won | lost | void | open (или 1 / 0 / 0.5)")
     sp.add_argument("--note", default=None)
+    sp.add_argument("--closing", type=float, default=None,
+                    help="settle: финальный кэф Pinnacle вручную (CLV посчитается сам)")
     sp.add_argument("--no-input", action="store_true",
                     help="не спрашивать интерактивно, только флаги")
     sp.add_argument("--days", type=int, default=90,
@@ -1261,6 +1274,15 @@ def build_parser() -> argparse.ArgumentParser:
                     help="stats: объединять тоталы/форы разных линий в один когорт")
     sp.add_argument("--db", default=None, help="путь к SQLite (деф. footy.db)")
     sp.set_defaults(func=cmd_real_bet)
+
+    sp = sub.add_parser("clv-report", parents=[common],
+                        help="CLV реальных ставок против закрытия Pinnacle: "
+                             "средний, % положительных, когорты")
+    sp.add_argument("--days", type=int, default=30,
+                    help="период в днях (0 = за всё время, деф. 30)")
+    sp.add_argument("--sport", default=None, help="nhl | nba | football")
+    sp.add_argument("--db", default=None)
+    sp.set_defaults(func=cmd_clv_report)
 
     sp = sub.add_parser("review", parents=[common],
                         help="разбор: калибровка, аудит, почему не зашло, блок-лист сегментов, лимиты")
