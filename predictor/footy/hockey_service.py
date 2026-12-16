@@ -85,6 +85,8 @@ class HView:
     b2b: tuple = (False, False)       # играли ли хозяева/гости накануне
     fitted: bool = False              # рынки осн. времени подогнаны под Pinnacle
     reg_lams: Optional[tuple] = None  # λ хозяев/гостей за 60 минут по линии
+    ot_home: Optional[float] = None   # доля побед хозяев в ОТ — для SGP joint
+    sgp_matrix: Optional[list] = None # матрица счёта 60 минут — для same-game joint
 
 
 class HockeyService:
@@ -439,6 +441,9 @@ class HockeyService:
             print(f"lab: {e}")
         try:   # виртуальный банк
             from . import vbank
+            v.ot_home = self.params.ot_home
+            lh, la = v.reg_lams or (v.model["lam_home"], v.model["lam_away"])
+            v.sgp_matrix = mdl.matrix(lh, la)
             vbank.record_us("hockey", v)
         except Exception as e:
             print(f"vbank: {e}")

@@ -246,6 +246,90 @@ def test_premium_no_stop_after_two_losses(tmp_path):
     assert vbank.premium_decide(db, now) == 1          # СТОП после 2 лузов не действует
 
 
+def _sgcands(db, home, away, legs, sport="hockey", day="2026-12-16"):
+    """Кандидаты одного матча с EV < 6% (не проходят «Песок»-одинар → rest)."""
+    import json as j
+    for bet, padj, price in legs:
+        db.execute("INSERT INTO vbank_cands (day, kickoff, competition, home, away, bet, grp, "
+                   "sport, prob, padj, price, book, ev, ref, ts) VALUES (?,?,?,?,?,?,?,?,?,?,?,"
+                   "'pari', ?, ?, '2026-12-15T00:00:00+00:00')",
+                   (day, day + "T20:00:00Z", sport.upper(), home, away, bet, "team",
+                    sport, padj, padj, price, padj * price - 1,
+                    j.dumps({"k": "us", "conf": True})))
+    db.commit()
+
+
+SG_NOW = datetime(2026, 12, 16, 12, tzinfo=timezone.utc)
+
+
+def test_same_game_double_uses_joint(tmp_path):
+    """Same-game двойник НХЛ: наивное перемножение даёт EV < 6%, joint из
+    матрицы (положительная корреляция) — ≥ 6% → экспресс ставится по joint."""
+    db = vbank.connect(str(tmp_path / "sg.db"))
+    _sgcands(db, "H", "A", [("П1", 0.65, 1.55), ("ТБ 5.5", 0.62, 1.62)])
+    assert vbank.decide(db, SG_NOW) == 0               # без joint same-game запрещён
+    vbank._store_joint(db, "2026-12-16", "H", "A", "П1", "ТБ 5.5", 0.45)
+    assert vbank.decide(db, SG_NOW) == 1
+    c = db.execute("SELECT stake, price FROM coupons WHERE note='express'").fetchone()
+    assert abs(c["price"] - 1.55 * 1.62) < 0.01
+    # ¼ Келли по joint: (0.45·2.511−1)/(2.511−1)·0.25·10000 ≈ 215 → потолок 0.5% = 50
+    assert c["stake"] == 50.0
+    homes = {r["home"] for r in db.execute("SELECT home FROM picks WHERE source='bank'")}
+    assert homes == {"H"}                              # обе ноги одного матча
+
+
+def test_same_game_nba_forbidden(tmp_path):
+    """НБА: joint-модели нет — same-game комбо запрещено даже при плюсовом
+    наивном EV (ноги по отдельности «Песок» не проходят)."""
+    db = vbank.connect(str(tmp_path / "nba.db"))
+    _sgcands(db, "H", "A", [("П1", 0.65, 1.615), ("ТБ 200.5", 0.65, 1.615)],
+             sport="basketball")
+    # наивный EV = (1.04975)^2 − 1 ≈ +10.2% ≥ 6%, но перемножать нельзя
+    assert vbank.decide(db, SG_NOW) == 0
+    assert db.execute("SELECT COUNT(*) FROM coupons").fetchone()[0] == 0
+
+
+def test_decide_groups_by_match_not_day(tmp_path):
+    """Группировка по матчу: без joint same-game запрещён; с joint — по
+    двойнику на матч (ноги одного матча), а не кросс-матч смесь."""
+    db = vbank.connect(str(tmp_path / "cm.db"))
+    _sgcands(db, "H1", "A1", [("П1", 0.65, 1.615), ("ТБ 5.5", 0.64, 1.60)])
+    _sgcands(db, "H2", "A2", [("П1", 0.66, 1.60), ("ТБ 5.5", 0.60, 1.70)])
+    assert vbank.decide(db, SG_NOW) == 0               # без joint same-game запрещён
+    vbank._store_joint(db, "2026-12-16", "H1", "A1", "П1", "ТБ 5.5", 0.45)
+    vbank._store_joint(db, "2026-12-16", "H2", "A2", "П1", "ТБ 5.5", 0.44)
+    assert vbank.decide(db, SG_NOW) == 2               # по двойнику на матч
+    for cid, in db.execute("SELECT id FROM coupons WHERE note='express'").fetchall():
+        hs = {r["home"] for r in db.execute(
+            "SELECT home FROM picks WHERE coupon_id=?", (cid,))}
+        assert len(hs) == 1                            # ноги одного матча
+
+
+def test_record_us_stores_joints(tmp_path, monkeypatch):
+    """record_us НХЛ пишет joint пар из матрицы 60 минут с ветвлением ОТ."""
+    from types import SimpleNamespace
+    monkeypatch.setenv("FOOTY_BANK", "1")
+    db = vbank.connect(str(tmp_path / "j.db"))
+    g = SimpleNamespace(home="A", away="B", start="2099-10-24T01:00:00Z")
+    b1 = SimpleNamespace(label="Победа A (с ОТ)", prob=0.62, best=None, avg=1.8,
+                         ru=1.95, ru_book="pari", key=("ml", "home"))
+    b2 = SimpleNamespace(label="ТБ 0.5", prob=0.90, best=None, avg=1.1,
+                         ru=1.15, ru_book="pari", key=("totals", "over", "0.5"))
+    pin = {"pinnacle": {"ml": {"home": 1.8, "away": 2.0},
+                        "totals": {"0.5": {"over": 1.1, "under": 7.0}}}}
+    m60 = [[0.10, 0.10, 0.05], [0.15, 0.10, 0.10], [0.10, 0.10, 0.10]]
+    v = SimpleNamespace(game=g, bets=[b1, b2], per_book=pin,
+                        goalies=(SimpleNamespace(name="G1", confirmed=True),
+                                 SimpleNamespace(name="G2", confirmed=True)),
+                        sgp_matrix=m60, ot_home=0.55)
+    vbank.record_us("hockey", v, db)
+    r = db.execute("SELECT bet_a, bet_b, joint FROM vbank_joint").fetchone()
+    assert r is not None
+    # P(победа хозяев с ОТ ∧ ТБ 0.5): все победы хозяев — с голами;
+    # не-диагональ i>j: .15+.10+.10; диагональ → ОТ-хозяева: 3·.10·.55
+    assert abs(r["joint"] - (0.35 + 0.165)) < 1e-9
+
+
 def test_football_value_leagues_whitelist(tmp_path, monkeypatch):
     """ТЗ: футбол в контурах — только ЛЧ и топ-5 лиг; остальное отсекается."""
     monkeypatch.setenv("FOOTY_BANK", "1")

@@ -62,6 +62,11 @@ CREATE TABLE IF NOT EXISTS vbank_cands (
   PRIMARY KEY (day, home, away, bet, src)
 );
 CREATE TABLE IF NOT EXISTS vbank_reports (ts TEXT, bank REAL);
+CREATE TABLE IF NOT EXISTS vbank_joint (
+  day TEXT, home TEXT, away TEXT, bet_a TEXT, bet_b TEXT,
+  joint REAL, ts TEXT,
+  PRIMARY KEY (day, home, away, bet_a, bet_b)
+);
 """
 
 
@@ -188,6 +193,7 @@ def record_football(d: dict, db=None) -> int:
         return 0
     seg = learn(db)
     ko = d["kickoff"]
+    singles: List[str] = []
     for r in cp["rows"]:
         b = _ru_best(r)
         if not b or not (P_LO <= r["prob"] <= P_HI) or not _agrees(r):
@@ -209,6 +215,18 @@ def record_football(d: dict, db=None) -> int:
                    "qbook=excluded.qbook WHERE used=0",
                    (ko[:10], ko, d.get("competition", ""), d["home"], d["away"], bet, grp,
                     consensus(r), pa, b[1], b[0], pa * b[1] - 1, ref, picks._now(), q0, qb))
+        singles.append(bet)
+    # joint для same-game пар — из той же fitted-матрицы, что и /купон (sgp)
+    if len(singles) >= 2 and d.get("lambda") and d.get("1x2"):
+        from itertools import combinations
+        from . import coupon
+        for a, b in combinations(singles, 2):
+            try:
+                pr = coupon.price_bet(d, coupon.parse_bet(f"{a} и {b}", d), None)
+                if pr.win > 0:
+                    _store_joint(db, ko[:10], d["home"], d["away"], a, b, pr.win)
+            except Exception:
+                continue        # неразбираемая пара — комбо по ней запрещено
     for c in cp.get("combos_all") or []:      # комбо с кэфом Марафона
         if not c.get("price") or not (P_LO <= c["prob"] <= P_HI):
             continue
@@ -239,6 +257,7 @@ def record_us(sport: str, v, db=None) -> int:
     from . import roles
     lroles = roles.learn_roles(db)
     g = v.game
+    leg_keys: List[tuple] = []
     for b in v.bets:
         price = getattr(b, "ru", None)
         if not price or not (P_LO <= b.prob <= P_HI) or not us_sharp(v, b):
@@ -258,6 +277,8 @@ def record_us(sport: str, v, db=None) -> int:
         _upsert_cand(db, (g.start[:10], g.start, sport.upper(), g.home, g.away, b.label,
                           grp, sport, b.prob, pa, price, b.ru_book, pa * price - 1,
                           json.dumps(refd), picks._now(), q0, qb), "ru")
+        if sport == "hockey" and b.key:
+            leg_keys.append((b.label, tuple(b.key)))
         # (a) кандидат по лучшей цене контор: объём обучения банка, когда Пари
         # систематически ниже рынка (НБА). Отключить: FOOTY_BANK_BEST=''
         if os.environ.get("FOOTY_BANK_BEST", "1") and getattr(b, "best", None):
@@ -265,6 +286,19 @@ def record_us(sport: str, v, db=None) -> int:
                               b.label, grp, sport, b.prob, pa, b.best, "best",
                               pa * b.best - 1, json.dumps({**refd, "src": "best"}),
                               picks._now(), q0, qb), "best")
+    # joint для same-game пар НХЛ — из матрицы 60 минут с ветвлением ОТ (us_sgp)
+    m60 = getattr(v, "sgp_matrix", None)
+    if sport == "hockey" and m60 and len(leg_keys) >= 2:
+        from itertools import combinations
+        from . import us_sgp
+        ot = getattr(v, "ot_home", None) or 0.52
+        for (la, ka), (lb, kb) in combinations(leg_keys, 2):
+            try:
+                res = us_sgp.nhl_sgp(m60, ot, [ka, kb])
+                if res.joint_prob > 0:
+                    _store_joint(db, g.start[:10], g.home, g.away, la, lb, res.joint_prob)
+            except (ValueError, KeyError):
+                continue        # неподдерживаемая нога — комбо по ней запрещено
     db.commit()
     return decide(db)
 
@@ -304,6 +338,48 @@ def _place(db, legs: List[dict], stake: float, kind: str) -> int:
     return cid
 
 
+def _store_joint(db, day: str, home: str, away: str, bet_a: str, bet_b: str,
+                 joint: float) -> None:
+    """Joint пары ног одного матча — из матрицы счёта на момент разбора."""
+    from . import picks
+    a, b = sorted((bet_a, bet_b))
+    db.execute("INSERT INTO vbank_joint (day, home, away, bet_a, bet_b, joint, ts) "
+               "VALUES (?,?,?,?,?,?,?) ON CONFLICT(day, home, away, bet_a, bet_b) "
+               "DO UPDATE SET joint=excluded.joint, ts=excluded.ts",
+               (day, home, away, a, b, joint, picks._now()))
+
+
+def _joint_prob(db, day: str, home: str, away: str, bet_a: str,
+                bet_b: str) -> Optional[float]:
+    a, b = sorted((bet_a, bet_b))
+    r = db.execute("SELECT joint FROM vbank_joint WHERE day=? AND home=? AND away=? "
+                   "AND bet_a=? AND bet_b=?", (day, home, away, a, b)).fetchone()
+    return r["joint"] if r else None
+
+
+def _combo_prob(db, legs: List[dict]) -> float:
+    """Вероятность комбо. Разные матчи — независимы, произведение корректно.
+    Один матч (same-game) — только joint из матрицы счёта (vbank_joint):
+    НХЛ — us_sgp (матрица 60 минут + ОТ), футбол — sgp/coupon. НБА joint-модели
+    нет (разница и тотал в модели независимы, корреляции рынок не отдаёт) —
+    same-game запрещён; без записанного joint тоже запрещён, как в
+    express.combine_value_legs."""
+    if len({(l["home"], l["away"]) for l in legs}) == len(legs):
+        p = 1.0
+        for l in legs:
+            p *= l["padj"]
+        return p
+    if (legs[0].get("sport") or "football") == "basketball":
+        raise ValueError("SGP НБА без joint probability запрещён")
+    if len(legs) != 2:
+        raise ValueError("SGP без явной joint probability запрещён")
+    jp = _joint_prob(db, legs[0]["day"], legs[0]["home"], legs[0]["away"],
+                     legs[0]["bet"], legs[1]["bet"])
+    if jp is None or jp <= 0:
+        raise ValueError("SGP без явной joint probability запрещён")
+    return jp
+
+
 def goalies_ok(c: dict) -> bool:
     """НХЛ: банк ставит только при подтверждённых стартовых вратарях обеих
     команд (до подтверждения линия ещё «гуляет» на новостях о вратаре)."""
@@ -324,17 +400,18 @@ def _sand_ok(c: dict) -> bool:
 
 
 def decide(db, now: Optional[datetime] = None, sport: Optional[str] = None) -> int:
-    """Одинары с ожиданием ≥ MIN_EV, затем экспресс из оставшихся плюсовых ног."""
+    """Одинары «Песка» (EV ≥ MIN_EV), затем same-game двойники (только joint)
+    и кросс-матч экспрессы из оставшихся плюсовых ног."""
     now = now or _now()
     st = state(db)
     if st["bank"] < MIN_STAKE:
         return 0
-    cands = [dict(r) for r in db.execute(
+    raw = [dict(r) for r in db.execute(
         "SELECT * FROM vbank_cands WHERE used=0 AND kickoff > ?",
         (now.isoformat(),)).fetchall()]
-    cands = [c for c in cands if _sand_ok(c)
-             and not _has_bet(db, c["home"], c["away"], c["day"])
-             and goalies_ok(c) and (sport is None or (c.get("sport") or "football") == sport)]
+    raw = [c for c in raw if not _has_bet(db, c["home"], c["away"], c["day"])
+           and goalies_ok(c) and (sport is None or (c.get("sport") or "football") == sport)]
+    cands = [c for c in raw if _sand_ok(c)]
     best: Dict[tuple, dict] = {}            # лучший кандидат на матч
     for c in cands:
         k = (c["day"], c["home"], c["away"])
@@ -352,8 +429,38 @@ def decide(db, now: Optional[datetime] = None, sport: Optional[str] = None) -> i
                 n += 1
                 continue
         rest.append(c)
-    # экспресс: 2–3 плюсовые ноги из разных матчей одного дня
+    # комбо: группировка ПО МАТЧУ. Same-game двойник — только с joint из
+    # матрицы (НХЛ/футбол); НБА и пары без joint запрещены. Берём все
+    # плюсовые ноги матча (не только прошедшие «Песок»): у комбо свой
+    # порог EV, как у экспрессов value-контура.
     from . import express as ex
+    uniq: Dict[tuple, dict] = {}
+    for c in raw:
+        if (c["ev"] or 0) <= 0 or _has_bet(db, c["home"], c["away"], c["day"]):
+            continue
+        k = (c["day"], c["home"], c["away"], c["bet"])
+        if k not in uniq or c["ev"] > uniq[k]["ev"]:
+            uniq[k] = c
+    by_match: Dict[tuple, List[dict]] = {}
+    for c in uniq.values():
+        by_match.setdefault((c["day"], c["home"], c["away"]), []).append(c)
+    for ls in by_match.values():
+        ls.sort(key=lambda c: -c["ev"])
+        if len(ls) < 2:
+            continue
+        pair = ls[:2]
+        try:
+            p = _combo_prob(db, pair)
+        except ValueError:
+            continue
+        price = pair[0]["price"] * pair[1]["price"]
+        if p * price - 1 >= EXPRESS_EV:
+            s = stake_for(p, price, free, st["bank"], cap=ex.express_stake_cap(2))
+            if s:
+                _place(db, pair, s, "express")
+                free -= s
+                n += 1
+    # кросс-матч экспресс: rest — уже одна лучшая нога на матч (независимы)
     by_day: Dict[str, List[dict]] = {}
     for c in rest:
         by_day.setdefault(c["day"], []).append(c)
@@ -362,9 +469,9 @@ def decide(db, now: Optional[datetime] = None, sport: Optional[str] = None) -> i
         legs = cs[:3]
         if len(legs) < 2:
             continue
-        p = price = 1.0
+        p = _combo_prob(db, legs)
+        price = 1.0
         for l in legs:
-            p *= l["padj"]
             price *= l["price"]
         if p * price - 1 >= EXPRESS_EV:
             s = stake_for(p, price, free, st["bank"],
@@ -426,7 +533,10 @@ def premium_decide(db, now: Optional[datetime] = None) -> int:
     if not legs:
         return 0
     if len(legs) == 2:
-        p = legs[0]["padj"] * legs[1]["padj"]
+        try:
+            p = _combo_prob(db, legs)   # разные матчи — произведение; same-game — только joint
+        except ValueError:
+            p = 0.0                     # НБА/same-game без joint — комбо запрещено, будет одинар
         price = round(legs[0]["price"] * legs[1]["price"], 3)
         if p * price - 1 >= 0:
             from . import express as ex
