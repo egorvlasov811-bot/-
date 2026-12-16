@@ -154,6 +154,7 @@ def test_refresh_line_forces_live_and_returns_timestamp(monkeypatch):
 def test_selections_shadows_and_reasons(tmp_path):
     """Отобранные котировки: основной выбор — самый вероятный исход,
     тень — value (лучший EV) и риск; у каждого вердикта есть причина."""
+    from datetime import datetime, timedelta, timezone
     from footy import picks, dashboard
     db = picks.connect(str(tmp_path / "t.db"))
     db.executescript("""
@@ -163,8 +164,17 @@ def test_selections_shadows_and_reasons(tmp_path):
     CREATE TABLE nhl_lines (snapshot_id INTEGER, game_id INTEGER, market TEXT, side TEXT,
       point TEXT, fair REAL, best REAL, ru REAL);
     """)
-    db.execute("INSERT INTO nhl_snapshots VALUES (1, '2026-12-15T10:00:00+00:00', 7, 'H', 'A',"
-               " '2026-12-16T02:00:00Z', NULL, NULL, NULL, NULL, NULL, NULL)")
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    taken = (now - timedelta(minutes=30)).isoformat()
+    start = (now + timedelta(hours=12)).isoformat().replace("+00:00", "Z")
+    db.execute("INSERT INTO nhl_snapshots VALUES (1, ?, 7, 'H', 'A',"
+               " ?, NULL, NULL, NULL, NULL, NULL, NULL)", (taken, start))
+    # сыгравший матч со старым снимком — в отбор не попадает (регрессия: дашборд
+    # показывал котировки трёхдневной давности)
+    past = (now - timedelta(days=3)).isoformat().replace("+00:00", "Z")
+    db.execute("INSERT INTO nhl_snapshots VALUES (2, ?, 8, 'Old', 'Old B',"
+               " ?, NULL, NULL, NULL, NULL, NULL, NULL)", (taken, past))
+    db.execute("INSERT INTO nhl_lines VALUES (2, 8, 'ml', 'home', '', .62, 1.6, 1.60)")
     # ml: фаворит дома (fair .62) — для блока «фаворит»
     db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'ml', 'home', '', .62, 1.6, 1.60)")
     # value: шанс .44, кэф 2.30 (EV +1.2%)

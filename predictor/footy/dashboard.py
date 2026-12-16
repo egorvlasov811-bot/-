@@ -134,8 +134,9 @@ def _selections(db) -> List[dict]:
             rows = [dict(r) for r in db.execute(
                 f"SELECT l.game_id, l.market, l.side, l.point, l.fair, l.best, l.ru, "
                 f"s.taken_at, s.start, s.home, s.away FROM {l_t} l JOIN {s_t} s "
-                f"ON s.id = l.snapshot_id WHERE l.ru IS NOT NULL AND s.id IN ("
-                f"SELECT MAX(id) FROM {s_t} GROUP BY game_id) ORDER BY s.start")]
+                f"ON s.id = l.snapshot_id WHERE l.ru IS NOT NULL AND s.start > ? "
+                f"AND s.id IN (SELECT MAX(id) FROM {s_t} GROUP BY game_id) "
+                f"ORDER BY s.start", (now.isoformat(),))]
         except Exception:
             continue            # таблиц вида спорта нет — блок просто пуст
         games: dict = {}
