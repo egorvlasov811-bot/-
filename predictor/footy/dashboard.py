@@ -570,6 +570,8 @@ def collect(db_path: Optional[str] = None) -> dict:
     out["premium_board"] = _safe(lambda: _premium_board(db))
     from . import real_bets
     out["clv"] = _safe(lambda: real_bets.clv_metrics(db))
+    from . import settle_loop
+    out["daily_report"] = _safe(lambda: settle_loop.morning_report(db))
     from . import pari_lag
     out["lag"] = _safe(lambda: pari_lag.find(db_path or journal.DEFAULT_DB))
 

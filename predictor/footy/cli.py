@@ -413,6 +413,40 @@ def cmd_clv_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_evening_settle(args: argparse.Namespace) -> int:
+    """Вечерний settle-прогон: grade советов + расчёт real_bets + needs_manual."""
+    _load_dotenv()
+    from . import settle_loop
+    from . import journal
+    db = journal.connect(args.db or journal.DEFAULT_DB)
+    rep = settle_loop.evening_settle(db, date=args.date)
+    if args.json:
+        print(json.dumps(rep, ensure_ascii=False, indent=2, default=str))
+    else:
+        print(f"settle за {rep['date']}: рассчитано советов {rep['graded']}, "
+              f"реальных ставок {len(rep['real_settled'])}, "
+              f"needs_manual {len(rep['needs_manual'])}, "
+              f"без результата {rep['still_open']}")
+        for m in rep["needs_manual"]:
+            print(f"  ⚠️ вручную: {m['match']} · {m['bet']}")
+        for r in rep["real_settled"]:
+            clv = f" · CLV {r['clv'] * 100:+.2f}%" if r["clv"] is not None else ""
+            print(f"  💰 ставка №{r['id']}: {r['result']}{clv}")
+    return 0
+
+
+def cmd_morning_report(args: argparse.Namespace) -> int:
+    """Отчёт за вчера: winrate, CLV, топ-3 промаха/захода с разбором."""
+    _load_dotenv()
+    from . import settle_loop
+    from . import journal
+    db = journal.connect(args.db or journal.DEFAULT_DB)
+    rep = settle_loop.morning_report(db, date=args.date)
+    print(json.dumps(rep, ensure_ascii=False, indent=2, default=str)
+          if args.json else settle_loop.render_report(rep))
+    return 0
+
+
 def cmd_review(args: argparse.Namespace) -> int:
     _load_dotenv()
     import re
@@ -1283,6 +1317,19 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--sport", default=None, help="nhl | nba | football")
     sp.add_argument("--db", default=None)
     sp.set_defaults(func=cmd_clv_report)
+
+    sp = sub.add_parser("evening-settle", parents=[common],
+                        help="вечерний settle-прогон: grade советов, расчёт "
+                             "real_bets по счёту, needs_manual для ненайденных")
+    sp.add_argument("--date", default=None, help="день YYYY-MM-DD (деф. вчера по МСК)")
+    sp.add_argument("--db", default=None)
+    sp.set_defaults(func=cmd_evening_settle)
+
+    sp = sub.add_parser("morning-report", parents=[common],
+                        help="отчёт за вчера: winrate, CLV, топ-3 промаха/захода")
+    sp.add_argument("--date", default=None, help="день YYYY-MM-DD (деф. вчера по МСК)")
+    sp.add_argument("--db", default=None)
+    sp.set_defaults(func=cmd_morning_report)
 
     sp = sub.add_parser("review", parents=[common],
                         help="разбор: калибровка, аудит, почему не зашло, блок-лист сегментов, лимиты")

@@ -158,6 +158,8 @@
   <div class="clv-cards" id="jh-summary"></div>
   <div style="overflow-x:auto"><table id="jh-table"></table></div>
 </div>
+<h2 style="margin-top:22px">📊 Вчерашний отчёт <span class="desc">итоги дня из журнала советов: winrate, средний CLV, топ-3 промаха и топ-3 захода с разбором (модель против рынка); рассчитывается вечерним прогоном в 02:00 МСК</span></h2>
+<div class="card" id="daily-report"></div>
 <h2 style="margin-top:22px">Лаборатория <span class="desc">тестовые счета по 100 на каждую линию рынка по цене Пари — что реально в плюсе</span></h2>
 <pre id="lab">—</pre>
 </details>
@@ -388,10 +390,44 @@ function renderJournal(d) {
      : "<tr><td colspan=9 class='muted'>за выбранный период советов нет</td></tr>");
 }
 
+function renderDailyReport(rep) {
+  const el = document.getElementById("daily-report");
+  if (!rep || rep.error) { el.innerHTML = err(rep) || "<span class='muted'>нет данных</span>"; return; }
+  const s = rep.summary || {};
+  if (!s.n && !(rep.real || []).length) {
+    el.innerHTML = "<span class='muted'>за " + rep.date + " советов не было</span>"; return;
+  }
+  const leg = (t, why) => {
+    const ev = t.ev != null ? `EV ${(t.ev*100).toFixed(1)}%` : "EV —";
+    const imp = t.implied != null ? `рынок ${(t.implied*100).toFixed(0)}%` : "рынок —";
+    return `<div class="open-bet"><span>${t.result === 1 ? "✅" : "❌"}
+      <b>${t.home} — ${t.away}</b> · ${t.bet} <span class="muted">@${num(t.price)} · [${t.source}]</span><br>
+      <span class="muted">модель ${pc(t.prob)} против ${imp} · ${ev} — ${why}</span></span></div>`;
+  };
+  el.innerHTML =
+    `<div class="clv-cards">` +
+    `<div class="clv-card"><div class="muted">Советов за ${rep.date}</div><div class="big">${s.n}</div>
+     <div class="muted">зашло ${s.won} · winrate ${s.winrate != null ? pc(s.winrate) : "—"} · P&L ${(s.profit >= 0 ? "+" : "") + num(s.profit)} ед.</div></div>` +
+    `<div class="clv-card"><div class="muted">Средний CLV</div>
+     <div class="big ${cls(s.avg_clv)}">${s.avg_clv != null ? pc(s.avg_clv) : "—"}</div>
+     <div class="muted">${s.clv_n ? "n=" + s.clv_n : "закрытий нет"}${s.pending ? " · без результата " + s.pending : ""}${s.needs_manual ? " · вручную " + s.needs_manual : ""}</div></div>` +
+    `</div>` +
+    ((rep.top_missed || []).length ? `<div class="muted" style="margin:8px 0 4px">❌ топ-3 промаха (самые уверенные) — рынок оказался прав</div>` +
+      rep.top_missed.map(t => leg(t, "перевес модели не реализовался")).join("") : "") +
+    ((rep.top_won || []).length ? `<div class="muted" style="margin:8px 0 4px">✅ топ-3 захода (максимальный edge)</div>` +
+      rep.top_won.map(t => leg(t, "цена конторы отстала от оценки модели")).join("") : "") +
+    ((rep.real || []).length ? `<div class="muted" style="margin:8px 0 4px">💰 реальные ставки</div>` +
+      rep.real.map(r => `<div class="open-bet"><span>${r.actual_result === "won" ? "✅" : r.actual_result === "lost" ? "❌" : "↩️"}
+        <b>${r.match}</b> · ${r.market} ${r.side} ${r.point || ""} @${num(r.odds)}</span>
+        <span class="price ${cls(r.pnl)}">${r.pnl != null ? (r.pnl >= 0 ? "+" : "") + (r.pnl*100).toFixed(2) + "% банка" : ""}
+        ${r.clv != null ? `<span class="muted">· CLV ${(r.clv*100).toFixed(2)}%</span>` : ""}</span></div>`).join("") : "");
+}
+
 function render(d) {
   setStamp(d.db);
   renderBoard(d.premium_board);
   renderClv(d.clv);
+  renderDailyReport(d.daily_report);
   // отобранные котировки
   const S = d.selections || [];
   document.getElementById("selections").innerHTML = err(S) ||
@@ -518,7 +554,7 @@ async function refreshLine(btn) {
 }
 
 async function load() {
-  for (const id of ["vbank","mysb","premium","journals","picks","calibration","clv","selections","openbets","markets","pb-candidate","pb-windows","pb-anti"])
+  for (const id of ["vbank","mysb","premium","journals","picks","calibration","clv","daily-report","selections","openbets","markets","pb-candidate","pb-windows","pb-anti"])
     document.getElementById(id).innerHTML = "…";
   try {
     const r = await fetch("/api/dashboard");

@@ -106,10 +106,24 @@ def _journal_block(db, now: datetime) -> Optional[str]:
         return None
 
 
+def _report_block(db, now: datetime) -> Optional[str]:
+    """«Вчерашний отчёт» (settle_loop) в конец рассылки. Сбой отчёта не должен
+    ломать сами алерты."""
+    try:
+        from . import settle_loop
+        rep = settle_loop.morning_report(db, now=now)
+        if not rep["summary"]["n"] and not rep["real"]:
+            return None
+        return settle_loop.render_report(rep)
+    except Exception as e:
+        logger.error("morning-report: %s", e)
+        return None
+
+
 def send_daily_picks(db=None, send: Optional[Callable[[int, str], None]] = None,
                      recipients: Optional[Sequence[int]] = None,
                      now: Optional[datetime] = None, limit: int = 10,
-                     with_journal: bool = True) -> int:
+                     with_journal: bool = True, with_report: bool = True) -> int:
     """Ищет валуи и шлёт сообщение. Возвращает число найденных валуев."""
     _log()
     db = db or journal.connect()
@@ -125,6 +139,10 @@ def send_daily_picks(db=None, send: Optional[Callable[[int, str], None]] = None,
         text = "🎯 *Топ валуи на сегодня*\n\nСегодня валуев нет 📭"
         if journal_block:
             text += "\n\n" + journal_block
+    if with_report:
+        report_block = _report_block(db, now)
+        if report_block:
+            text += "\n\n" + report_block
     if send is not None and recipients:
         for chat in recipients:
             try:
@@ -146,6 +164,8 @@ def main(argv=None) -> int:
                     help="записать и топ-экспрессы контура value")
     ap.add_argument("--no-journal", action="store_true",
                     help="без блока итогов журнала советов (и без picks.grade)")
+    ap.add_argument("--no-report", action="store_true",
+                    help="без «Вчерашнего отчёта» (settle_loop) в конце сообщения")
     ap.add_argument("--db", default=None)
     args = ap.parse_args(argv)
     from .cli import _load_dotenv
@@ -167,10 +187,16 @@ def main(argv=None) -> int:
         expresses = vb.find_value_expresses(db, limit=5)
         journal_block = None if args.no_journal else _journal_block(db, now)
         if rows or decayed or expresses:
-            print(render(rows, decayed, expresses, stopped=stopped, journal_block=journal_block))
+            text = render(rows, decayed, expresses, stopped=stopped, journal_block=journal_block)
         else:
             text = "🎯 *Топ валуи на сегодня*\n\nСегодня валуев нет 📭"
-            print(text + "\n\n" + journal_block if journal_block else text)
+            if journal_block:
+                text += "\n\n" + journal_block
+        if not args.no_report:
+            report_block = _report_block(db, now)
+            if report_block:
+                text += "\n\n" + report_block
+        print(text)
         if not ids:
             print("(TELEGRAM_ALLOWED_IDS не задан — отправка пропущена)")
         return 0
@@ -179,6 +205,7 @@ def main(argv=None) -> int:
     send = lambda chat, text: api("sendMessage", {
         "chat_id": chat, "text": text, "parse_mode": "Markdown",
         "disable_web_page_preview": True})
-    n = send_daily_picks(db, send, ids, with_journal=not args.no_journal)
+    n = send_daily_picks(db, send, ids, with_journal=not args.no_journal,
+                         with_report=not args.no_report)
     print(f"отправлено, валуев: {n}")
     return 0

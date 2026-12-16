@@ -550,6 +550,22 @@ python -m footy sandbox journal
   заход/ROI по контурам (`value`, `bank`, `footy`, `paper`). Блок показывается и
   когда валуев нет; сбой журнала не ломает рассылку. Отключить:
   `python -m footy daily-alerts --no-journal`.
+- **Замкнутый цикл «сигнал → ставка → результат → отчёт»** (`settle_loop`):
+  - **Вечерний settle-прогон** — launchd `ai.footy.evening-settle` в 02:00 МСК
+    (01:00 локального времени машины): `picks.grade` рассчитывает советы и
+    купоны (бесплатные ESPN/NHL/football-data), реальные ставки `real_bets`
+    за день закрываются по финальному счёту из `nhl_results`/`nba_results`
+    (авто-закрытие Pinnacle и CLV — внутри `settle_bet`), советы без результата
+    после сыгранного матча помечаются `needs_manual` в `betting_journal`
+    (футбол — только ручной расчёт), обновляется `daily_risk_log`.
+    Лог: `logs/evening_settle.log`. Вручную:
+    `python -m footy evening-settle [--date YYYY-MM-DD]`.
+  - **Утренний отчёт за вчера** — всего советов, заход/winrate, P&L, средний
+    CLV, топ-3 промаха (по уверенности модели) и топ-3 захода (по edge)
+    с разбором «шанс модели против рыночного 1/кэф, EV». Добавляется в конец
+    рассылки `daily_alerts` (отключить: `--no-report`) и показывается на
+    дашборде в секции «📊 Вчерашний отчёт». Вручную:
+    `python -m footy morning-report [--date YYYY-MM-DD] [--json]`.
 - **Зашедшие события в песке** записываются автоматически при расчёте
   (`sandbox.settle` в фоновом цикле мини-аппа) отдельной строкой `sandbox_win`
   с датой расчёта, счётом игрока (Claude 🤖 / uid), событием, кэфом, ставкой,
@@ -648,7 +664,9 @@ venv, systemd-сервисы `footy-bot`, `footy-web` (только localhost; �
   (✅ won / ❌ lost / ⏳ ожидает), P&L, CLV, источник. Фильтры: период 7/30 дней,
   спорт NHL/NBA/футбол, статус все/выигранные/проигранные. Сводка за весь
   период: winrate, ROI (на единицу ставки), средний кэф, средний CLV.
-  API: `/api/picks-history?days=30&sport=nhl&status=won&limit=20`.
+  API: `/api/picks-history?days=30&sport=nhl&status=won&limit=20`;
+- **📊 Вчерашний отчёт** — итоги вчерашнего дня из `settle_loop.morning_report`:
+  winrate, P&L, средний CLV, топ-3 промаха/захода с разбором, реальные ставки.
 
 ## Веб-интерфейс и Telegram-бот
 
