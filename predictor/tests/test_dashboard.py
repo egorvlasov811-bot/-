@@ -66,6 +66,80 @@ def test_markets_vb_and_open_bets(tmp_path):
     assert "markets_vb" in d and "open_bets" in d
 
 
+def test_premium_board_three_columns(tmp_path):
+    """Эталон: премиум-кандидат (ноги ≥80% по цене не ниже честной), превью
+    окон (T-60) и антилист с причинами отказа. Только отображение."""
+    import json
+    from datetime import datetime, timedelta, timezone
+    from footy import dashboard, vbank
+    db = vbank.connect(str(tmp_path / "pb.db"))
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+
+    def cand(home, away, bet, padj, price, hours, sport="hockey", grp="ml", conf=True):
+        ko = (now + timedelta(hours=hours)).isoformat()
+        ref = json.dumps({"k": "us", "conf": conf}) if sport == "hockey" else "{}"
+        db.execute("INSERT INTO vbank_cands (day, kickoff, competition, home, away, bet, grp, "
+                   "sport, prob, padj, price, book, ev, ref, ts) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   (ko[:10], ko, sport.upper(), home, away, bet, grp, sport, padj, padj,
+                    price, "pari", padj * price - 1, ref, now.isoformat()))
+
+    cand("H", "A", "Победа H (с ОТ)", 0.85, 1.30, 2)
+    cand("H", "A", "H не проиграет (осн. время)", 0.90, 1.15, 2, grp="regdc")
+    cand("H", "A", "H ИТБ 2.5 (осн. время)", 0.82, 1.25, 2, grp="team")
+    cand("H", "A", "ТБ 5.5 (осн. время)", 0.55, 1.90, 2, grp="regtot")   # модель вне коридора
+    cand("H", "A", "Фора H -1.5", 0.85, 1.10, 2, grp="regsp")            # цена ниже порога
+    cand("H2", "A2", "Победа H2 (с ОТ)", 0.85, 1.30, 3, conf=False)      # вратари не подтверждены
+    cand("Washington Wizards", "Boston Celtics", "Washington Wizards ИТБ 100.5",
+         0.85, 1.30, 4, sport="basketball", grp="team")                  # стоп-команда (анти-роль)
+    db.commit()
+
+    b = dashboard._premium_board(db)
+    c = b["candidate"]
+    assert c and c["home"] == "H" and c["leg"]["premium"] is True
+    assert c["combo"] and "не проиграет" in c["combo"] and "ИТБ" in c["combo"] and " + " in c["combo"]
+    # окно сверки открывается за T-60 до старта
+    w0 = b["windows"][0]
+    start = datetime.fromisoformat(w0["start"])
+    op = datetime.fromisoformat(w0["window_open"])
+    assert (start - op).total_seconds() == 60 * 60
+    assert any(l["premium"] for l in w0["legs"])
+    anti = "\n".join(b["anti"])
+    assert "вне коридора 80–90%" in anti
+    assert "цена 1.10" in anti and "для spread" in anti
+    assert "вратари не подтверждены" in anti
+    assert "стоп-команда Washington Wizards" in anti
+    # пустая база — блок пуст, не падает
+    empty = dashboard._premium_board(vbank.connect(str(tmp_path / "e.db")))
+    assert empty == {"candidate": None, "windows": [], "anti": []}
+    d = dashboard.collect(str(tmp_path / "pb.db"))
+    assert "premium_board" in d and d["premium_board"]["candidate"]
+
+
+def test_refresh_line_forces_live_and_returns_timestamp(monkeypatch):
+    """Ручной клик обходит 30-минутный кэш линии (FOOTY_ODDS_CACHE_TTL=0)
+    и возвращает refreshed_at для таймстампа на клиенте."""
+    import subprocess
+    from footy import web
+    seen = []
+
+    class P:
+        returncode = 0
+        stdout = "Снимков записано: 3"
+        stderr = ""
+
+    def fake_run(cmd, **kw):
+        seen.append((cmd, kw.get("env")))
+        return P()
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    out = web._refresh_line()
+    assert out["ok"] and out["refreshed_at"]
+    assert len(seen) == 2
+    for cmd, env in seen:
+        assert "--snapshot" in cmd
+        assert env["FOOTY_ODDS_CACHE_TTL"] == "0"
+
+
 def test_selections_shadows_and_reasons(tmp_path):
     """Отобранные котировки: основной выбор — самый вероятный исход,
     тень — value (лучший EV) и риск; у каждого вердикта есть причина."""

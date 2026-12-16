@@ -199,6 +199,130 @@ def _selections(db) -> List[dict]:
     return out
 
 
+def _premium_board(db) -> dict:
+    """Три колонки дашборда: премиум-кандидат, превью ближайших окон, антилист.
+    Только отображение: зеркалит фильтры premium_decide по vbank_cands
+    (padj ≥ 80%, цена не ниже честного порога, вратари подтверждены),
+    ничего не ставит и не меняет контуры."""
+    import json
+    from datetime import datetime, timedelta, timezone
+    from . import roles, vbank
+    from .value import min_price
+    now = datetime.now(timezone.utc)
+    empty = {"candidate": None, "windows": [], "anti": []}
+    try:
+        rows = [dict(r) for r in db.execute(
+            "SELECT * FROM vbank_cands WHERE kickoff > ? AND price IS NOT NULL "
+            "ORDER BY kickoff", (now.isoformat(),))]
+    except Exception:
+        return empty            # таблицы кандидатов нет — блок просто пуст
+    if not rows:
+        return empty
+    cfg = roles.load()
+
+    def anti_role(sport, team, venue):
+        for slot, s in ((cfg.get(sport) or {}).get(team) or {}).items():
+            v, role = slot.split("_")
+            if v == venue:
+                m = roles.role_mark(sport, team, v, role, cfg)
+                if m and m["cls"] == "anti":
+                    return slot
+        return None
+
+    def leg_team(r):
+        if r["bet"].startswith(r["home"]):
+            return r["home"], "home"
+        if r["bet"].startswith(r["away"]):
+            return r["away"], "away"
+        return None, None
+
+    def grp_label(bet, grp):
+        # имя рынка для отображения — из текста ставки: picks.group_of путает
+        # «Победа» с btts (подстрока «обе»), в антилист это тащить нельзя
+        t = bet.lower()
+        if "победа" in t:
+            return "h2h"
+        if "не проиграет" in t:
+            return "dc"
+        if "итб" in t or "итм" in t:
+            return "team"
+        if "фора" in t:
+            return "spread"
+        if "тб" in t or "тм" in t:
+            return "totals"
+        return grp
+
+    # одна строка на (матч, ставка): дубли ru/best — с лучшей ценой
+    best: dict = {}
+    for r in rows:
+        k = (r["home"], r["away"], r["bet"])
+        if k not in best or (r["price"] or 0) > (best[k]["price"] or 0):
+            best[k] = r
+    matches: dict = {}
+    for r in best.values():
+        m = matches.setdefault((r["home"], r["away"], r["kickoff"]),
+                               {"home": r["home"], "away": r["away"], "start": r["kickoff"],
+                                "sport": r["sport"], "legs": [], "anti": []})
+        p, price = r["padj"] or 0.0, r["price"]
+        need = min_price(p)
+        ref = json.loads(r["ref"] or "{}")
+        gk_ok = r["sport"] != "hockey" or bool(ref.get("conf"))
+        premium = p >= vbank.PREMIUM_MIN_P and price >= need and gk_ok
+        m["legs"].append({"bet": r["bet"], "price": price, "prob": p, "grp": r["grp"],
+                          "premium": premium, "need": need})
+        mm = f"{r['home']}–{r['away']}"
+        if p < vbank.PREMIUM_MIN_P:
+            m["anti"].append(f"{mm}: модель {p * 100:.0f}% вне коридора "
+                             f"{vbank.PREMIUM_MIN_P * 100:.0f}–{vbank.P_HI * 100:.0f}% ({r['bet']})")
+        elif price < need:
+            m["anti"].append(f"{mm}: цена {price:.2f} вне коридора от {need:.2f} "
+                             f"для {grp_label(r['bet'], r['grp'])} ({r['bet']})")
+        elif not gk_ok:
+            m["anti"].append(f"{mm}: вратари не подтверждены ({r['bet']})")
+        team, venue = leg_team(r)
+        if team:
+            sport_key = {"hockey": "nhl", "basketball": "nba"}.get(r["sport"], r["sport"])
+            slot = anti_role(sport_key, team, venue)
+            if slot:
+                m["anti"].append(f"{mm}: {r['bet']} — стоп-команда {team} ({slot})")
+
+    def combo(m, team):
+        """🔗-строка одного матча: «не проиграет» + ИТБ той же команды (SGP,
+        только отображение; совместную вероятность не считаем)."""
+        if not team:
+            return None
+        dc = next((l for l in m["legs"] if team in l["bet"] and "не проиграет" in l["bet"]), None)
+        itb = next((l for l in m["legs"] if l["bet"].startswith(team) and "ИТБ" in l["bet"]), None)
+        if not dc or not itb:
+            return None
+        strip = lambda s: s.replace(" (осн. время)", "")
+        return f"{strip(dc['bet'])} + {strip(itb['bet'])}"
+
+    windows = []
+    for m in sorted(matches.values(), key=lambda m: m["start"])[:6]:
+        st = datetime.fromisoformat(m["start"].replace("Z", "+00:00"))
+        if st > now + timedelta(hours=36):
+            continue
+        legs = sorted(m["legs"], key=lambda l: -l["prob"])[:3]
+        top = next((l for l in legs if l["premium"]), legs[0])
+        team, _ = leg_team({"bet": top["bet"], "home": m["home"], "away": m["away"]})
+        windows.append({"home": m["home"], "away": m["away"], "start": m["start"],
+                        "sport": m["sport"],
+                        "window_open": (st - timedelta(minutes=vbank.PREMIUM_T[1])).isoformat(),
+                        "legs": legs, "combo": combo(m, team)})
+    cand = next((w for w in windows if any(l["premium"] for l in w["legs"])), None)
+    candidate = None
+    if cand:
+        leg = max((l for l in cand["legs"] if l["premium"]), key=lambda l: l["prob"])
+        candidate = {**cand, "leg": leg}
+    anti = []
+    for m in sorted(matches.values(), key=lambda m: m["start"])[:6]:
+        for a in m["anti"]:
+            if a not in anti:
+                anti.append(a)
+    return {"candidate": candidate, "windows": windows, "anti": anti[:15]}
+
+
 def _premium(db_path) -> dict:
     """Премиум-контур: отдельный счёт, ноги от 80%, флэт 1% — «самое проходимое»."""
     from . import vbank
@@ -327,6 +451,7 @@ def collect(db_path: Optional[str] = None) -> dict:
     out["markets_vb"] = _safe(lambda: _markets_vb(db))
     out["open_bets"] = _safe(lambda: open_bets(db))
     out["selections"] = _safe(lambda: _selections(db))
+    out["premium_board"] = _safe(lambda: _premium_board(db))
     from . import pari_lag
     out["lag"] = _safe(lambda: pari_lag.find(db_path or journal.DEFAULT_DB))
 

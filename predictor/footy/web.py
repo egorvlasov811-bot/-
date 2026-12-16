@@ -24,10 +24,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def _refresh_line() -> dict:
-    """Снимки линий НХЛ/НБА как в run_daily.sh — по нажатию кнопки."""
+    """Снимки линий НХЛ/НБА как в run_daily.sh — по нажатию кнопки.
+    Ручной клик всегда тянет ЖИВУЮ линию: FOOTY_ODDS_CACHE_TTL=0 обходит
+    30-минутный дисковый кэш The Odds API (кэши бесплатных NHL/ESPN остаются)."""
     import subprocess
     import sys
-    env = {**os.environ}
+    from datetime import datetime, timezone
+    env = {**os.environ, "FOOTY_ODDS_CACHE_TTL": "0"}
     runs = []
     for journal in ("nhl-journal", "nba-journal"):
         try:
@@ -39,7 +42,8 @@ def _refresh_line() -> dict:
         except Exception as e:      # таймаут и т.п.
             runs.append({"cmd": journal, "code": -1, "tail": f"{type(e).__name__}: {e}"})
     return {"runs": runs,
-            "ok": all(r["code"] == 0 for r in runs)}
+            "ok": all(r["code"] == 0 for r in runs),
+            "refreshed_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
 
 
 def make_handler(service: FootyService):

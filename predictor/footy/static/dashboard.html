@@ -60,6 +60,20 @@
   .open-bet { display:flex; justify-content:space-between; align-items:baseline; gap:12px;
               padding:9px 14px; border-bottom:1px solid #212935; flex-wrap:wrap; }
   .open-bet .price { font-size:16px; font-weight:700; }
+
+  /* ---- эталон: три колонки (премиум-кандидат / превью окон / антилист) ---- */
+  .board { display:grid; grid-template-columns:1fr 1.25fr 1fr; gap:12px; margin-top:14px; align-items:start; }
+  @media (max-width:1100px) { .board { grid-template-columns:1fr; } }
+  .board .card { min-width:0; }
+  .board h3 { margin:0 0 8px; font-size:14px; color:#8ab4f8; display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+  .board h3 .desc { color:#7d8590; font-size:11px; font-weight:400; }
+  .win { border-top:1px solid #212935; padding:8px 0; }
+  .win:first-of-type { border-top:0; }
+  .win .leg { margin-top:4px; font-size:13px; }
+  .win .combo, .cand-combo { color:#7d8590; font-size:12px; margin-top:4px; }
+  .badge.prem { border-color:#4d3a12; background:#241c08; color:#ffd479; margin:0 0 0 6px; padding:1px 6px; font-size:10px; }
+  .anti-item { padding:5px 0; border-bottom:1px solid #1c232e; font-size:12.5px; color:#fca5a5; }
+  .anti-item:last-child { border-bottom:0; }
 </style>
 </head>
 <body>
@@ -69,6 +83,13 @@
 <button onclick="refreshLine(this)">🔄 Обновить линию</button>
 <span class="muted">метрики считаются при открытии · данные — локальный footy.db</span>
 <span class="muted" id="refresh-status"></span></p>
+
+<!-- ===================== ЭТАЛОН: ТРИ КОЛОНКИ ===================== -->
+<div class="board">
+  <div class="card" id="pb-candidate">…</div>
+  <div class="card" id="pb-windows">…</div>
+  <div class="card" id="pb-anti">…</div>
+</div>
 
 <!-- ===================== ОТОБРАННЫЕ КОТИРОВКИ ===================== -->
 <details class="zone" open>
@@ -206,8 +227,58 @@ function selCard(s) {
   </div>`;
 }
 
+const hhmm = iso => new Date(iso).toLocaleTimeString("ru-RU", { timeZone: "Europe/Moscow", hour: "2-digit", minute: "2-digit" });
+let refreshedAt = null;   // таймстамп последнего ручного обновления линии (из ответа API)
+let lastDb = "";
+function setStamp(db) {
+  lastDb = db;
+  const t = refreshedAt ? new Date(refreshedAt) : new Date();
+  document.getElementById("stamp").textContent = "db: " + db + " · обновлено в " +
+    t.toLocaleTimeString("ru-RU", { timeZone: "Europe/Moscow", hour: "2-digit", minute: "2-digit" }) + " МСК";
+}
+// относительное время считаем на клиенте от текущего часа — после каждого
+// ответа и по таймеру, без повторных запросов к API
+function updateRel() {
+  document.querySelectorAll(".rel").forEach(el => {
+    const mins = Math.round((new Date(el.dataset.open) - Date.now()) / 60000);
+    el.textContent = mins > 0 ? `откроется через ~${mins} мин` : "окно открыто";
+  });
+}
+setInterval(updateRel, 30000);
+
+function renderBoard(pb) {
+  pb = pb || {};
+  const C = document.getElementById("pb-candidate"), W = document.getElementById("pb-windows"),
+        A = document.getElementById("pb-anti");
+  if (pb.error) { C.innerHTML = W.innerHTML = A.innerHTML = err(pb); return; }
+  const c = pb.candidate;
+  C.innerHTML = `<h3>💎 Премиум-кандидат</h3>` + (c ? `
+    <div class="sel-match">${c.home} 🏠 – ${c.away} <span class="muted">${hhmm(c.start)} МСК</span></div>
+    <div class="sel-bet">▸ ${c.leg.bet} – ${num(c.leg.price)}  ${(c.leg.prob*100).toFixed(0)}%</div>
+    <span class="badge">💎 премиум-кандидат</span>
+    ${c.combo ? `<div class="cand-combo">🔗 ${c.combo}</div>` : ""}
+    <div class="muted" style="margin-top:8px">окно сверки T-60…T-10 · ${hhmm(c.window_open)} МСК · <span class="rel" data-open="${c.window_open}"></span></div>`
+    : `<div class="muted">премиум-кандидатов сейчас нет: нужны ноги от 80% по цене не ниже честной в окне T-60…T-10</div>`);
+  const ws = pb.windows || [];
+  W.innerHTML = `<h3>👀 Превью ближайших окон <span class="desc">не слоты</span></h3>` +
+    (ws.length ? ws.map(w => `
+      <div class="win">
+        <b>${w.home} 🏠 – ${w.away}</b>
+        <div class="muted">${hhmm(w.start)} МСК · <span class="rel" data-open="${w.window_open}"></span></div>
+        ${(w.legs || []).map(l => `<div class="leg">▸ ${l.bet} – ${num(l.price)} · ${(l.prob*100).toFixed(0)}%${l.premium ? '<span class="badge prem">💎 премиум</span>' : ""}</div>`).join("")}
+        ${w.combo ? `<div class="combo">🔗 ${w.combo}</div>` : ""}
+      </div>`).join("")
+     : `<div class="muted">ближайших окон нет — снимки создадут прогоны 10:30/21:00</div>`);
+  const anti = pb.anti || [];
+  A.innerHTML = `<h3>🚫 Антилист</h3>` +
+    (anti.length ? anti.map(a => `<div class="anti-item">❌ ${a}</div>`).join("")
+     : `<div class="muted">пусто — все кандидаты в коридоре</div>`);
+  updateRel();
+}
+
 function render(d) {
-  document.getElementById("stamp").textContent = "db: " + d.db + " · обновлено " + new Date().toLocaleString("ru-RU");
+  setStamp(d.db);
+  renderBoard(d.premium_board);
   // отобранные котировки
   const S = d.selections || [];
   document.getElementById("selections").innerHTML = err(S) ||
@@ -318,8 +389,11 @@ async function refreshLine(btn) {
     const r = await fetch("/api/refresh-line");
     const d = await r.json();
     if (d.ok) {
-      st.textContent = "линия обновлена ✓";
+      refreshedAt = d.refreshed_at || new Date().toISOString();
+      st.textContent = "линия обновлена ✓ (живой запрос, кэш обойдён)";
       await load();
+      setStamp(lastDb);
+      updateRel();
     } else {
       const bad = (d.runs || []).filter(x => x.code !== 0);
       st.textContent = "ошибка: " + bad.map(b => b.cmd + ": " + (b.tail || "").split("\n").pop()).join(" | ");
@@ -331,7 +405,7 @@ async function refreshLine(btn) {
 }
 
 async function load() {
-  for (const id of ["vbank","mysb","premium","journals","picks","calibration","selections","openbets","markets"])
+  for (const id of ["vbank","mysb","premium","journals","picks","calibration","selections","openbets","markets","pb-candidate","pb-windows","pb-anti"])
     document.getElementById(id).innerHTML = "…";
   try {
     const r = await fetch("/api/dashboard");
