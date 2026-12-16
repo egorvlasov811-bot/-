@@ -89,6 +89,17 @@ PERIOD_SUFFIX = {"p1": "1", "p2": "2", "p3": "3",
                  "h1": "h1", "h2": "h2", "q1": "q1", "q2": "q2", "q3": "q3", "q4": "q4"}
 
 
+def _team_total_side(oc: dict, home: str, away: str):
+    """Инд. тотал: команда и over/under. Форматы The Odds API различаются:
+    team_totals — name=команда, description=Over/Under; team_totals_p1 —
+    наоборот (name=Over/Under, description=команда). Принимаем оба."""
+    teams = {home: "team1", away: "team2"}
+    name, desc = oc.get("name") or "", oc.get("description") or ""
+    team = teams.get(name) or teams.get(desc)
+    side = name.lower() if name.lower() in ("over", "under") else desc.lower()
+    return (team, side) if team and side in ("over", "under") else (None, None)
+
+
 def _collect(event: dict, mode: str) -> dict:
     """Сводит кэфы всех контор события в один словарь по способу mode."""
     home, away = event.get("home_team"), event.get("away_team")
@@ -129,10 +140,8 @@ def _collect(event: dict, mode: str) -> dict:
                         prices.setdefault(("totals", ln, side), []).append(float(price))
                 elif mk.get("key") in ("team_totals", "alternate_team_totals") \
                         and oc.get("point") is not None:
-                    # инд. тоталы: name — команда, description — Over/Under
-                    team = {home: "team1", away: "team2"}.get(oc.get("name"))
-                    side = (oc.get("description") or oc.get("name") or "").lower()
-                    if team and side in ("over", "under"):
+                    team, side = _team_total_side(oc, home, away)
+                    if team and side:
                         prices.setdefault((team, f"{float(oc['point']):g}", side),
                                           []).append(float(price))
                 elif oc.get("point") is not None:
@@ -153,9 +162,8 @@ def _collect(event: dict, mode: str) -> dict:
                             prices.setdefault(("pspreads", period, side, ln),
                                               []).append(float(price))
                     elif base in ("team_totals", "alternate_team_totals"):
-                        team = {home: "team1", away: "team2"}.get(oc.get("name"))
-                        side = (oc.get("description") or oc.get("name") or "").lower()
-                        if team and side in ("over", "under"):
+                        team, side = _team_total_side(oc, home, away)
+                        if team and side:
                             prices.setdefault(("pteam", period, team, ln, side),
                                               []).append(float(price))
     agg = _robust_best if mode == "best" else (lambda xs: sum(xs) / len(xs))

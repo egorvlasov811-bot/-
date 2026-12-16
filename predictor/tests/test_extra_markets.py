@@ -113,6 +113,20 @@ def test_collect_parses_period_team_totals():
     assert out["pteam"]["1"]["team1"]["0.5"]["under"] == 2.3
 
 
+def test_collect_period_team_totals_swapped_format():
+    """team_totals_p1: name=Over/Under, description=команда (перевёрнуто
+    относительно team_totals) — парсер принимает оба формата."""
+    event = {"home_team": "H", "away_team": "A", "bookmakers": [{"key": "pinnacle", "markets": [
+        {"key": "team_totals_p1", "outcomes": [
+            {"name": "Over", "description": "H", "point": 1.5, "price": 2.72},
+            {"name": "Under", "description": "H", "point": 1.5, "price": 1.47},
+            {"name": "Over", "description": "A", "point": 0.5, "price": 1.64},
+            {"name": "Under", "description": "A", "point": 0.5, "price": 2.28}]}]}]}
+    out = oddsapi._collect(event, "pinnacle")
+    assert out["pteam"]["1"]["team1"]["1.5"]["over"] == 2.72
+    assert out["pteam"]["1"]["team2"]["0.5"]["under"] == 2.28
+
+
 def test_period_team_total_ev_and_exotic_spread(tmp_path):
     """ИТБ 0.5 в 1-м периоде: Pinnacle Shin + цена Пари → реальный EV;
     периодная фора −1.5 за 2.40 вне коридора → экзотика, не в основной выдаче."""

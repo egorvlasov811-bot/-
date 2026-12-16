@@ -331,6 +331,9 @@ class HockeyService:
             return v
         fair, best, avg = e.fair or {}, e.odds or {}, e.avg or {}
         pin = (getattr(e, "per_book", None) or {}).get("pinnacle") or {}
+        # except-блоки ниже используют `as e` и удаляют имя e из scope —
+        # сохраняем нужное заранее (иначе UnboundLocalError после любой ошибки)
+        _event_id, _per_book = e.event_id, getattr(e, "per_book", None)
         ml = fair.get("ml") or {}
         if ml.get("home") and ml.get("away"):
             pml = pin.get("ml") or {}
@@ -410,7 +413,7 @@ class HockeyService:
         priced = [b for b in v.bets if b.best]
         if priced:
             v.likely = max(priced, key=lambda b: b.prob)
-        v.per_book = e.per_book  # type: ignore[attr-defined]
+        v.per_book = _per_book
         try:   # кэфы Пари/Фонбета (бесплатно)
             from . import us_ru
             us_ru.attach(v, "hockey")
@@ -467,7 +470,7 @@ class HockeyService:
             print(f"vbank: {e}")
         try:   # доп. рынки Pinnacle (ИТБ/периоды) — только для премиум-кандидатов
             from . import extra_markets
-            v.extra = extra_markets.collect(v, "hockey", self.odds_provider, e.event_id)
+            v.extra = extra_markets.collect(v, "hockey", self.odds_provider, _event_id)
         except Exception as e:
             print(f"extra markets: {e}")
         return v
