@@ -307,6 +307,11 @@ class HockeyService:
                                   f"{hk.SPECIAL_TEAMS_MIN_PP:g} п.п. — бонус «{who}» "
                                   f"(λ {abs(d):.2f})")
         self.context(v)
+        try:   # star_out / goalie PROJECTED / b2b — к мнению модели до сверки с линией
+            from . import hockey_factors
+            hockey_factors.apply(v)
+        except Exception as e:
+            print(f"factors: {e}")
         try:
             from . import context
             v.context_lines = context.game_context(self.data.history(seasons_back=3),

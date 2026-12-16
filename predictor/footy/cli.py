@@ -510,6 +510,33 @@ def cmd_nhl_journal(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_nhl_injury(args: argparse.Namespace) -> int:
+    """Ручные флаги травм НХЛ для фактора star_out (hockey_factors)."""
+    _load_dotenv()
+    from . import hockey_factors as hf
+    db = hf.connect(args.db)
+    if args.action == "add":
+        if not args.team or not args.player:
+            print("нужны --team и --player")
+            return 2
+        hf.add_injury(db, args.team, args.player, status=args.status, star=args.star)
+        print(f"записано: {args.player} ({args.team}) — {args.status}"
+              + (" ⭐ топ-бомбардир" if args.star else ""))
+    elif args.action == "rm":
+        db.execute("DELETE FROM nhl_injuries WHERE team=? AND player=?",
+                   (args.team, args.player))
+        db.commit()
+        print("удалено")
+    else:
+        rows = db.execute("SELECT * FROM nhl_injuries ORDER BY team").fetchall()
+        if not rows:
+            print("флагов травм нет")
+        for r in rows:
+            print(f"{r['team']}: {r['player']} — {r['status']}"
+                  + (" ⭐" if r["is_star"] else "") + f" ({r['updated_at']})")
+    return 0
+
+
 def cmd_sgp_us(args: argparse.Namespace) -> int:
     """SGP НБА/НХЛ: совместная вероятность 2–4 ног одного матча."""
     _load_dotenv()
@@ -1514,6 +1541,16 @@ def build_parser() -> argparse.ArgumentParser:
                     help="матчи, начинающиеся в ближайшие N часов")
     sp.add_argument("--db", default=None, help="путь к SQLite (деф. footy.db)")
     sp.set_defaults(func=cmd_nhl_journal)
+
+    sp = sub.add_parser("nhl-injury", parents=[common],
+                        help="флаги травм НХЛ (star_out): add/list/rm; --star — топ-бомбардир")
+    sp.add_argument("action", choices=["add", "list", "rm"])
+    sp.add_argument("--team", default=None)
+    sp.add_argument("--player", default=None)
+    sp.add_argument("--status", default="out", choices=["out", "ir", "day-to-day"])
+    sp.add_argument("--star", action="store_true", help="это топ-1 бомбардир команды")
+    sp.add_argument("--db", default=None)
+    sp.set_defaults(func=cmd_nhl_injury)
 
     sp = sub.add_parser("sgp-nhl", parents=[common],
                         help="SGP НХЛ: совместная вероятность ног одного матча (корреляция через счёт+ОТ)")
