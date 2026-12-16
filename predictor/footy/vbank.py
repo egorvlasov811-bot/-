@@ -158,7 +158,8 @@ def _upsert_cand(db, row, src: str) -> None:
 
 # ------------------------------------------------------------------ банк
 def state(db) -> dict:
-    cs = db.execute("SELECT * FROM coupons WHERE source='bank' AND note != 'premium'").fetchall()
+    cs = db.execute("SELECT * FROM coupons WHERE source='bank' "
+                    "AND note NOT IN ('premium','premium_sgp')").fetchall()
     settled = [c for c in cs if c["result"] is not None]
     pending = [c for c in cs if c["result"] is None]
     bank = START + sum((c["payout"] or 0) - c["stake"] for c in settled)
@@ -457,7 +458,7 @@ def decide(db, now: Optional[datetime] = None, sport: Optional[str] = None) -> i
         if p * price - 1 >= EXPRESS_EV:
             s = stake_for(p, price, free, st["bank"], cap=ex.express_stake_cap(2))
             if s:
-                _place(db, pair, s, "express")
+                _place(db, pair, s, "sgp")
                 free -= s
                 n += 1
     # кросс-матч экспресс: rest — уже одна лучшая нога на матч (независимы)
@@ -488,7 +489,8 @@ def decide(db, now: Optional[datetime] = None, sport: Optional[str] = None) -> i
 # ------------------------------------------------------------------ премиум
 def premium_state(db) -> dict:
     """Отдельный счёт премиум-контура (ноги от 80%, сумма — ¼ Келли)."""
-    cs = db.execute("SELECT * FROM coupons WHERE source='bank' AND note='premium'").fetchall()
+    cs = db.execute("SELECT * FROM coupons WHERE source='bank' "
+                    "AND note IN ('premium','premium_sgp')").fetchall()
     settled = [c for c in cs if c["result"] is not None]
     pending = [c for c in cs if c["result"] is None]
     bank = PREMIUM_START + sum((c["payout"] or 0) - c["stake"] for c in settled)
@@ -499,7 +501,8 @@ def premium_state(db) -> dict:
 def _premium_bet_exists(db, home: str, away: str, day: str) -> bool:
     return db.execute(
         "SELECT 1 FROM picks p JOIN coupons c ON c.id = p.coupon_id "
-        "WHERE c.note='premium' AND p.home=? AND p.away=? AND substr(p.kickoff,1,10)=?",
+        "WHERE c.note IN ('premium','premium_sgp') AND p.home=? AND p.away=? "
+        "AND substr(p.kickoff,1,10)=?",
         (home, away, day)).fetchone() is not None
 
 
@@ -530,24 +533,70 @@ def premium_decide(db, now: Optional[datetime] = None) -> int:
         if k not in best or c["padj"] > best[k]["padj"]:
             best[k] = c
     legs = sorted(best.values(), key=lambda c: -c["padj"])[:2]
-    if not legs:
+    n = 0
+    if legs:
+        if len(legs) == 2:
+            try:
+                p = _combo_prob(db, legs)   # разные матчи — произведение; same-game — только joint
+            except ValueError:
+                p = 0.0                     # НБА/same-game без joint — комбо запрещено, будет одинар
+            price = round(legs[0]["price"] * legs[1]["price"], 3)
+            if p * price - 1 >= 0:
+                from . import express as ex
+                s = stake_for(p, price, st["free"], st["bank"], cap=ex.express_stake_cap(2))
+                if s:
+                    _place(db, legs, s, "premium")
+                    n += 1
+        if not n:
+            s = stake_for(legs[0]["padj"], legs[0]["price"], st["free"], st["bank"])
+            if s:
+                _place(db, [legs[0]], s, "premium")
+                n += 1
+    # отдельная группа: same-game двойник с joint (матчи, не занятые премиумом выше)
+    n += _premium_sgp(db, rows)
+    return n
+
+
+def _premium_sgp(db, rows: List[dict]) -> int:
+    """Отдельная группа премиума — same-game комбо с joint из матрицы счёта.
+    Ноги ≥ 80% по цене не ниже честной, вратари подтверждены; НБА и пары без
+    joint запрещены (_combo_prob). Ранжирование — по joint: самое проходимое.
+    Одна ставка на матч: матчи, где уже есть премиум-ставка, пропускаются."""
+    from . import express as ex
+    from .value import min_price
+    st = premium_state(db)
+    if st["free"] < MIN_STAKE:
         return 0
-    if len(legs) == 2:
+    by_match: Dict[tuple, Dict[str, dict]] = {}
+    for c in rows:
+        if c["price"] < min_price(c["padj"]):
+            continue
+        if (c.get("sport") or "football") == "hockey" and not goalies_ok(c):
+            continue
+        if _premium_bet_exists(db, c["home"], c["away"], c["day"]):
+            continue
+        m = by_match.setdefault((c["day"], c["home"], c["away"]), {})
+        if c["bet"] not in m or c["price"] > m[c["bet"]]["price"]:
+            m[c["bet"]] = c
+    pairs = []
+    for ls in by_match.values():
+        legs = sorted(ls.values(), key=lambda c: -c["padj"])[:2]
+        if len(legs) < 2:
+            continue
         try:
-            p = _combo_prob(db, legs)   # разные матчи — произведение; same-game — только joint
+            p = _combo_prob(db, legs)
         except ValueError:
-            p = 0.0                     # НБА/same-game без joint — комбо запрещено, будет одинар
+            continue
         price = round(legs[0]["price"] * legs[1]["price"], 3)
         if p * price - 1 >= 0:
-            from . import express as ex
-            s = stake_for(p, price, st["free"], st["bank"], cap=ex.express_stake_cap(2))
-            if s:
-                _place(db, legs, s, "premium")
-                return 1
-    s = stake_for(legs[0]["padj"], legs[0]["price"], st["free"], st["bank"])
+            pairs.append((p, price, legs))
+    if not pairs:
+        return 0
+    p, price, legs = max(pairs, key=lambda x: x[0])   # самое проходимое комбо
+    s = stake_for(p, price, st["free"], st["bank"], cap=ex.express_stake_cap(2))
     if not s:
         return 0
-    _place(db, [legs[0]], s, "premium")
+    _place(db, legs, s, "premium_sgp")
     return 1
 
 
@@ -572,7 +621,8 @@ def render(db, now: Optional[datetime] = None) -> str:
     if settled:
         out.append(f"Рассчитано {len(settled)}: зашло {len(won)}, поставлено {staked:.0f}₽, "
                    f"вернулось {ret:.0f}₽, ROI {(ret - staked) / staked * 100:+.1f}%")
-        for kind, name in (("single", "одинары"), ("express", "экспрессы")):
+        for kind, name in (("single", "одинары"), ("express", "экспрессы"),
+                           ("sgp", "same-game (joint)")):
             ks = [c for c in settled if c["note"] == kind]
             if ks:
                 s = sum(c["stake"] for c in ks)

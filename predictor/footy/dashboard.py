@@ -209,7 +209,7 @@ def _premium_board(db) -> dict:
     from . import roles, vbank
     from .value import min_price
     now = datetime.now(timezone.utc)
-    empty = {"candidate": None, "windows": [], "anti": []}
+    empty = {"candidate": None, "windows": [], "anti": [], "sgp": []}
     try:
         rows = [dict(r) for r in db.execute(
             "SELECT * FROM vbank_cands WHERE kickoff > ? AND price IS NOT NULL "
@@ -306,10 +306,19 @@ def _premium_board(db) -> dict:
         legs = sorted(m["legs"], key=lambda l: -l["prob"])[:3]
         top = next((l for l in legs if l["premium"]), legs[0])
         team, _ = leg_team({"bet": top["bet"], "home": m["home"], "away": m["away"]})
+        # отдельная группа: same-game пара премиум-ног с записанным joint
+        sgp = None
+        prem = sorted((l for l in m["legs"] if l["premium"]), key=lambda l: -l["prob"])[:2]
+        if len(prem) == 2:
+            jp = vbank._joint_prob(db, m["start"][:10], m["home"], m["away"],
+                                   prem[0]["bet"], prem[1]["bet"])
+            if jp:
+                odds = round(prem[0]["price"] * prem[1]["price"], 3)
+                sgp = {"legs": prem, "joint": jp, "odds": odds, "ev": jp * odds - 1}
         windows.append({"home": m["home"], "away": m["away"], "start": m["start"],
                         "sport": m["sport"],
                         "window_open": (st - timedelta(minutes=vbank.PREMIUM_T[1])).isoformat(),
-                        "legs": legs, "combo": combo(m, team)})
+                        "legs": legs, "combo": combo(m, team), "sgp": sgp})
     cand = next((w for w in windows if any(l["premium"] for l in w["legs"])), None)
     candidate = None
     if cand:
@@ -320,7 +329,9 @@ def _premium_board(db) -> dict:
         for a in m["anti"]:
             if a not in anti:
                 anti.append(a)
-    return {"candidate": candidate, "windows": windows, "anti": anti[:15]}
+    return {"candidate": candidate, "windows": windows, "anti": anti[:15],
+            "sgp": [{"home": w["home"], "away": w["away"], "start": w["start"], **w["sgp"]}
+                    for w in windows if w["sgp"]]}
 
 
 def _premium(db_path) -> dict:
@@ -338,10 +349,13 @@ def _premium(db_path) -> dict:
         legs = [dict(r) for r in db.execute(
             "SELECT home, away, bet, price, prob FROM picks WHERE coupon_id=?", (c["id"],))]
         hist.append({"legs": legs, "price": c["price"], "stake": c["stake"],
-                     "result": c["result"], "pnl": (c["payout"] or 0) - c["stake"]})
+                     "result": c["result"], "pnl": (c["payout"] or 0) - c["stake"],
+                     "kind": c["note"]})
     return {"bank": st["bank"], "start": vbank.PREMIUM_START,
             "min_p": vbank.PREMIUM_MIN_P, "stake_rule": "¼ Келли · макс 5% банка",
             "settled": len(settled), "pending": len(st["pending"]),
+            "sgp_n": sum(1 for c in st["settled"] + st["pending"]
+                         if c["note"] == "premium_sgp"),
             "w": won, "l": lost, "turnover": staked, "pnl": pnl,
             "roi": pnl / staked if staked else None, "history": hist}
 
@@ -354,7 +368,7 @@ def _markets_vb(db) -> dict:
     legs = [dict(r) for r in db.execute(
         "SELECT p.*, c.stake AS c_stake, c.note AS c_kind FROM picks p "
         "JOIN coupons c ON c.id = p.coupon_id "
-        "WHERE p.source IN ('sandbox','bank') AND c.note != 'premium' "
+        "WHERE p.source IN ('sandbox','bank') AND c.note NOT IN ('premium','premium_sgp') "
         "AND p.result IS NOT NULL AND p.price IS NOT NULL "
         "AND p.grp != ''").fetchall()]
     closed = [l for l in legs if l["result"] >= 0]     # −1 = не рассчитано → «аннулировано»
@@ -378,15 +392,16 @@ def _markets_vb(db) -> dict:
             a["stake"] += stake
 
     for l in legs:
-        multi = l["c_kind"] in ("express",) or (
+        multi = l["c_kind"] in ("express", "sgp") or (
             l["c_stake"] is not None and l["stake"] is None)
         if multi:
             continue        # экспрессы — после циклом по купонам
         bucket(l["grp"], l, l["stake"] or 0)
     # экспрессы целиком, одной строкой «экспресс»
     exps = [dict(r) for r in db.execute(
-        "SELECT p.*, c.stake AS c_stake FROM picks p JOIN coupons c ON c.id = p.coupon_id "
-        "WHERE p.source IN ('sandbox','bank') AND c.note != 'premium' "
+        "SELECT p.*, c.stake AS c_stake, c.note AS c_kind FROM picks p "
+        "JOIN coupons c ON c.id = p.coupon_id "
+        "WHERE p.source IN ('sandbox','bank') AND c.note NOT IN ('premium','premium_sgp') "
         "AND p.result IS NOT NULL AND p.grp != '' "
         "AND p.coupon_id IN (SELECT coupon_id FROM picks WHERE source IN ('sandbox','bank') "
         "GROUP BY coupon_id HAVING COUNT(*) > 1)").fetchall()]
@@ -402,7 +417,8 @@ def _markets_vb(db) -> dict:
             (min(l["result"] for l in ls) if any(l["result"] < 1 for l in ls) else 1.0)
         pseudo = {"result": res, "price": round(price, 3),
                   "prob": None}
-        bucket("экспресс", pseudo, stake if res >= 0 else 0)
+        name = "same-game (joint)" if ls[0].get("c_kind") == "sgp" else "экспресс"
+        bucket(name, pseudo, stake if res >= 0 else 0)
     rows = []
     for name, a in agg.items():
         decided = a["w"] + a["l"]
@@ -420,7 +436,7 @@ def open_bets(db) -> List[dict]:
     rows = [dict(r) for r in db.execute(
         "SELECT p.sport, p.home, p.away, p.kickoff, p.bet, p.price, p.prob, p.stake, "
         "p.source, c.note AS kind FROM picks p JOIN coupons c ON c.id = p.coupon_id "
-        "WHERE p.source IN ('sandbox','bank') AND c.note != 'premium' "
+        "WHERE p.source IN ('sandbox','bank') AND c.note NOT IN ('premium','premium_sgp') "
         "AND p.result IS NULL ORDER BY p.kickoff").fetchall()]
     return rows
 

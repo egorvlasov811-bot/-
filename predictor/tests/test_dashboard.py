@@ -110,7 +110,18 @@ def test_premium_board_three_columns(tmp_path):
     assert "стоп-команда Washington Wizards" in anti
     # пустая база — блок пуст, не падает
     empty = dashboard._premium_board(vbank.connect(str(tmp_path / "e.db")))
-    assert empty == {"candidate": None, "windows": [], "anti": []}
+    assert empty == {"candidate": None, "windows": [], "anti": [], "sgp": []}
+    # отдельная группа same-game с joint: пара премиум-ног матча H–A
+    day2 = (now + timedelta(hours=2)).date().isoformat()
+    vbank._store_joint(db, day2, "H", "A", "Победа H (с ОТ)",
+                       "H не проиграет (осн. время)", 0.78)
+    db.commit()
+    b2 = dashboard._premium_board(db)
+    assert b2["sgp"] and b2["sgp"][0]["home"] == "H"
+    s = b2["sgp"][0]
+    assert abs(s["joint"] - 0.78) < 1e-9 and abs(s["odds"] - 1.15 * 1.30) < 0.01
+    assert abs(s["ev"] - (0.78 * 1.495 - 1)) < 1e-6
+    assert b2["windows"][0]["sgp"] is not None
     d = dashboard.collect(str(tmp_path / "pb.db"))
     assert "premium_board" in d and d["premium_board"]["candidate"]
 

@@ -259,6 +259,15 @@ function renderBoard(pb) {
     ${c.combo ? `<div class="cand-combo">🔗 ${c.combo}</div>` : ""}
     <div class="muted" style="margin-top:8px">окно сверки T-60…T-10 · ${hhmm(c.window_open)} МСК · <span class="rel" data-open="${c.window_open}"></span></div>`
     : `<div class="muted">премиум-кандидатов сейчас нет: нужны ноги от 80% по цене не ниже честной в окне T-60…T-10</div>`);
+  const sgp = pb.sgp || [];
+  C.innerHTML += `<h3 style="margin-top:14px">💎 Same-game с joint <span class="desc">отдельная группа</span></h3>` +
+    (sgp.length ? sgp.map(s => `
+      <div class="win">
+        <b>${s.home} 🏠 – ${s.away}</b> <span class="muted">${hhmm(s.start)} МСК</span>
+        ${s.legs.map(l => `<div class="leg">▸ ${l.bet} – ${num(l.price)} · ${(l.prob*100).toFixed(0)}%</div>`).join("")}
+        <div class="leg">🔗 joint ${(s.joint*100).toFixed(0)}% × ${num(s.odds)} · EV ${(s.ev*100).toFixed(1)}%${s.ev >= 0 ? '<span class="badge prem">💎 премиум</span>' : ""}</div>
+      </div>`).join("")
+     : `<div class="muted">нет пар с joint — появятся после разборов НХЛ/футбола (НБА same-game запрещён)</div>`);
   const ws = pb.windows || [];
   W.innerHTML = `<h3>👀 Превью ближайших окон <span class="desc">не слоты</span></h3>` +
     (ws.length ? ws.map(w => `

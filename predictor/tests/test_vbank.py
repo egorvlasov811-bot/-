@@ -270,7 +270,7 @@ def test_same_game_double_uses_joint(tmp_path):
     assert vbank.decide(db, SG_NOW) == 0               # без joint same-game запрещён
     vbank._store_joint(db, "2026-12-16", "H", "A", "П1", "ТБ 5.5", 0.45)
     assert vbank.decide(db, SG_NOW) == 1
-    c = db.execute("SELECT stake, price FROM coupons WHERE note='express'").fetchone()
+    c = db.execute("SELECT stake, price FROM coupons WHERE note='sgp'").fetchone()
     assert abs(c["price"] - 1.55 * 1.62) < 0.01
     # ¼ Келли по joint: (0.45·2.511−1)/(2.511−1)·0.25·10000 ≈ 215 → потолок 0.5% = 50
     assert c["stake"] == 50.0
@@ -299,10 +299,60 @@ def test_decide_groups_by_match_not_day(tmp_path):
     vbank._store_joint(db, "2026-12-16", "H1", "A1", "П1", "ТБ 5.5", 0.45)
     vbank._store_joint(db, "2026-12-16", "H2", "A2", "П1", "ТБ 5.5", 0.44)
     assert vbank.decide(db, SG_NOW) == 2               # по двойнику на матч
-    for cid, in db.execute("SELECT id FROM coupons WHERE note='express'").fetchall():
+    for cid, in db.execute("SELECT id FROM coupons WHERE note='sgp'").fetchall():
         hs = {r["home"] for r in db.execute(
             "SELECT home FROM picks WHERE coupon_id=?", (cid,))}
         assert len(hs) == 1                            # ноги одного матча
+
+
+def _pcand_bet(db, home, away, bet, padj, price, sport="hockey", day="2026-12-16"):
+    import json as j
+    db.execute("INSERT INTO vbank_cands (day, kickoff, competition, home, away, bet, grp, "
+               "sport, prob, padj, price, book, ev, ref, ts) VALUES (?,?,?,?,?,?,?,?,?,?,?,"
+               "'pari', ?, ?, '2026-12-15T00:00:00+00:00')",
+               (day, day + "T20:00:00Z", sport.upper(), home, away, bet, "team",
+                sport, padj, padj, price, padj * price - 1,
+                j.dumps({"k": "us", "conf": True})))
+    db.commit()
+
+
+def test_premium_same_game_separate_group(tmp_path):
+    """Премиум same-game с joint — отдельная группа (note='premium_sgp'):
+    кросс-матч двойник не мешает, счёт премиума общий, банк группы не видит."""
+    from footy import vbank
+    db = vbank.connect(str(tmp_path / "ps.db"))
+    now = datetime(2026, 12, 16, 19, 20, tzinfo=timezone.utc)   # T-40 — в окне
+    _pcand_bet(db, "H1", "A1", "П1", 0.88, 1.25)
+    _pcand_bet(db, "H2", "A2", "П1", 0.86, 1.28)
+    _pcand_bet(db, "H3", "A3", "П1", 0.81, 1.30)
+    _pcand_bet(db, "H3", "A3", "ТБ 5.5", 0.80, 1.32)
+    vbank._store_joint(db, "2026-12-16", "H3", "A3", "П1", "ТБ 5.5", 0.72)
+    assert vbank.premium_decide(db, now) == 2
+    notes = sorted(r["note"] for r in db.execute("SELECT note FROM coupons"))
+    assert notes == ["premium", "premium_sgp"]
+    sgp = db.execute("SELECT stake, price FROM coupons WHERE note='premium_sgp'").fetchone()
+    assert sgp["stake"] == 50.0                        # потолок 0.5% премиум-счёта
+    assert abs(sgp["price"] - 1.30 * 1.32) < 0.01
+    assert len(vbank.premium_state(db)["pending"]) == 2
+    assert vbank.state(db)["pending"] == []            # банк премиум-группы не видит
+    assert vbank.premium_decide(db, now) == 0          # один матч — одна премиум-ставка
+
+
+def test_premium_sgp_nba_and_missing_joint_forbidden(tmp_path):
+    from footy import vbank
+    db = vbank.connect(str(tmp_path / "pn.db"))
+    _pcand_bet(db, "H", "A", "П1", 0.85, 1.25, sport="basketball")
+    _pcand_bet(db, "H", "A", "ТБ 200.5", 0.82, 1.30, sport="basketball")
+    rows = [dict(r) for r in db.execute("SELECT * FROM vbank_cands")]
+    assert vbank._premium_sgp(db, rows) == 0           # НБА same-game запрещён
+    db.execute("DELETE FROM vbank_cands")
+    _pcand_bet(db, "H", "A", "П1", 0.85, 1.25)
+    _pcand_bet(db, "H", "A", "ТБ 5.5", 0.82, 1.30)
+    rows = [dict(r) for r in db.execute("SELECT * FROM vbank_cands")]
+    assert vbank._premium_sgp(db, rows) == 0           # НХЛ без joint — тоже запрещён
+    vbank._store_joint(db, "2026-12-16", "H", "A", "П1", "ТБ 5.5", 0.72)
+    assert vbank._premium_sgp(db, rows) == 1           # с joint — ставится
+    assert db.execute("SELECT note FROM coupons").fetchone()["note"] == "premium_sgp"
 
 
 def test_record_us_stores_joints(tmp_path, monkeypatch):
