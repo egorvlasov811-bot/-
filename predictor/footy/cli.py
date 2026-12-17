@@ -416,37 +416,57 @@ def cmd_clv_report(args: argparse.Namespace) -> int:
 
 
 def cmd_snapshot_all(args: argparse.Namespace) -> int:
-    """Плановые снимки линий всех видов спорта (launchd ai.footy.line-snapshot,
-    15:00/00:00 МСК). NHL/NBA — The Odds API (~3 кредита на вид спорта),
-    футбол — бесплатный football-data. Кэш обходится только если задан
-    FOOTY_ODDS_CACHE_TTL=0 (так настроен агент); ручной клик «обновить линию»
-    работает отдельно через /api/refresh-line."""
+    """Плановые снимки линий (фикс-агент 19:00 МСК + динамик за 1–3 ч до матча).
+    NHL/NBA — The Odds API (~3 кредита на вид спорта), футбол — бесплатный
+    football-data. Кэш обходится только если задан FOOTY_ODDS_CACHE_TTL=0
+    (так настроены агенты); ручной клик «обновить линию» работает отдельно
+    через /api/refresh-line."""
     _load_dotenv()
     from datetime import datetime, timedelta, timezone
     from .service import FootyService
     from . import journal
+    sports = {s.strip() for s in args.sport.split(",")}
+    unknown = sports - {"all", "nhl", "nba", "football"}
+    if unknown:
+        print(f"неизвестный вид спорта: {', '.join(sorted(unknown))} "
+              "(all | nhl | nba | football, можно список через запятую)")
+        return 2
+    if "all" in sports:
+        sports = {"nhl", "nba", "football"}
     msk = timezone(timedelta(hours=3))
     stamp = datetime.now(msk).strftime("%F %T МСК")
     fs = FootyService()
     counts = {}
-    if args.sport in ("all", "nhl"):
+    if "nhl" in sports:
         from . import hockey_journal as hj
         from .hockey_service import HockeyService
         svc = HockeyService()
         svc.odds_provider = fs.odds_provider
         counts["nhl"] = hj.snapshot_all(svc, hj.connect(args.db), hours=args.window)
-    if args.sport in ("all", "nba"):
+    if "nba" in sports:
         from . import basketball_journal as bj
         from .basketball_service import BasketballService
         svc = BasketballService()
         svc.odds_provider = fs.odds_provider
         counts["nba"] = bj.snapshot_all(svc, bj.connect(args.db), hours=args.window)
-    if args.sport in ("all", "football"):
+    if "football" in sports:
         db = journal.connect(args.db or journal.DEFAULT_DB)
         counts["football"] = journal.record(fs, db, journal.DEFAULT_COMPS,
                                             window_hours=args.window)
         journal.update_results(fs, db)
     print(f"[{stamp}] снимки: " + ", ".join(f"{k}={v}" for k, v in counts.items()))
+    return 0
+
+
+def cmd_snapshot_scheduler(args: argparse.Namespace) -> int:
+    """Динамический снимок: snapshot-all только при матчах NHL/NBA через 1–3 ч."""
+    _load_dotenv()
+    from . import snapshot_scheduler as ss
+    rep = ss.run(db_path=args.db)
+    if not rep["ran"]:
+        print("матчей NHL/NBA в окне 1–3 ч нет — снимок не нужен (0 кредитов)")
+    else:
+        print(f"snapshot-all: код {rep['code']}, матчей в окне: {len(rep['matches'])}")
     return 0
 
 
@@ -1409,12 +1429,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("snapshot-all", parents=[common],
                         help="плановые снимки линий NHL/NBA/футбола "
-                             "(агент ai.footy.line-snapshot, 15:00/00:00 МСК)")
-    sp.add_argument("--sport", choices=["all", "nhl", "nba", "football"], default="all")
+                             "(фикс 19:00 МСК + динамик за 1–3 ч до матча)")
+    sp.add_argument("--sport", default="all",
+                    help="all | nhl | nba | football; можно список: nhl,nba")
     sp.add_argument("--window", type=float, default=36.0,
                     help="снимать матчи, начинающиеся в ближайшие N часов")
     sp.add_argument("--db", default=None)
     sp.set_defaults(func=cmd_snapshot_all)
+
+    sp = sub.add_parser("snapshot-scheduler", parents=[common],
+                        help="динамический снимок: snapshot-all --sport nhl,nba "
+                             "--window 3, только если есть матчи через 1–3 ч")
+    sp.add_argument("--db", default=None)
+    sp.set_defaults(func=cmd_snapshot_scheduler)
 
     sp = sub.add_parser("evening-settle", parents=[common],
                         help="вечерний settle-прогон: grade советов, расчёт "

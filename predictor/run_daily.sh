@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Ежедневный прогон НХЛ/НБА: ТОЛЬКО бесплатные итоги (ESPN/NHL API).
-# Снимки линий (The Odds API, кредиты) — отдельный агент ai.footy.line-snapshot
-# строго в 15:00 и 00:00 МСК; здесь их нет, чтобы не тратить кредиты дважды.
+# Снимки линий (The Odds API, кредиты) — отдельные агенты: фикс 19:00 МСК
+# (ai.footy.line-snapshot-fixed) + динамик каждый час за 1–3 ч до матча
+# (ai.footy.line-snapshot-dynamic); здесь их нет, чтобы не тратить кредиты дважды.
 set -uo pipefail
 cd "$(dirname "$0")"
 mkdir -p logs

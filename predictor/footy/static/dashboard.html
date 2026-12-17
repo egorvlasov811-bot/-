@@ -97,7 +97,7 @@
 <h1>🏀🏒⚽ footy — дашборд</h1>
 <div class="muted" id="stamp"></div>
 <p style="margin:8px 0 0"><button onclick="load()">Обновить</button>
-<button onclick="refreshLine(this)" title="ближайшие 12 ч · только ML/тоталы/форы · полный снимок — по расписанию 15:00/00:00 МСК">🔄 Обновить линию</button>
+<button onclick="refreshLine(this)" title="ближайшие 12 ч · только ML/тоталы/форы · полный снимок — 19:00 МСК + за 1–3 ч до матча">🔄 Обновить линию</button>
 <span class="muted">метрики считаются при открытии · данные — локальный footy.db</span>
 <span class="muted" id="refresh-status"></span></p>
 
@@ -315,7 +315,7 @@ function renderBoard(pb) {
           w.extra.legs.map(x => `<div class="leg">${sportIcon(w.sport)} ${x.label} · честный ${num(x.fair_pinnacle)} · Пари ${bk(x.pari)} / Фонбет ${bk(x.fonbet)} / Марафон ${bk(x.marathon)} → лучш. ${num(x.best_price)} (${RU_BOOK[x.best_book] || "—"}) · <span class="${cls(x.ev)}">EV ${(x.ev*100).toFixed(1)}%</span></div>`).join("") : ""}
         ${((w.extra || {}).exotic || []).map(x => `<div class="leg muted">${sportIcon(w.sport)} ${x.label} – ${num(x.price)} <span class="badge shadow">экзотика/низкий лимит</span></div>`).join("")}
       </div>`).join("")
-     : `<div class="muted">ближайших окон нет — снимки создадут прогоны 15:00/00:00 МСК</div>`);
+     : `<div class="muted">ближайших окон нет — снимки создадут плановые прогоны (19:00 МСК + за 1–3 ч до матча)</div>`);
   const anti = pb.anti || [];
   A.innerHTML = `<h3>🚫 Антилист</h3>` +
     (anti.length ? anti.map(a => `<div class="anti-item">❌ ${a}</div>`).join("")
@@ -444,7 +444,7 @@ function render(d) {
   const S = d.selections || [];
   document.getElementById("selections").innerHTML = err(S) ||
     (S.length ? S.map(selCard).join("") :
-      "<span class='muted'>нет данных — прогоны 15:00/00:00 МСК создадут снимки</span>");
+      "<span class='muted'>нет данных — плановые снимки (19:00 МСК + за 1–3 ч до матча) создадут их</span>");
   // открытые билеты
   const O = d.open_bets || [];
   document.getElementById("openbets").innerHTML = err(O) ||
