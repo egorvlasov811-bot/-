@@ -184,6 +184,11 @@ def collect(v, sport: str, provider, event_id: str, db=None,
                         "label": _label(market, side, point, g.home, g.away),
                         "fair": round(fair, 4), "ru": ru, "ev": ev,
                         "prices": prices, "best_book": best_book})
+    try:   # rolling-форма по периодам + гейты: отдельная модельная оценка,
+        from . import rolling_form   # fair/Shin и основной EV не трогаем
+        rolling_form.annotate(out, db, g.home, g.away)
+    except Exception as e:
+        print(f"rolling: {e}")
     db.commit()
     out.sort(key=lambda r: -(r["ev"] if r["ev"] is not None else -9))
     return out

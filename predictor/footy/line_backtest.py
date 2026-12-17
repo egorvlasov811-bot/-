@@ -37,55 +37,68 @@ def _outcome(sport, market, side, point, r):
 
 
 def period_team_stats(db, days: int = 30, now: Optional[datetime] = None) -> list:
-    """Периодные ИТБ (extra_lines: team_totals_p1/p2, over, точка ≥0.5) против
-    факта — голы по командам и периодам из nhl_results. 4 когорты:
-    хозяева/гости × 1-й/2-й период. model=mean(fair), market=mean(1/ru),
-    fact=winrate по сыгранным. game_id extra_lines — id The Odds API, матч
-    ищем в nhl_snapshots по названиям и времени старта (±3 ч)."""
+    """Периодные рынки (extra_lines) против факта — голы по командам и
+    периодам из nhl_results. Когорты: ИТБ хозяева/гости × p1/p2 (точка ≥0.5),
+    «ИТБ 0.5 p1» (обе команды, точка 0.5) и «Ф0 p1» (spreads_p1, точка 0).
+    model=mean(fair), market=mean(1/ru), fact=winrate по сыгранным.
+    game_id extra_lines — id The Odds API, матч ищем в nhl_snapshots по
+    названиям и времени старта (±3 ч)."""
     from . import teams
     now = now or datetime.now(timezone.utc)
     since = (now - timedelta(days=days)).isoformat(timespec="seconds")
     try:
         rows = db.execute(
             "SELECT * FROM extra_lines WHERE sport='hockey' AND "
-            "market IN ('team_totals_p1','team_totals_p2') AND side LIKE '%_over' "
+            "market IN ('team_totals_p1','team_totals_p2','spreads_p1') "
             "AND taken_at >= ?", (since,)).fetchall()
         snaps = db.execute("SELECT game_id, home, away, start FROM nhl_snapshots").fetchall()
         results = {r["game_id"]: dict(r) for r in db.execute("SELECT * FROM nhl_results")}
     except sqlite3.OperationalError:
         return []
-    cohorts = {(p, t): {"n": 0, "decided": 0, "won": 0, "fair": [], "impl": []}
-               for p in ("1", "2") for t in ("team1", "team2")}
+    keys = [("1", "team1"), ("1", "team2"), ("2", "team1"), ("2", "team2"),
+            ("05", "1"), ("f0", "1")]
+    cohorts = {k: {"n": 0, "decided": 0, "won": 0, "fair": [], "impl": []}
+               for k in keys}
     for r in rows:
         try:
-            if float(r["point"]) < 0.5:
-                continue
+            point = float(r["point"])
             ko = _parse(r["start"])
         except (TypeError, ValueError):
+            continue
+        market, side = r["market"], r["side"]
+        targets = []
+        if market.startswith("team_totals") and side.endswith("_over") and point >= 0.5:
+            targets.append((market[-1], side.split("_", 1)[0]))
+            if market == "team_totals_p1" and point == 0.5:
+                targets.append(("05", "1"))
+        elif market == "spreads_p1" and point == 0:
+            targets.append(("f0", "1"))
+        if not targets:
             continue
         cands = {(s["home"], s["away"]): s for s in snaps
                  if abs((_parse(s["start"]) - ko).total_seconds()) <= 3 * 3600}
         g = teams.match_pair(r["home"], r["away"], cands)
         if g is None:
             continue
-        c = cohorts[(r["market"][-1], r["side"].split("_", 1)[0])]
-        c["n"] += 1
-        if r["fair"]:
-            c["fair"].append(r["fair"])
-        if r["ru"]:
-            c["impl"].append(1 / r["ru"])
         res = results.get(g["game_id"])
-        if res:
-            o = _outcome("nhl", r["market"], r["side"], r["point"], res)
+        o = _outcome("nhl", market, side, r["point"], res) if res else None
+        for key in targets:
+            c = cohorts[key]
+            c["n"] += 1
+            if r["fair"]:
+                c["fair"].append(r["fair"])
+            if r["ru"]:
+                c["impl"].append(1 / r["ru"])
             if o in (1, -1):
                 c["decided"] += 1
                 c["won"] += 1 if o == 1 else 0
     labels = {("1", "team1"): "ИТБ хозяев 1-й период",
               ("1", "team2"): "ИТБ гостей 1-й период",
               ("2", "team1"): "ИТБ хозяев 2-й период",
-              ("2", "team2"): "ИТБ гостей 2-й период"}
+              ("2", "team2"): "ИТБ гостей 2-й период",
+              ("05", "1"): "ИТБ 0.5 p1", ("f0", "1"): "Ф0 p1"}
     out = []
-    for key in (("1", "team1"), ("1", "team2"), ("2", "team1"), ("2", "team2")):
+    for key in keys:
         c = cohorts[key]
         mean = lambda xs: sum(xs) / len(xs) if xs else None
         out.append({"label": labels[key], "n": c["n"], "decided": c["decided"],

@@ -300,9 +300,14 @@ def record_us(sport: str, v, db=None) -> int:
         if sport == "basketball" and leg["market"] != "team_totals":
             continue
         grp = picks.group_of(leg["label"])
-        pa = adjust(p, grp, seg, sport)
+        from . import rolling_form
+        try:   # периодные ноги: модельная оценка из rolling-окна + гейты
+            est = rolling_form.leg_estimate(db, leg, g.home, g.away)
+        except Exception:
+            est = None
+        pa = adjust(est["adj"] if est else p, grp, seg, sport)
         refd = {"k": "extra", "sp": sport, "market": leg["market"],
-                "side": leg["side"], "point": leg["point"]}
+                "side": leg["side"], "point": leg["point"], "rolling": est}
         _upsert_cand(db, (g.start[:10], g.start, sport.upper(), g.home, g.away,
                           leg["label"], grp, sport, p, pa, price,
                           leg.get("best_book") or "pari", pa * price - 1,
@@ -329,7 +334,7 @@ def _extra_legs(db, home: str, away: str) -> List[dict]:
     from . import extra_markets
     try:
         rows = db.execute(
-            "SELECT market, side, point, fair, ru, best_book FROM extra_lines "
+            "SELECT market, side, point, fair, ru, best_book, start FROM extra_lines "
             "WHERE home=? AND away=? AND ru IS NOT NULL AND fair IS NOT NULL "
             "ORDER BY taken_at DESC", (home, away)).fetchall()
     except sqlite3.OperationalError:
@@ -343,7 +348,8 @@ def _extra_legs(db, home: str, away: str) -> List[dict]:
         out.append({"market": r["market"], "side": r["side"], "point": r["point"],
                     "label": extra_markets._label(r["market"], r["side"], r["point"],
                                                   home, away),
-                    "fair": r["fair"], "ru": r["ru"], "best_book": r["best_book"]})
+                    "fair": r["fair"], "ru": r["ru"], "best_book": r["best_book"],
+                    "start": r["start"]})
     return out
 
 

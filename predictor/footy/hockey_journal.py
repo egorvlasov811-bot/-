@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import math
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
 CLOSE_HOURS = 3.0
@@ -152,6 +152,35 @@ def _parse(ts: str) -> datetime:
     return datetime.fromisoformat(ts.replace("Z", "+00:00"))
 
 
+def backfill_period_goals(db: sqlite3.Connection, data=None) -> int:
+    """Бэкфилл голов по командам в периодах (hp1/ap1/…) для уже записанных
+    итогов: бесплатные сводки NHL API по дням матчей (0 кредитов)."""
+    from .data.nhl import NhlData
+    data = data or NhlData()
+    rows = db.execute(
+        "SELECT r.game_id, s.start FROM nhl_results r "
+        "JOIN (SELECT game_id, MAX(start) AS start FROM nhl_snapshots GROUP BY game_id) s "
+        "ON s.game_id = r.game_id WHERE r.hp1 IS NULL").fetchall()
+    by_day: dict = {}
+    for r in rows:
+        by_day.setdefault(r["start"][:10], {})[r["game_id"]] = True
+    done = 0
+    for day, ids in sorted(by_day.items()):
+        try:
+            games = data.day(date.fromisoformat(day))
+        except Exception as e:
+            print(f"backfill {day}: {e}")
+            continue
+        for g in games:
+            if g.id in ids and g.team_period_goals:
+                tp = g.team_period_goals
+                db.execute("UPDATE nhl_results SET hp1=?, ap1=?, hp2=?, ap2=?, "
+                           "hp3=?, ap3=? WHERE game_id=?", (*tp, g.id))
+                done += 1
+    db.commit()
+    return done
+
+
 def outcome(market: str, side: str, point: str, hg: int, ag: int,
             last_period: Optional[str], periods: Optional[tuple] = None,
             team_periods: Optional[tuple] = None) -> Optional[int]:
@@ -171,6 +200,16 @@ def outcome(market: str, side: str, point: str, hg: int, ag: int,
             return None
         over = goals > float(point)
         return 1 if over == (ou == "over") else -1
+    if market.startswith("spreads_p"):
+        if not team_periods or len(team_periods) < 6:
+            return None
+        p = int(market.rsplit("_", 1)[1][1:])
+        h, a = team_periods[(p - 1) * 2], team_periods[(p - 1) * 2 + 1]
+        if h is None or a is None:
+            return None
+        diff = h - a if side == "home" else a - h
+        x = diff + float(point)
+        return 1 if x > 0 else 0 if x == 0 else -1
     if market == "ptot":
         p, ou = side.split("_")
         if not periods or len(periods) < 3 or periods[int(p) - 1] is None:

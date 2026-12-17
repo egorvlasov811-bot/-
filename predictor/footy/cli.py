@@ -546,6 +546,20 @@ def cmd_mc(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_combo(args: argparse.Namespace) -> int:
+    """Экспрессы из периодных ног NHL: joint с корреляцией, правила, стейк."""
+    _load_dotenv()
+    if args.sport != "nhl":
+        print("combo пока только --sport nhl (периодные ноги NHL)")
+        return 2
+    from . import combo, hockey_journal as hj
+    db = hj.connect(args.db)
+    rep = combo.build(db, window=args.window, max_legs=args.max_legs)
+    print(json.dumps(rep, ensure_ascii=False, indent=2, default=str) if args.json
+          else combo.render(rep))
+    return 0
+
+
 def cmd_evening_settle(args: argparse.Namespace) -> int:
     """Вечерний settle-прогон: grade советов + расчёт real_bets + needs_manual."""
     _load_dotenv()
@@ -1561,6 +1575,15 @@ def build_parser() -> argparse.ArgumentParser:
                     help="2 луза подряд — пропуск оставшихся ставок дня")
     sp.add_argument("--db", default=None)
     sp.set_defaults(func=cmd_mc)
+
+    sp = sub.add_parser("combo", parents=[common],
+                        help="экспрессы из периодных ног NHL: joint-вероятность "
+                             "с корреляцией, ≤3 ног, стейк 0.5–1% банка")
+    sp.add_argument("--sport", default="nhl", choices=["nhl"])
+    sp.add_argument("--window", type=int, default=8, help="rolling-окно матчей")
+    sp.add_argument("--max-legs", type=int, default=3)
+    sp.add_argument("--db", default=None)
+    sp.set_defaults(func=cmd_combo)
 
     sp = sub.add_parser("evening-settle", parents=[common],
                         help="вечерний settle-прогон: grade советов, расчёт "
