@@ -32,6 +32,8 @@ class _FakePuck:
     def season(self, season):
         return {"connor hellebuyck": {"name": "Connor Hellebuyck", "team": "NJD", "gp": 18},
                 "jake allen": {"name": "Jake Allen", "team": "NJD", "gp": 13},
+                "calvin pickard": {"name": "Calvin Pickard", "team": "NJD", "gp": 2},
+                "sergei bobrovsky": {"name": "Sergei Bobrovsky", "team": "TOR", "gp": 20},
                 "anthony stolarz": {"name": "Anthony Stolarz", "team": "TOR", "gp": 17}}
 
 
@@ -102,25 +104,41 @@ def test_features_shown_and_ev_unchanged(tmp_path):
     assert "Перелёты: нет данных" in text and "Судьи: нет данных" in text
 
 
-def test_goalie_disagree_badge_only_warning(tmp_path):
-    """Расхождение DailyFaceoff × MoneyPuck → жёлтый бейдж, EV не тронут;
-    совпадение источников → бейджа нет."""
-    db = _db(tmp_path)
+def _fill(db, **over):
     entry = {"home": HOME, "away": AWAY, "start": START,
-             "g_home": "Jake Allen", "g_away": "Anthony Stolarz"}
+             "g_home": "Jake Allen", "g_away": "Anthony Stolarz", "confirmed": 0}
+    entry.update(over)
     team_form.fill(db, [entry], now=NOW, nhl=_FakeNhl(_games()), moneypuck=_FakePuck())
-    p = pp.collect_picks(db, now=NOW)[0]
-    gd = p["features"]["goalie_disagree"]
-    assert gd["home"] == "DailyFaceoff: Jake Allen / MoneyPuck: Connor Hellebuyck"
-    assert gd["away"] is None                      # Stolarz = лидер TOR, совпал
-    assert p["ev"] == 0.72 * 1.5 - 1               # предупреждение, не правка EV
-    assert "⚠️ вратари расходятся в источниках" in pp.render([p])
-    # совпадение источников → бейджа нет
-    team_form.fill(db, [{**entry, "g_home": "Connor Hellebuyck"}], now=NOW,
-                   nhl=_FakeNhl(_games()), moneypuck=_FakePuck())
-    p2 = pp.collect_picks(db, now=NOW)[0]
-    assert p2["features"]["goalie_disagree"] is None
-    assert "⚠️ вратари расходятся" not in pp.render([p2])
+    return pp.collect_picks(db, now=NOW)[0]
+
+
+def test_goalie_disagree_top2_denoise(tmp_path):
+    """Топ-2 по gp: platoon/backup → None; не в топ-2 / имя не матчится
+    (fail-open) / gp<5 → бейдж-аномалия; confirmed=1 → None всегда."""
+    db = _db(tmp_path)
+    # DF=Allen в топ-2 NJD (Hellebuyck 18, Allen 13), но не лидер → None;
+    # DF=Stolarz в топ-2 TOR (Bobrovsky 20, Stolarz 17) → None
+    p = _fill(db)
+    assert p["features"]["goalie_disagree"] is None
+    assert p["ev"] == 0.72 * 1.5 - 1               # EV не тронут
+    assert "⚠️" not in pp.render([p]) and "⏳" not in pp.render([p])
+    # DF=роук из AHL, имени нет в MP команды → fail-open, бейдж-аномалия
+    p = _fill(db, g_home="AHL Rookie")
+    gd = p["features"]["goalie_disagree"]["home"]
+    assert gd == ("⚠️ DF ставит AHL Rookie — его нет в топ-2 по gp у MP "
+                  "(проверь: вызов/трейд/травма)")
+    assert p["ev"] == 0.72 * 1.5 - 1
+    assert "⚠️ NJD: DF ставит AHL Rookie" in pp.render([p])
+    # DF=Pickard с gp=2 (<5) — не «реальный» кандидат топ-2 → бейдж
+    p = _fill(db, g_home="Calvin Pickard")
+    assert p["features"]["goalie_disagree"]["home"].startswith("⚠️ DF ставит Calvin Pickard")
+    # confirmed=1 → None независимо от расхождения
+    p = _fill(db, g_home="AHL Rookie", confirmed=1)
+    assert p["features"]["goalie_disagree"] is None
+    assert "⚠️" not in pp.render([p])
+    # совпадение с лидером → None
+    p = _fill(db, g_home="Connor Hellebuyck")
+    assert p["features"]["goalie_disagree"] is None
 
 
 def test_default_sources_crosscheck(tmp_path, monkeypatch):
@@ -133,10 +151,11 @@ def test_default_sources_crosscheck(tmp_path, monkeypatch):
     monkeypatch.setattr(mp_mod, "MoneyPuck", lambda *a, **k: _FakePuck())
     db = _db(tmp_path)
     team_form.fill(db, [{"home": HOME, "away": AWAY, "start": START,
-                         "g_home": "Jake Allen", "g_away": "Anthony Stolarz"}], now=NOW)
+                         "g_home": "AHL Rookie", "g_away": "Anthony Stolarz"}], now=NOW)
     row = team_form.latest(db, HOME, NOW)
     assert row["mp_goalie"] == "Connor Hellebuyck"
-    assert row["goalie_disagree"] == "DailyFaceoff: Jake Allen / MoneyPuck: Connor Hellebuyck"
+    assert row["goalie_disagree"] == ("⚠️ DF ставит AHL Rookie — его нет в топ-2 по gp "
+                                     "у MP (проверь: вызов/трейд/травма)")
 
 
 def test_snapshot_hook_fills_form(tmp_path, monkeypatch):

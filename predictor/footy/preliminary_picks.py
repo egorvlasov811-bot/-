@@ -328,8 +328,9 @@ def render(picks: List[dict], min_ev: Optional[float] = None) -> str:
         gd = f.get("goalie_disagree") or {}
         for side, team in (("home", p["home"]), ("away", p["away"])):
             if gd.get(side):
-                lines.append(f"⚠️ вратари расходятся в источниках "
-                             f"({_abbr(team)}): {gd[side]}")
+                txt = gd[side]
+                icon = "⚠️" if txt.startswith("⚠️") else "⏳"
+                lines.append(f"{icon} {_abbr(team)}: {txt.removeprefix('⚠️ ')}")
         lines.append(f"🔄 B2B: {_f_line(f, 'b2b')}")
         lines.append(f"📊 PDO: {_f_line(f, 'pdo')}")
         lines.append(f"🏒 Броски: {_f_line(f, 'shots')}")

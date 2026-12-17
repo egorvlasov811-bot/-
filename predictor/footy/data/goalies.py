@@ -144,12 +144,28 @@ def mp_starter(puck, team_abbr: str, season: int) -> Optional[str]:
     return max(rows, key=lambda v: v.get("gp") or 0).get("name")
 
 
-def disagree(df_name: Optional[str], mp_name: Optional[str]) -> Optional[str]:
-    """Страховка на расхождение источников: разные вратари на одну команду.
-    Только предупреждение для карточки — подмены имён и правки EV нет."""
-    if not df_name or not mp_name:
+MIN_GP_REAL = 5      # меньше — вратарь не «реальный» кандидат в топ-2 (мусор/вызов)
+TOP_GP = 2
+
+
+def disagree(df_name: Optional[str], mp_name: Optional[str],
+             confirmed: int = 0, roster: Optional[List[dict]] = None) -> Optional[str]:
+    """Денойз расхождения DF × MoneyPuck. Только при confirmed=0 (при 1 DF
+    авторитетен на день). DF-вратарь в топ-2 команды по gp сезона (gp>=5) —
+    platoon/backup, ожидаемое расхождение → None. Не в топ-2 (вызов/трейд/
+    аномалия) или имя не матчится ни на одного MP-вратаря (fail-open) →
+    предупреждение-аномалия. Подмены имён и правки EV нет."""
+    if confirmed or not df_name or not mp_name:
         return None
     from .moneypuck import _norm
     if _norm(df_name) == _norm(mp_name):
         return None
-    return f"DailyFaceoff: {df_name} / MoneyPuck: {mp_name}"
+    if roster is not None:
+        real = sorted((r for r in roster if (r.get("gp") or 0) >= MIN_GP_REAL),
+                      key=lambda r: -(r.get("gp") or 0))[:TOP_GP]
+        if _norm(df_name) in {_norm(r.get("name") or "") for r in real}:
+            return None
+        return (f"⚠️ DF ставит {df_name} — его нет в топ-2 по gp у MP "
+                f"(проверь: вызов/трейд/травма)")
+    return (f"DF прогнозирует {df_name}, сезонный лидер MP {mp_name} — "
+            f"подтвердится за 1–2 ч до матча")

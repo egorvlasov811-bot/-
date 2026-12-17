@@ -420,7 +420,9 @@ def snapshot_all(service, db: sqlite3.Connection, hours: float = 30.0,
                 gh, ga = v.goalies or (None, None)
                 entries.append({"home": g.home, "away": g.away, "start": g.start,
                                 "g_home": gh.name if gh else None,
-                                "g_away": ga.name if ga else None})
+                                "g_away": ga.name if ga else None,
+                                "confirmed": int(bool(gh and ga and
+                                                      gh.confirmed and ga.confirmed))})
         except Exception as e:
             print(f"NHL {g.home} — {g.away}: {e}")
     if entries:

@@ -123,7 +123,13 @@ def fill(db: sqlite3.Connection, entries: List[dict],
             if moneypuck and mp_season is not None and abbr.get(team):
                 from .data.goalies import disagree, mp_starter
                 mp_goalie = mp_starter(moneypuck, abbr[team], mp_season)
-                dis = disagree(goalie, mp_goalie)
+                try:
+                    roster = [v for v in moneypuck.season(mp_season).values()
+                              if v.get("team") == abbr[team]]
+                except Exception:
+                    roster = None
+                dis = disagree(goalie, mp_goalie, confirmed=e.get("confirmed", 0),
+                               roster=roster)
             db.execute(
                 "INSERT OR REPLACE INTO nhl_team_form (team, taken_at, shots_for, "
                 "shots_against, xg, xga, pdo, last5_shots, last5_pdo, last10_pdo, "
