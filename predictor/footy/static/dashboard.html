@@ -97,7 +97,7 @@
 <h1>🏀🏒⚽ footy — дашборд</h1>
 <div class="muted" id="stamp"></div>
 <p style="margin:8px 0 0"><button onclick="load()">Обновить</button>
-<button onclick="refreshLine(this)">🔄 Обновить линию</button>
+<button onclick="refreshLine(this)" title="ближайшие 12 ч · только ML/тоталы/форы · полный снимок — по расписанию 15:00/00:00 МСК">🔄 Обновить линию</button>
 <span class="muted">метрики считаются при открытии · данные — локальный footy.db</span>
 <span class="muted" id="refresh-status"></span></p>
 
@@ -545,7 +545,7 @@ function render(d) {
 async function refreshLine(btn) {
   const st = document.getElementById("refresh-status");
   btn.disabled = true;
-  st.textContent = "тяну линию (The Odds API ~6 кредитов + Пари)…";
+  st.textContent = "тяну линию: 12 ч, ML/тоталы/форы (The Odds API ~6 кредитов + Пари)…";
   try {
     const r = await fetch("/api/refresh-line");
     const d = await r.json();

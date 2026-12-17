@@ -32,6 +32,132 @@ def test_snapshot_all_cli_wiring(tmp_path, monkeypatch, capsys):
     assert rc == 0 and calls == ["nhl"]
 
 
+def test_journal_light_flag_wiring(tmp_path, monkeypatch, capsys):
+    """--light прокидывается в сервис, --window 12 — в snapshot_all;
+    без --light поведение прежнее (полный разбор, окно 30 ч)."""
+    from footy import hockey_journal as hj, basketball_journal as bj
+    seen = {}
+
+    class Svc:
+        light = False
+        odds_provider = None
+        data = None
+
+    monkeypatch.setattr("footy.hockey_service.HockeyService", Svc)
+    monkeypatch.setattr("footy.basketball_service.BasketballService", Svc)
+    monkeypatch.setattr(hj, "snapshot_all",
+                        lambda svc, db, hours=30: seen.update(nhl=(svc.light, hours)) or 1)
+    monkeypatch.setattr(bj, "snapshot_all",
+                        lambda svc, db, hours=30: seen.update(nba=(svc.light, hours)) or 1)
+    monkeypatch.setattr(hj, "update_results", lambda db, data: 0)
+    monkeypatch.setattr(bj, "update_results", lambda db, data: 0)
+    path = str(tmp_path / "light.db")
+    rc = cli.main(["nhl-journal", "run", "--snapshot", "--light", "--window", "12",
+                   "--db", path])
+    assert rc == 0 and seen["nhl"] == (True, 12.0)
+    rc = cli.main(["nba-journal", "run", "--snapshot", "--light", "--window", "12",
+                   "--db", path])
+    assert rc == 0 and seen["nba"] == (True, 12.0)
+    rc = cli.main(["nhl-journal", "run", "--snapshot", "--db", path])
+    assert rc == 0 and seen["nhl"] == (False, 30.0)
+
+
+def test_light_snapshot_skips_period_and_extra_markets(tmp_path, monkeypatch):
+    """light=True: без периодных ТБ/ИТБ и без per-event запросов доп. рынков;
+    light=False — оба хука работают как раньше."""
+    from footy import extra_markets
+    from footy.data.goalies import GoalieSource
+    from footy.data.nhl import NhlGame
+    from footy.data.oddsapi import EventOdds
+    from footy.hockey_service import HockeyService
+
+    calls = []
+    monkeypatch.setattr(extra_markets, "collect", lambda *a, **k: calls.append("extra"))
+    monkeypatch.setattr(HockeyService, "_period_bets",
+                        lambda self, v: calls.append("period"))
+
+    class FakeData:
+        def day(self, d):
+            return []
+
+    class FakeModel:
+        def probs(self, home, away):
+            return {"ml_home": 0.60, "ml_away": 0.40, "lam_home": 3.3, "lam_away": 2.7}
+
+    class FakeOdds:
+        def events(self, sport, markets=""):
+            assert markets == "h2h,totals,spreads"   # только основные рынки
+            return [EventOdds("H", "A", "2026-10-17T23:00:00Z",
+                              odds={"ml": {"home": 1.80, "away": 2.30}},
+                              fair={"ml": {"home": 1.75, "away": 2.25}})]
+
+    g = NhlGame(7, "2026-10-17", "2026-10-17T23:00:00Z", "H", "A", "HOM", "AWY", "FUT")
+
+    def svc():
+        s = HockeyService(FakeOdds(), data=FakeData(),
+                          goalies=GoalieSource(directory=str(tmp_path),
+                                               get=lambda url: "<html></html>"))
+        s._model = FakeModel()
+        s._model_day = datetime.now(timezone.utc).date().isoformat()
+        return s
+
+    s = svc()
+    s.analyze(g)
+    assert "extra" in calls and "period" in calls
+    calls.clear()
+    s = svc()
+    s.light = True
+    v = s.analyze(g)
+    assert calls == [] and not getattr(v, "extra", None)
+    assert any(b.key[0] == "ml" for b in v.bets)   # основные рынки на месте
+
+
+def test_light_basketball_skips_team_totals_and_extra(tmp_path, monkeypatch):
+    from footy import basketball as bb, extra_markets
+    from footy.basketball_service import BasketballService
+    from footy.data.nba import NbaGame
+    from footy.data.oddsapi import EventOdds
+
+    calls = []
+    monkeypatch.setattr(extra_markets, "collect", lambda *a, **k: calls.append("extra"))
+    monkeypatch.setattr(BasketballService, "_team_total_bets",
+                        lambda self, v, model, g: calls.append("itb"))
+
+    g = NbaGame(9, "2026-10-21", "2026-10-21T23:00:00Z", "Home Team", "Away Team",
+                "HOM", "AWY", "pre")
+
+    class Odds:
+        def events(self, sport, markets=""):
+            assert markets == "h2h,spreads,totals"
+            return [EventOdds("Home Team", "Away Team", g.start,
+                              odds={"ml": {"home": 1.95, "away": 2.0}},
+                              fair={"ml": {"home": 1.87, "away": 2.07}})]
+
+    class M:
+        sigma, sigma_t = 12.0, 18.0
+        def predict(self, h, a, bh=False, ba=False):
+            return {"pts_home": 112, "pts_away": 110, "margin": 2.0, "total": 222,
+                    "p_home": bb._phi(2 / 12), "sigma": 12.0, "sigma_t": 18.0}
+        p_cover = bb.NbaModel.p_cover
+        p_over = bb.NbaModel.p_over
+
+    def svc():
+        s = BasketballService(Odds(), get=lambda url: {})
+        s._model, s._av = M(), bb.Availability()
+        s._day = datetime.now(timezone.utc).date().isoformat()
+        return s
+
+    s = svc()
+    s.analyze(g)
+    assert "extra" in calls and "itb" in calls
+    calls.clear()
+    s = svc()
+    s.light = True
+    v = s.analyze(g)
+    assert calls == [] and not getattr(v, "extra", None)
+    assert any(b.key[0] == "ml" for b in v.bets)
+
+
 def test_web_render_never_calls_odds_api(tmp_path, monkeypatch):
     """Старт сервиса и отрисовка дашборда — без запросов к The Odds API."""
     from footy import web

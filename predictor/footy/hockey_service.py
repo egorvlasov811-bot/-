@@ -100,6 +100,7 @@ class HockeyService:
             moneypuck = MoneyPuck() if os.environ.get("FOOTY_MONEYPUCK", "1") else False
         self.moneypuck = moneypuck
         self.odds_provider = odds_provider
+        self.light = False   # лёгкий снимок: только ML/totals/spreads, без периодов/ИТБ
         self.params = params or hk.HockeyParams()
         self._model = None
         self._model_day = None
@@ -417,7 +418,8 @@ class HockeyService:
         try:   # кэфы Пари/Фонбета (бесплатно)
             from . import us_ru
             us_ru.attach(v, "hockey")
-            self._period_bets(v)   # ТБ 0.5 по периодам (цены из линии Пари)
+            if not self.light:
+                self._period_bets(v)   # ТБ 0.5 по периодам (цены из линии Пари)
 
             def conf_of(b, ev):
                 c = "средняя" if (ev >= 0.02 and b.model is not None) else "низкая"
@@ -468,11 +470,12 @@ class HockeyService:
             vbank.record_us("hockey", v)
         except Exception as e:
             print(f"vbank: {e}")
-        try:   # доп. рынки Pinnacle (ИТБ/периоды) — только для премиум-кандидатов
-            from . import extra_markets
-            v.extra = extra_markets.collect(v, "hockey", self.odds_provider, _event_id)
-        except Exception as e:
-            print(f"extra markets: {e}")
+        if not self.light:
+            try:   # доп. рынки Pinnacle (ИТБ/периоды) — только для премиум-кандидатов
+                from . import extra_markets
+                v.extra = extra_markets.collect(v, "hockey", self.odds_provider, _event_id)
+            except Exception as e:
+                print(f"extra markets: {e}")
         return v
 
 

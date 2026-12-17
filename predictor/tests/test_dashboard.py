@@ -134,9 +134,10 @@ def test_premium_board_three_columns(tmp_path):
     assert "premium_board" in d and d["premium_board"]["candidate"]
 
 
-def test_refresh_line_forces_live_and_returns_timestamp(monkeypatch):
-    """Ручной клик обходит 30-минутный кэш линии (FOOTY_ODDS_CACHE_TTL=0)
-    и возвращает refreshed_at для таймстампа на клиенте."""
+def test_refresh_line_light_12h_and_returns_timestamp(monkeypatch):
+    """Ручной клик — лёгкий: окно 12 ч, только основные рынки (--light),
+    кэш обойдён (FOOTY_ODDS_CACHE_TTL=0), таймаут 300 с; полный снимок
+    остаётся за агентом 15:00/00:00 МСК."""
     import subprocess
     from footy import web
     seen = []
@@ -147,16 +148,18 @@ def test_refresh_line_forces_live_and_returns_timestamp(monkeypatch):
         stderr = ""
 
     def fake_run(cmd, **kw):
-        seen.append((cmd, kw.get("env")))
+        seen.append((cmd, kw.get("env"), kw.get("timeout")))
         return P()
 
     monkeypatch.setattr(subprocess, "run", fake_run)
     out = web._refresh_line()
     assert out["ok"] and out["refreshed_at"]
     assert len(seen) == 2
-    for cmd, env in seen:
-        assert "--snapshot" in cmd
+    for cmd, env, timeout in seen:
+        assert "--snapshot" in cmd and "--light" in cmd
+        assert cmd[cmd.index("--window") + 1] == "12"
         assert env["FOOTY_ODDS_CACHE_TTL"] == "0"
+        assert timeout == 300
 
 
 def test_selections_shadows_and_reasons(tmp_path):

@@ -500,6 +500,7 @@ def cmd_nhl_journal(args: argparse.Namespace) -> int:
     db = hj.connect(args.db)
     if args.action == "run":
         svc = HockeyService()
+        svc.light = args.light
         n = 0
         if args.snapshot:
             from .service import FootyService
@@ -597,6 +598,7 @@ def cmd_nba_journal(args: argparse.Namespace) -> int:
     db = bj.connect(args.db)
     if args.action == "run":
         svc = BasketballService()
+        svc.light = args.light
         n = 0
         if args.snapshot:
             from .service import FootyService
@@ -1543,6 +1545,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="снять линию по матчам окна (3 кредита The Odds API)")
     sp.add_argument("--window", type=float, default=30.0,
                     help="матчи, начинающиеся в ближайшие N часов")
+    sp.add_argument("--light", action="store_true",
+                    help="лёгкий снимок: только ML/totals/spreads, без периодных/ИТБ")
     sp.add_argument("--db", default=None, help="путь к SQLite (деф. footy.db)")
     sp.set_defaults(func=cmd_nhl_journal)
 
@@ -1590,6 +1594,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="снять линию по матчам окна (3 кредита The Odds API)")
     sp.add_argument("--window", type=float, default=30.0,
                     help="матчи, начинающиеся в ближайшие N часов")
+    sp.add_argument("--light", action="store_true",
+                    help="лёгкий снимок: только ML/totals/spreads, без половин/четвертей/ИТБ")
     sp.add_argument("--db", default=None, help="путь к SQLite (деф. footy.db)")
     sp.set_defaults(func=cmd_nba_journal)
 

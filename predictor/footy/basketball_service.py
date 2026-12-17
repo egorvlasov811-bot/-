@@ -81,6 +81,7 @@ class BasketballService:
                  params: Optional[bb.NbaParams] = None, get=_get):
         self.data = data or NbaData()
         self.odds_provider = odds_provider
+        self.light = False   # лёгкий снимок: только ML/totals/spreads, без половин/четвертей/ИТБ
         self.params = params or bb.NbaParams()
         self.get = get
         self._model = None
@@ -389,8 +390,9 @@ class BasketballService:
         try:   # кэфы Пари/Фонбета (бесплатно)
             from . import us_ru
             us_ru.attach(v, "basketball")
-            self._team_total_bets(v, model, g)   # ИТБ НБА: линии Пари -> вероятности модели
-            us_ru.attach(v, "basketball")        # цены на добавленные исходы
+            if not self.light:
+                self._team_total_bets(v, model, g)   # ИТБ НБА: линии Пари -> вероятности модели
+                us_ru.attach(v, "basketball")        # цены на добавленные исходы
 
             def conf_of(b, ev):
                 c = "средняя" if ev >= 0.02 else "низкая"
@@ -415,11 +417,12 @@ class BasketballService:
             vbank.record_us("basketball", v)
         except Exception as e:
             print(f"vbank: {e}")
-        try:   # доп. рынки Pinnacle (ИТБ/половины/четверти) — для премиум-кандидатов
-            from . import extra_markets
-            v.extra = extra_markets.collect(v, "basketball", self.odds_provider, _event_id)
-        except Exception as e:
-            print(f"extra markets: {e}")
+        if not self.light:
+            try:   # доп. рынки Pinnacle (ИТБ/половины/четверти) — для премиум-кандидатов
+                from . import extra_markets
+                v.extra = extra_markets.collect(v, "basketball", self.odds_provider, _event_id)
+            except Exception as e:
+                print(f"extra markets: {e}")
         return v
 
 

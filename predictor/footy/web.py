@@ -25,9 +25,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def _refresh_line() -> dict:
-    """Снимки линий НХЛ/НБА как в run_daily.sh — по нажатию кнопки.
+    """Лёгкое обновление линий НХЛ/НБА по нажатию кнопки: только ближайшие
+    12 часов и только основные рынки (ML/totals/spreads), без периодных/ИТБ
+    (--light: без per-event запросов доп. рынков). Полный снимок — только
+    по расписанию агента ai.footy.line-snapshot (15:00/00:00 МСК).
     Ручной клик всегда тянет ЖИВУЮ линию: FOOTY_ODDS_CACHE_TTL=0 обходит
-    30-минутный дисковый кэш The Odds API (кэши бесплатных NHL/ESPN остаются)."""
+    дисковый кэш The Odds API (кэши бесплатных NHL/ESPN остаются)."""
     import subprocess
     import sys
     from datetime import datetime, timezone
@@ -35,7 +38,8 @@ def _refresh_line() -> dict:
     runs = []
     for journal in ("nhl-journal", "nba-journal"):
         try:
-            p = subprocess.run([sys.executable, "-m", "footy", journal, "run", "--snapshot"],
+            p = subprocess.run([sys.executable, "-m", "footy", journal, "run",
+                                "--snapshot", "--window", "12", "--light"],
                                cwd=ROOT, env=env, capture_output=True, text=True,
                                timeout=300)
             tail = (p.stdout + "\n" + p.stderr).strip()[-600:]
@@ -87,9 +91,9 @@ def make_handler(service: FootyService):
                         status=q.get("status") or None,
                         limit=int(q.get("limit", 20))))
                 elif url.path == "/api/refresh-line":
-                    # ручное обновление снимков линий (кнопка на дашборде).
-                    # ВНЕШНИЕ ЗАПРОСЫ: The Odds API (3 кредита на вид спорта)
-                    # + линия Пари — клик тратит ~6 кредитов.
+                    # лёгкое ручное обновление (кнопка на дашборде): 12 ч,
+                    # только ML/totals/spreads. ВНЕШНИЕ ЗАПРОСЫ: The Odds API
+                    # (3 кредита на вид спорта) + линия Пари — клик ~6 кредитов.
                     self._json(_refresh_line())
                 elif url.path == "/api/competitions":
                     self._json(service.competitions())
