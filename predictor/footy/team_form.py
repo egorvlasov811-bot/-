@@ -9,17 +9,66 @@ preliminary_picks для карточек; hockey_service.analyze()/value.py е�
   * броски/PDO — дневные сводки NHL Stats REST (data.nhl.NhlData, sog и счёт);
     прошлые дни лежат в дисковом кэше hist/nhl навсегда, поэтому сезонная
     агрегация при снимке обычно не делает новых запросов;
-  * GSAx вратаря — MoneyPuck (data.moneypuck), кэш 12 ч.
+  * GSAx вратаря — MoneyPuck (data.moneypuck), кэш 12 ч;
+  * travel_km — haversine между городами предыдущего и текущего матча по
+    СТАТИЧЕСКОЙ офлайн-таблице CITY_COORDS (координат в проекте не было;
+    добавлены публичные константы центров городов, геокодинг-API не
+    используется, 0 внешних запросов). Нет предыдущего матча → NULL.
 PDO команды = реализация бросков + отражения: GF/SF + (SA−GA)/SA.
-xg/xga и travel_km в разрешённых источниках кода нет — остаются NULL
-(«нет данных»), не выдумываются.
+xg/xga в разрешённых источниках кода нет — остаются NULL («нет данных»).
 """
 from __future__ import annotations
 
+import math
 import os
 import sqlite3
 from datetime import date, datetime, timedelta, timezone
 from typing import List, Optional
+
+# shadow: до валидации CLV — центры городов арен NHL (офлайн-константы)
+CITY_COORDS = {
+    "ANA": (33.8366, -117.9143), "ARI": (33.4484, -112.0740),
+    "BOS": (42.3601, -71.0589), "BUF": (42.8864, -78.8784),
+    "CGY": (51.0447, -114.0719), "CAR": (35.7796, -78.6382),
+    "CHI": (41.8781, -87.6298), "COL": (39.7392, -104.9903),
+    "CBJ": (39.9612, -82.9988), "DAL": (32.7767, -96.7970),
+    "DET": (42.3314, -83.0458), "EDM": (53.5461, -113.4938),
+    "FLA": (26.1224, -80.1373), "LAK": (34.0522, -118.2437),
+    "MIN": (44.9537, -93.0900), "MTL": (45.5017, -73.5673),
+    "NSH": (36.1627, -86.7816), "NJD": (40.7357, -74.1724),
+    "NYI": (40.7282, -73.5976), "NYR": (40.7128, -74.0060),
+    "OTT": (45.4215, -75.6972), "PHI": (39.9526, -75.1652),
+    "PIT": (40.4406, -79.9959), "SJS": (37.3382, -121.8863),
+    "SEA": (47.6062, -122.3321), "STL": (38.6270, -90.1994),
+    "TBL": (27.9506, -82.4572), "TOR": (43.6532, -79.3832),
+    "UTA": (40.7608, -111.8910), "VAN": (49.2827, -123.1207),
+    "VGK": (36.1699, -115.1398), "WSH": (38.9072, -77.0369),
+    "WPG": (49.8951, -97.1384),
+}
+EARTH_R_KM = 6371.0
+
+
+def haversine_km(a: tuple, b: tuple) -> float:
+    lat1, lon1 = map(math.radians, a)
+    lat2, lon2 = map(math.radians, b)
+    dlat, dlon = lat2 - lat1, lon2 - lon1
+    h = math.sin(dlat / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlon / 2) ** 2
+    return 2 * EARTH_R_KM * math.asin(math.sqrt(h))
+
+
+def _travel_km(games, team: str, before: str, cur_abbr: Optional[str]) -> Optional[float]:
+    """Расстояние город предыдущего сыгранного матча → город текущего.
+    Город матча = город команды-хозяина того матча. Нет предыдущего → None."""
+    prev_abbr = None
+    for g in games:                      # games отсортированы по start
+        if g.finished and g.start < before and team in (g.home, g.away):
+            prev_abbr = g.home_abbr
+    if not prev_abbr or not cur_abbr:
+        return None
+    a, b = CITY_COORDS.get(prev_abbr), CITY_COORDS.get(cur_abbr)
+    if not a or not b:
+        return None
+    return round(haversine_km(a, b), 1)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS nhl_team_form (
@@ -110,6 +159,7 @@ def fill(db: sqlite3.Connection, entries: List[dict],
             season, last5, last10 = _agg(rows), _agg(rows[-5:]), _agg(rows[-10:])
             b2b = int(any(g.date == prev and g.finished and
                           (g.home == team or g.away == team) for g in games))
+            travel = _travel_km(games, team, e["start"], abbr.get(e["home"]))
             goalie = e.get(f"g_{side}")
             gsax60 = None
             if goalie and moneypuck:
@@ -137,7 +187,7 @@ def fill(db: sqlite3.Connection, entries: List[dict],
                 "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (team, now.isoformat(), season["shots_for"], season["shots_against"],
                  None, None, season["pdo"], last5["shots_for"], last5["pdo"],
-                 last10["pdo"], b2b, None, gsax60, goalie, mp_goalie, dis))
+                 last10["pdo"], b2b, travel, gsax60, goalie, mp_goalie, dis))
             n += 1
     db.commit()
     return n

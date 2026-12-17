@@ -4,16 +4,20 @@
 from datetime import datetime, timezone
 
 from footy import preliminary_picks as pp, team_form
-from footy.data.nhl import NhlGame
+from footy.data.nhl import NhlGame, NHL_TEAMS
 
 NOW = datetime(2026, 12, 17, 12, 0, tzinfo=timezone.utc)
 START = "2026-12-18T00:30:00Z"
 HOME, AWAY = "New Jersey Devils", "Toronto Maple Leafs"
 
 
+_REV = {n: a for a, n in NHL_TEAMS.items()}
+
+
 def _g(i, day, home, away, hs, as_, hg, ag):
     return NhlGame(id=i, date=day, start=f"{day}T00:00:00Z", home=home, away=away,
-                   home_abbr="NJD", away_abbr="TOR", state="OFF", hg=hg, ag=ag,
+                   home_abbr=_REV.get(home, "NJD"), away_abbr=_REV.get(away, "TOR"),
+                   state="OFF", hg=hg, ag=ag,
                    home_sog=hs, away_sog=as_, last_period="REG")
 
 
@@ -72,7 +76,7 @@ def test_fill_from_mocked_sources(tmp_path):
     assert abs(h["pdo"] - (18 / 180 + 121 / 130)) < 1e-9
     assert h["last5_shots"] == 30.0                   # 150 / 5
     assert abs(h["last10_pdo"] - h["pdo"]) < 1e-9     # окно 10 >= 6 матчей
-    assert h["b2b_flag"] == 1 and h["travel_km"] is None and h["xg"] is None
+    assert h["b2b_flag"] == 1 and h["travel_km"] == 0.0 and h["xg"] is None
     assert h["gsax60"] == 0.35 and h["goalie"] == "Goalie H"
     a = team_form.latest(db, AWAY, NOW)
     assert a["shots_for"] == 25.0 and a["b2b_flag"] == 0 and a["gsax60"] is None
@@ -96,12 +100,31 @@ def test_features_shown_and_ev_unchanged(tmp_path):
     assert f["shots"]["home"]["season"] == 30.0 and f["shots"]["home"]["last5"] == 30.0
     assert f["shots"]["away"]["season"] == 25.0
     assert f["gsax"]["home"]["gsax60"] == 0.35 and f["gsax"]["away"] is None
-    assert f["travel"] is None                        # источника нет — честно
+    assert f["travel"]["home"]["km"] == 0.0           # предыдущий матч дома
+    assert abs(f["travel"]["away"]["km"] - 537.9) < 0.05   # TOR → Newark
     text = pp.render(after)
     assert "сезон 1.031 → последние 10" in text
     assert "сезон 30.0/матч, последние 5 30.0" in text
     assert "GSAx/60 +0.35" in text
-    assert "Перелёты: нет данных" in text and "Судьи: нет данных" in text
+    assert "Перелёты: NJD: 0 км" in text and "Судьи: нет данных" in text
+
+
+def test_travel_haversine_and_null(tmp_path):
+    """travel_km = haversine(город предыдущего матча, город текущего);
+    нет предыдущего матча → NULL. 0 внешних запросов."""
+    from footy.team_form import CITY_COORDS, haversine_km
+    assert abs(haversine_km(CITY_COORDS["NJD"], CITY_COORDS["TOR"]) - 537.9) < 0.05
+    db = _db(tmp_path)
+    games = [g for g in _games() if g.id != 6]
+    games.append(_g(8, "2026-12-17", AWAY, HOME, 25, 25, 2, 2))  # вчера в TOR
+    team_form.fill(db, [{"home": HOME, "away": AWAY, "start": START}], now=NOW,
+                   nhl=_FakeNhl(games), moneypuck=_FakePuck())
+    h = team_form.latest(db, HOME, NOW)
+    assert abs(h["travel_km"] - 537.9) < 0.05         # Toronto → Newark
+    # команда без сыгранных матчей в окне → NULL (начало сезона)
+    team_form.fill(db, [{"home": "Boston Bruins", "away": AWAY, "start": START}],
+                   now=NOW, nhl=_FakeNhl(games), moneypuck=_FakePuck())
+    assert team_form.latest(db, "Boston Bruins", NOW)["travel_km"] is None
 
 
 def _fill(db, **over):
