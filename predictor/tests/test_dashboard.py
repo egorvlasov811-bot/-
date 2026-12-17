@@ -134,6 +134,20 @@ def test_premium_board_three_columns(tmp_path):
     assert "premium_board" in d and d["premium_board"]["candidate"]
 
 
+def test_markets_table_ru_display_only():
+    """Рынки в таблице «Все время» — русские названия только на отображении:
+    ключи данных (grp) не меняются, у ячейки title-подсказка."""
+    from footy import web
+    html = open(web.DASHBOARD, encoding="utf-8").read()
+    for key, ru in (("handicap", "Форы"), ("team", "ИТБ/ИТМ"),
+                    ("goals", "Тоталы (общие)"), ("btts", "Обе забьют"),
+                    ("outcome", "Исход (П1/П2/ML)"), ("экспресс", "Экспрессы")):
+        assert f'{key}: "{ru}"' in html or f'"{key}": "{ru}"' in html
+    assert '<td title="${marketHint(m.grp)}"><b>${marketRu(m.grp)}</b></td>' in html
+    assert "Индивидуальные тоталы команд" in html
+    assert "Только футбол: обе команды забьют" in html
+
+
 def test_refresh_line_light_12h_and_returns_timestamp(monkeypatch):
     """Ручной клик — лёгкий: окно 12 ч, только основные рынки (--light),
     кэш обойдён (FOOTY_ODDS_CACHE_TTL=0), таймаут 300 с; полный снимок

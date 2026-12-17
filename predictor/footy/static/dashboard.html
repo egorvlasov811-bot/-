@@ -198,6 +198,27 @@
 const SPORT_ICON = {hockey: "🏒", basketball: "🏀", football: "⚽"};
 const sportIcon = s => SPORT_ICON[s] || "";
 const RU_BOOK = {pari: "Пари", fonbet: "Фонбет", marathon: "Марафон"};
+// рынки таблицы «Все время»: только отображение, ключи данных не меняются
+const MARKET_RU = {handicap: "Форы", spread: "Форы", team: "ИТБ/ИТМ",
+                   goals: "Тоталы (общие)", totals: "Тоталы (общие)",
+                   btts: "Обе забьют", outcome: "Исход (П1/П2/ML)",
+                   ml: "Исход (П1/П2/ML)",
+                   "экспресс": "Экспрессы", combo: "Комбо (один матч)",
+                   cards: "Карточки", corners: "Угловые"};
+const MARKET_HINT = {handicap: "Форы: исход с учётом гандикапа",
+                     spread: "Форы: исход с учётом гандикапа",
+                     team: "Индивидуальные тоталы команд",
+                     goals: "Общие тоталы матча",
+                     totals: "Общие тоталы матча",
+                     btts: "Только футбол: обе команды забьют",
+                     outcome: "Исход: П1/П2/ML (НХЛ/НБА — с ОТ)",
+                     ml: "Исход: П1/П2/ML (НХЛ/НБА — с ОТ)",
+                     "экспресс": "Купоны из 2+ ног, P&L считается целиком",
+                     combo: "Комбо в одном матче (SGP)",
+                     cards: "Жёлтые карточки (футбол)",
+                     corners: "Угловые (футбол)"};
+const marketRu = g => MARKET_RU[g] || g;
+const marketHint = g => MARKET_HINT[g] || "";
 const bk = x => x != null ? num(x) : "—";
 const pc = x => x == null ? "—" : (x*100).toFixed(1) + "%";
 const cls = x => x == null ? "zero" : x > 0.001 ? "pos" : x < -0.001 ? "neg" : "zero";
@@ -500,7 +521,7 @@ function render(d) {
     "<tr><th>Рынок</th><th>+ / − / возврат / аннул</th><th>Проход</th><th>Ср. кф</th><th>Модель</th><th>Итог</th></tr>" +
     (err(MV) || (MV.rows || []).map(m => {
       const pnlCls = cls(m.pnl);
-      return `<tr><td><b>${m.grp}</b></td>
+      return `<tr><td title="${marketHint(m.grp)}"><b>${marketRu(m.grp)}</b></td>
         <td class="nowrap">${m.w} / ${m.l} / ${m.p} / ${m.ann}</td>
         <td>${m.hit != null ? (m.hit*100).toFixed(1) + "%" : "—"}</td>
         <td>${num(m.avg_price)}</td><td>${pc(m.avg_prob)}</td>
