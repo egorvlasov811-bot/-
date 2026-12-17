@@ -1,5 +1,5 @@
-"""Lag-сигналы: кэф Pinnacle (1/fair) сдвинулся ≥0.02 за 15–120 мин,
-цена Пари прежняя, EV положительный."""
+"""Lag-сигналы: кэф Pinnacle (1/fair) сдвинулся ≥0.02 за 15–180 мин
+(120–180 — стык фикс/динамик, логируется), цена Пари прежняя, EV плюс."""
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
@@ -46,10 +46,24 @@ def test_lag_signal_and_filters(tmp_path):
     # сдвиг кэфа < 0.02 (fair .505 → 1.980, Δ0.0198)
     _seed(str(tmp_path / "c.db"), fair1=0.505)
     assert pari_lag.find(str(tmp_path / "c.db")) == []
-    # интервал вне окна 15–120 мин
+    # интервал вне окна 15–180 мин
     _seed(str(tmp_path / "d.db"), gap_min=200)
     assert pari_lag.find(str(tmp_path / "d.db")) == []
     _seed(str(tmp_path / "e.db"), gap_min=5)
     assert pari_lag.find(str(tmp_path / "e.db")) == []
     assert "Lag-сигналов нет" in pari_lag.render([])
     assert "Lag-сигналы" in pari_lag.render(sig)
+
+
+def test_junction_gap_150_caught_200_not(tmp_path, monkeypatch):
+    """Стык фикс→динамик: gap 150 мин ловится и логируется, 200 — нет."""
+    monkeypatch.setattr(pari_lag, "LOG", str(tmp_path / "lag.log"))
+    monkeypatch.setattr(pari_lag.logger, "handlers", [])
+    path = str(tmp_path / "j.db")
+    _seed(path, gap_min=150)
+    sig = pari_lag.find(path)
+    assert len(sig) == 1 and sig[0]["gap_min"] == 150
+    log = (tmp_path / "lag.log").read_text()
+    assert "lag signal с gap 150 мин (стык фикс/динамик)" in log
+    _seed(str(tmp_path / "j2.db"), gap_min=200)
+    assert pari_lag.find(str(tmp_path / "j2.db")) == []

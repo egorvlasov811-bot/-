@@ -137,7 +137,7 @@
 <details class="zone">
 <summary><h2>📚 Все время по рынкам и сторонам <span class="desc">закрытые виртуальные билеты (песочница + банк). Проход = выиграно / (выиграно + проиграно); возвраты и аннулированные отдельно; «Итог» — P&amp;L в вирт. ₽ (одинары — по stake ноги, экспрессы целиком)</span> <span class="pill g" id="mv-closed">— закрыто</span></h2></summary>
 <div class="card"><table id="markets"><tr><th>Рынок</th><th>+ / − / возврат / аннул</th><th>Проход</th><th>Ср. кф</th><th>Модель</th><th>Итог</th></tr></table></div>
-<h2 style="margin-top:22px">⚡ Lag-сигналы <span class="desc">Pinnacle сдвинулась на ≥0.02 кэфа за 15–120 мин между снимками, цена Пари прежняя — временный перевес</span></h2>
+<h2 style="margin-top:22px">⚡ Lag-сигналы <span class="desc">Pinnacle сдвинулась на ≥0.02 кэфа за 15–180 мин между снимками (120–180 — стык фикс/динамик), цена Пари прежняя — временный перевес</span></h2>
 <pre id="lag">—</pre>
 </details>
 
@@ -559,7 +559,7 @@ function render(d) {
       `${s.sport === 'hockey' ? '🏒' : '🏀'} ${s.home} — ${s.away}: ${s.market} ${s.side} ${s.point} ` +
       `кэф ${num(s.odds0)}→${num(s.odds1)} (${s.shift >= 0 ? "+" : ""}${num(s.shift)}) за ${s.gap_min} мин, ` +
       `Пари ${s.price.toFixed(2)} EV ${(s.ev*100).toFixed(1)}%`).join("\n")
-     : "lag-сигналов нет — Пари успевает за Pinnacle (окно 15–120 мин)");
+     : "lag-сигналов нет — Пари успевает за Pinnacle (окно 15–180 мин)");
   // статистика
   document.getElementById("journals").innerHTML =
     journalCard("⚽ Футбол", d.football) + journalCard("🏒 NHL", d.nhl) + journalCard("🏀 NBA", d.nba);

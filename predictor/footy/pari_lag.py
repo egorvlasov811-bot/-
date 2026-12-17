@@ -1,6 +1,8 @@
 """Lag-сигналы: Pinnacle сдвинулась, Пари/Фонбет ещё нет.
 
-Сравниваем соседние снимки одного исхода с интервалом 15–120 минут.
+Сравниваем соседние снимки одного исхода с интервалом 15–180 минут
+(120–180 — расширенное окно стыка фикс 19:00 МСК → почасовой динамик,
+срабатывания логируются в logs/pari_lag.log).
 Сдвиг измеряется по честному кэфу Pinnacle (1/fair после vig-removal —
 сырые кэфы Pinnacle в снимках не хранятся, честный кэф повторяет её линию
 без маржи). Сигнал: |Δкэф| ≥ MIN_ODDS_SHIFT (0.02), цена Пари прежняя
@@ -10,6 +12,8 @@
 
 from __future__ import annotations
 
+import logging
+import os
 from datetime import datetime
 from typing import Dict, List, Optional
 
@@ -17,7 +21,21 @@ MIN_ODDS_SHIFT = 0.02        # кэф Pinnacle (честный, 1/fair)
 MIN_EV = 0.005
 PRICE_EPS = 0.005
 MIN_GAP_MIN = 15             # окно интервала между снимками
-MAX_GAP_MIN = 120
+MAX_GAP_MIN = 180            # 120–180 — стык фикс/динамик (логируется)
+JUNCTION_GAP_MIN = 120
+
+LOG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                   "logs", "pari_lag.log")
+logger = logging.getLogger("pari_lag")
+
+
+def _log() -> None:
+    if not logger.handlers:
+        os.makedirs(os.path.dirname(LOG), exist_ok=True)
+        h = logging.FileHandler(LOG, encoding="utf-8")
+        h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+        logger.addHandler(h)
+        logger.setLevel(logging.INFO)
 
 TABLES = {"hockey": ("nhl_snapshots", "nhl_lines"),
           "basketball": ("nba_snapshots", "nba_lines"),
@@ -83,13 +101,18 @@ def find(db_path: Optional[str] = None, sports=("hockey", "basketball", "khl"),
                             "odds0": round(odds0, 3), "odds1": round(odds1, 3),
                             "shift": round(shift, 3), "gap_min": round(gap),
                             "price": new["ru"], "ev": ev, "taken_at": new["taken_at"]})
+                if gap > JUNCTION_GAP_MIN:
+                    _log()
+                    logger.info("lag signal с gap %s мин (стык фикс/динамик): "
+                                "%s — %s [%s] %s %s %s", round(gap), new["home"],
+                                new["away"], sport, market, side, point)
     out.sort(key=lambda s: -s["ev"])
     return out
 
 
 def render(signals: List[dict]) -> str:
     if not signals:
-        return "Lag-сигналов нет — Пари успевает за Pinnacle (окно 15–120 мин)."
+        return "Lag-сигналов нет — Пари успевает за Pinnacle (окно 15–180 мин)."
     lines = ["⚡ Lag-сигналы (Pinnacle сдвинулась ≥0.02 кэфа, Пари ещё нет):"]
     for s in signals[:10]:
         lines.append(f"  {s['home']} — {s['away']} [{s['sport']}]: {s['market']} {s['side']} {s['point']} "
