@@ -387,6 +387,8 @@ def cmd_real_bet(args: argparse.Namespace) -> int:
                 print("⚠️ Ставка выше рабочего лимита 0.7% банка для одинаров.")
         else:
             return rb.interactive_add(db, args)
+    elif args.action == "list":
+        print(rb.render_list(db, status=args.status))
     elif args.action == "settle":
         res = args.result or input("Реальный исход (won / lost / void / open): ")
         row = rb.settle_bet(db, int(args.id), res, closing=args.closing)
@@ -1363,8 +1365,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=cmd_miniapp)
 
     sp = sub.add_parser("real-bet", parents=[common],
-                        help="журнал реальных ставок: add / settle / stats (только real_bets)")
-    sp.add_argument("action", choices=["add", "settle", "stats"])
+                        help="журнал реальных ставок: add / list / settle / stats (только real_bets)")
+    sp.add_argument("action", choices=["add", "list", "settle", "stats"])
+    sp.add_argument("--status", default=None, choices=["open", "won", "lost", "void"],
+                    help="list: фильтр по исходу")
     sp.add_argument("id", nargs="?", default=None, help="settle: ID записи real_bets")
     sp.add_argument("--date", default=None, help="дата матча ГГГГ-ММ-ДД (деф. сегодня)")
     sp.add_argument("--sport", default=None, help="nhl | nba | football (фильтр в stats)")

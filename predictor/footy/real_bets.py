@@ -562,3 +562,25 @@ def render_bet(row) -> str:
     return (f"✅ Записана реальная ставка №{row['id']}: [{row['sport']}] {row['match']} — "
             f"{sel} @{row['odds']:.2f} · риск {row['stake_pct'] * 100:.2f}% банка · "
             f"prob {pr} · EV {ev} · исход {row['actual_result']} · P&L {pnl}")
+
+
+def render_list(db, status: Optional[str] = None) -> str:
+    """Список реальных ставок (новые сверху); status — фильтр исхода."""
+    db.executescript(SCHEMA)
+    q, params = "SELECT * FROM real_bets", []
+    if status:
+        q += " WHERE actual_result=?"
+        params.append(status)
+    rows = db.execute(q + " ORDER BY id DESC", params).fetchall()
+    if not rows:
+        return "Журнал реальных ставок пуст." + (f" (фильтр: {status})" if status else "")
+    marks = {"won": "✅", "lost": "❌", "void": "↩️", "open": "⏳"}
+    lines = [f"📒 РЕАЛЬНЫЕ СТАВКИ: {len(rows)}" + (f" (фильтр: {status})" if status else "")]
+    for r in rows:
+        sel = " ".join(x for x in (r["market"], r["side"], r["point"]) if x)
+        pnl = f" · P&L {r['pnl'] * 100:+.2f}% банка" if r["pnl"] is not None else " · в игре"
+        clv = f" · CLV {r['clv'] * 100:+.2f}%" if r["clv"] is not None else ""
+        lines.append(f"{marks.get(r['actual_result'], '•')} №{r['id']} [{r['date']}] "
+                     f"{r['match']}: {sel} @{r['odds']:.2f} · "
+                     f"{r['stake_pct'] * 100:.2f}% банка · {r['actual_result']}{pnl}{clv}")
+    return "\n".join(lines)

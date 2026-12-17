@@ -157,6 +157,24 @@ def test_clv_report_cohorts_and_cli(tmp_path, capsys):
     assert rc == 0 and "CLV РЕАЛЬНЫХ СТАВОК" in out
 
 
+def test_list_action_and_filter(tmp_path, capsys):
+    path = str(tmp_path / "rb.db")
+    db = rb.connect(path)
+    _rb_bet(db, odds=1.9)
+    bid2 = _rb_bet(db, odds=2.1)
+    rb.settle_bet(db, bid2, "won", closing=2.0)
+    db.close()
+    rc = cli.main(["real-bet", "list", "--db", path])
+    out = capsys.readouterr().out
+    assert rc == 0 and "РЕАЛЬНЫЕ СТАВКИ: 2" in out
+    assert "⏳ №1" in out and "✅ №2" in out and "CLV" in out
+    rc = cli.main(["real-bet", "list", "--status", "open", "--db", path])
+    out = capsys.readouterr().out
+    assert rc == 0 and "№1" in out and "№2" not in out
+    rc = cli.main(["real-bet", "list", "--db", str(tmp_path / "empty.db")])
+    assert rc == 0 and "пуст" in capsys.readouterr().out
+
+
 def test_settle_open_bet(tmp_path):
     db = rb.connect(str(tmp_path / "rb.db"))
     bid = _bet(db, 1, odds=2.10, prob=0.50, result="open")
