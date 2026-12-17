@@ -578,6 +578,9 @@ def collect(db_path: Optional[str] = None) -> dict:
     out["mc"] = _safe(lambda: mc_sim.summary(db))
     from . import labels
     out["market_ru"] = labels.MARKET_RU   # единый словарь рынков (отображение)
+    from . import model_audit
+    out["inputs"] = _safe(lambda: model_audit.inputs(db))
+    out["model_audit"] = _safe(lambda: model_audit.audit(db))
     out["open_bets"] = _safe(lambda: open_bets(db))
     out["selections"] = _safe(lambda: _selections(db))
     out["premium_board"] = _safe(lambda: _premium_board(db))

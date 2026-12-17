@@ -148,6 +148,15 @@
 <div class="card"><table id="mc"><tr><th>Когорта</th><th>n</th><th>P(разорение) [p10..p90]</th><th>Медиана банка</th><th>5/95 перцентили</th><th>Макс. просадка</th><th>% в плюсе</th></tr></table></div>
 </details>
 
+<!-- ===================== ВХОДНЫЕ ДАННЫЕ + АУДИТ МОДЕЛИ ===================== -->
+<details class="zone">
+<summary><h2>🔬 Входные данные + Аудит модели <span class="desc">прозрачность: источники и свежесть данных, фичи модели, расписание снимков; reliability «заявлено vs факт», CLV, рекомендации, калибровка. Только чтение БД, 0 запросов к API</span></h2></summary>
+<div class="card"><table id="inputs"><tr><th>Спорт</th><th>Снимков</th><th>Строк линий</th><th>Итогов</th><th>Последний снимок</th><th>Линия / цена / итоги</th><th>Фичи модели</th></tr></table></div>
+<div class="muted" id="inputs-meta" style="margin:6px 0"></div>
+<div class="card"><table id="ma-rel"><tr><th>Бакет</th><th>n</th><th>Заявлено</th><th>Факт</th><th>Δ п.п.</th></tr></table></div>
+<div id="ma-summary" style="margin-top:8px"></div>
+</details>
+
 <!-- ============================ ОСНОВНАЯ СТАТИСТИКА ============================ -->
 <details class="zone">
 <summary><h2>📊 Основная статистика <span class="desc">журналы трёх видов спорта, архив советов, калибровка, лаборатория</span></h2></summary>
@@ -550,6 +559,29 @@ function render(d) {
        <td>${num(r.median)}₽</td><td class="nowrap">${num(r.p5)} / ${num(r.p95)}₽</td>
        <td>${(r.max_dd*100).toFixed(1)}%</td><td>${(r.plus*100).toFixed(1)}%</td></tr>`
     ).join("") || "<tr><td colspan=7 class='muted'>когорт с рассчитанными ставками пока нет — симуляция появится после первых расчётов</td></tr>");
+  // входные данные + аудит модели (прозрачность)
+  const IN = d.inputs || {};
+  document.getElementById("inputs").innerHTML =
+    "<tr><th>Спорт</th><th>Снимков</th><th>Строк линий</th><th>Итогов</th><th>Последний снимок</th><th>Линия / цена / итоги</th><th>Фичи модели</th></tr>" +
+    (err(IN) || (IN.sports || []).map(s =>
+      `<tr><td><b>${s.sport}</b></td><td>${s.snapshots}</td><td>${s.lines}</td><td>${s.results}</td><td class="nowrap">${(s.last_snapshot || "—").slice(0, 16)}</td><td class="muted">${s.line_source}<br>${s.price_source}<br>${s.results_source}</td><td class="muted">${s.features}</td></tr>`).join("") || "");
+  document.getElementById("inputs-meta").textContent =
+    `extra_lines: ${IN.extra_lines ?? 0} · real_bets: ${IN.real_bets ?? 0} (open ${IN.real_open ?? 0}) · расписание: ${IN.schedule || "—"} · кэш TTL ${IN.cache_ttl_sec || "—"} с · ${IN.credits_policy || ""}`;
+  const MA = d.model_audit || {};
+  document.getElementById("ma-rel").innerHTML =
+    "<tr><th>Бакет</th><th>n</th><th>Заявлено</th><th>Факт</th><th>Δ п.п.</th></tr>" +
+    (err(MA) || (MA.reliability || []).map(b =>
+      `<tr><td>${b.bucket}</td><td>${b.n}${b.significant ? "" : " ⚠️"}</td><td>${(b.stated*100).toFixed(1)}%</td><td>${(b.actual*100).toFixed(1)}%</td><td class="${b.delta_pp < -3 ? "neg" : b.delta_pp > 3 ? "pos" : "zero"}">${b.delta_pp >= 0 ? "+" : ""}${b.delta_pp.toFixed(1)}</td></tr>`).join("")
+      || "<tr><td colspan=5 class='muted'>рассчитанных советов с вероятностью пока нет</td></tr>");
+  const clvT = (MA.clv || {}).total || {};
+  document.getElementById("ma-summary").innerHTML =
+    `<div class="muted">CLV real_bets: n=${clvT.n ?? 0} · средний ${clvT.mean != null ? (clvT.mean*100).toFixed(2) + "%" : "—"} · положительных ${clvT.positive != null ? (clvT.positive*100).toFixed(0) + "%" : "—"}</div>` +
+    `<div style="margin-top:6px"><b>${(MA.auto_audit || {}).summary || ""}</b></div>` +
+    ((MA.auto_audit || {}).recommendations || []).map(r => `<div class="muted">• ${r}</div>`).join("") +
+    (MA.patterns || []).map(p => `<div class="muted">паттерн ${p.cohort}: ${p.note} (n=${p.n})</div>`).join("") +
+    ((MA.overconfident_buckets || []).length ? `<div class="neg">⚠️ overconfident-бакеты: ${MA.overconfident_buckets.map(b => b.bucket).join(", ")}</div>` : "") +
+    (MA.calibrated ? (MA.calibration_params || []).map(p => `<div class="muted">калибровка ${p.sport}: a=${p.a.toFixed(3)} b=${p.b.toFixed(3)} n=${p.n}</div>`).join("")
+      : `<div class="muted">адаптивная калибровка не применялась (мало рассчитанных ставок или нет отрицательных CLV-когорт n≥30)</div>`);
   document.getElementById("lag").textContent = err(L) ||
     (L.length ? L.slice(0, 10).map(s =>
       `${s.sport === 'hockey' ? '🏒' : '🏀'} ${s.home} — ${s.away}: ${s.market} ${s.side} ${s.point} ` +

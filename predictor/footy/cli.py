@@ -550,6 +550,21 @@ def cmd_mc(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_model_audit(args: argparse.Namespace) -> int:
+    """Прозрачность: входные данные модели + аудит (reliability/CLV/паттерны)."""
+    _load_dotenv()
+    from . import journal, model_audit
+    db = journal.connect(args.db or journal.DEFAULT_DB)
+    inp = model_audit.inputs(db)
+    rep = model_audit.audit(db, days=args.days)
+    if args.json:
+        print(json.dumps({"inputs": inp, "audit": rep}, ensure_ascii=False,
+                         indent=2, default=str))
+    else:
+        print(model_audit.render(rep, inp))
+    return 0
+
+
 def cmd_combo(args: argparse.Namespace) -> int:
     """Экспрессы из периодных ног NHL: joint с корреляцией, правила, стейк."""
     _load_dotenv()
@@ -1588,6 +1603,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--max-legs", type=int, default=3)
     sp.add_argument("--db", default=None)
     sp.set_defaults(func=cmd_combo)
+
+    sp = sub.add_parser("model-audit", parents=[common],
+                        help="прозрачность: входные данные модели + аудит "
+                             "(reliability, CLV, рекомендации, калибровка)")
+    sp.add_argument("--days", type=int, default=30)
+    sp.add_argument("--db", default=None)
+    sp.set_defaults(func=cmd_model_audit)
 
     sp = sub.add_parser("evening-settle", parents=[common],
                         help="вечерний settle-прогон: grade советов, расчёт "
