@@ -136,9 +136,12 @@ def _extra_label(leg: dict, home: str, away: str) -> Optional[str]:
 
 def collect_picks(db, sport: Optional[str] = None, min_prob: float = MIN_PROB,
                   hours_before: Optional[float] = None,
-                  now: Optional[datetime] = None) -> List[dict]:
+                  now: Optional[datetime] = None,
+                  value_only: bool = False) -> List[dict]:
     """Ноги модели ≥ min_prob (до де-байаса) по последним снимкам будущих
-    матчей. hours_before=2 — только матчи со стартом через 1–2 часа."""
+    матчей. hours_before=2 — только матчи со стартом через 1–2 часа.
+    is_value = EV ≥ +1% (после де-байаса): вероятная нога без EV — не сигнал
+    к ставке; value_only=True оставляет только валуи."""
     from . import value_bets as vb
     now = now or datetime.now(timezone.utc)
     sports = {k: v for k, v in SPORTS.items()
@@ -175,13 +178,16 @@ def collect_picks(db, sport: Optional[str] = None, min_prob: float = MIN_PROB,
                     continue
                 p_raw = r["model"]
                 p_adj = vb.debias(p_raw)
+                ev = p_adj * price - 1
                 out.append({**base, "label": r["label"], "market": r["market"],
                             "side": r["side"], "point": r["point"],
                             "prob": p_raw, "prob_adj": p_adj, "price": price,
-                            "fair": r["fair"], "ev": p_adj * price - 1,
-                            "source": "journal"})
+                            "fair": r["fair"], "ev": ev,
+                            "is_value": ev >= BOT_MIN_EV, "source": "journal"})
             if sp == "nhl":
                 out += _rolling_legs(db, snap, min_prob, vb, base)
+    if value_only:
+        out = [p for p in out if p["is_value"]]
     out.sort(key=lambda r: -r["ev"])
     return out
 
@@ -214,10 +220,12 @@ def _rolling_legs(db, snap: dict, min_prob: float, vb, base: dict) -> List[dict]
             continue
         p_raw = est["adj"]
         p_adj = vb.debias(p_raw)
+        ev = p_adj * r["ru"] - 1
         out.append({**base, "label": label, "market": r["market"],
                     "side": r["side"], "point": r["point"],
                     "prob": p_raw, "prob_adj": p_adj, "price": r["ru"],
-                    "fair": r["fair"], "ev": p_adj * r["ru"] - 1,
+                    "fair": r["fair"], "ev": ev,
+                    "is_value": ev >= BOT_MIN_EV,
                     "source": "rolling", "rolling": est})
     return out
 
@@ -246,6 +254,8 @@ def _f_line(f: dict, key: str) -> str:
 def render(picks: List[dict], min_ev: Optional[float] = None) -> str:
     rows = [p for p in picks if min_ev is None or p["ev"] >= min_ev]
     lines = [f"🎯 Предварительные ставки (порог {MIN_PROB * 100:.0f}%):"]
+    if min_ev is not None:
+        lines.append("⚠️ ставим только валуи; вероятные без EV — не для банка")
     if not rows:
         lines.append("Ног с модельной вероятностью ≥ порога пока нет "
                      "(появятся после фикс-снимка 19:00 МСК и динамиков).")
@@ -257,6 +267,9 @@ def render(picks: List[dict], min_ev: Optional[float] = None) -> str:
                   p["label"],
                   f"Вероятность: {p['prob'] * 100:.0f}% → {p['prob_adj'] * 100:.0f}% "
                   f"(де-байас) | EV {p['ev'] * 100:+.1f}% | кэф {p['price']:.2f}",
+                  (f"💎 валуй EV {p['ev'] * 100:+.1f}%" if p["is_value"] else
+                   "только вероятная (" + ("EV≤0" if p["ev"] <= 0 else "EV<+1%")
+                   + ") — не для банка"),
                   "Факторы:"]
         f = p["features"]
         lines.append(f"🏥 Травмы: {_f_line(f, 'injuries')}")

@@ -99,10 +99,40 @@ def test_notify_modes_and_dedup(tmp_path):
     assert pp.notify(path, now=NOW, send=fake, recipients=[42]) == 0
 
 
+def test_is_value_split_and_value_only(tmp_path):
+    db, path = _db(tmp_path)
+    start = (NOW + timedelta(hours=5)).isoformat()
+    db.execute("INSERT INTO nhl_snapshots (id, taken_at, game_id, home, away, start) "
+               "VALUES (1, ?, 7, 'H', 'A', ?)", (NOW.isoformat(), start))
+    # p=0.72: кэф 1.3792 → EV≈−0.007 (не валуй); кэф 1.4583 → EV≈+0.05 (валуй)
+    db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'ml', 'home', '', .70, 1.3792, 1.3792)")
+    db.execute("INSERT INTO nhl_picks VALUES (1, 7, 'Победа H', 'ml', 'home', '', "
+               "1.3792, .70, .72, -.007, '')")
+    db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'totals', 'over', '5.5', .70, 1.4583, 1.4583)")
+    db.execute("INSERT INTO nhl_picks VALUES (1, 7, 'ТБ 5.5', 'totals', 'over', '5.5', "
+               "1.4583, .70, .72, .05, '')")
+    db.commit()
+    picks = pp.collect_picks(db, now=NOW)
+    by = {p["label"]: p for p in picks}
+    assert by["Победа H"]["is_value"] is False
+    assert abs(by["Победа H"]["ev"] - (-0.007)) < 1e-3
+    assert by["ТБ 5.5"]["is_value"] is True
+    assert abs(by["ТБ 5.5"]["ev"] - 0.05) < 1e-3
+    vo = pp.collect_picks(db, now=NOW, value_only=True)
+    assert [p["label"] for p in vo] == ["ТБ 5.5"]
+    # де-байас не трогает 72% (порог верхнего бакета 80%)
+    assert by["Победа H"]["prob_adj"] == 0.72
+    text = pp.render(picks, min_ev=pp.BOT_MIN_EV)
+    assert "ставим только валуи" in text and "Победа H" not in text
+    assert "💎 валуй" in pp.render(picks)
+
+
 def test_dashboard_section_and_endpoint_wiring(tmp_path):
     from footy import web
     html = open(web.DASHBOARD, encoding="utf-8").read()
     assert 'id="prelim"' in html and "Предварительные ставки" in html
     assert "/api/preliminary" in html and "setInterval" in html
+    assert "prelimValueOnly = true" in html and "только валуи" in html
+    assert "💎 валуй EV" in html and "только вероятная" in html
     src = open(web.__file__, encoding="utf-8").read()
     assert "/api/preliminary" in src
