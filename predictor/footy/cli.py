@@ -534,6 +534,18 @@ def cmd_exposure(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_mc(args: argparse.Namespace) -> int:
+    """Монте-Карло банка по когортам из БД (0 запросов к API, не автоставка)."""
+    _load_dotenv()
+    from . import mc_sim, real_bets as rb
+    db = rb.connect(args.db)
+    rows = mc_sim.run(db, bank=args.bank, days=args.days, source=args.source,
+                      cohort=args.cohort, runs=args.runs, daily_stop=args.daily_stop)
+    print(json.dumps(rows, ensure_ascii=False, indent=2, default=str) if args.json
+          else mc_sim.render(rows, args.bank))
+    return 0
+
+
 def cmd_evening_settle(args: argparse.Namespace) -> int:
     """Вечерний settle-прогон: grade советов + расчёт real_bets + needs_manual."""
     _load_dotenv()
@@ -1536,6 +1548,19 @@ def build_parser() -> argparse.ArgumentParser:
                     help="real_bets (деф.) или ноги песочницы/банка")
     sp.add_argument("--db", default=None)
     sp.set_defaults(func=cmd_exposure)
+
+    sp = sub.add_parser("mc", parents=[common],
+                        help="Монте-Карло банка: P(разорение), медиана/перцентили, "
+                             "просадка по когортам из БД (0 запросов к API)")
+    sp.add_argument("--days", type=int, default=200, help="горизонт в днях (×5 ставок/день)")
+    sp.add_argument("--bank", type=float, default=20000.0)
+    sp.add_argument("--cohort", default=None, help="фильтр когорты по подстроке (totals)")
+    sp.add_argument("--source", default="real", choices=["real", "vbank"])
+    sp.add_argument("--runs", type=int, default=10000)
+    sp.add_argument("--daily-stop", action="store_true",
+                    help="2 луза подряд — пропуск оставшихся ставок дня")
+    sp.add_argument("--db", default=None)
+    sp.set_defaults(func=cmd_mc)
 
     sp = sub.add_parser("evening-settle", parents=[common],
                         help="вечерний settle-прогон: grade советов, расчёт "

@@ -141,6 +141,12 @@
 <pre id="lag">—</pre>
 </details>
 
+<!-- ===================== СИМУЛЯЦИЯ ВЫЖИВАЕМОСТИ ===================== -->
+<details class="zone">
+<summary><h2>🎲 Симуляция выживаемости <span class="desc">Монте-Карло по когортам из БД (0 запросов к API): ставка флэт от стартового банка, разорение = банк ниже 100₽; не гарантия и не автоставка</span></h2></summary>
+<div class="card"><table id="mc"><tr><th>Когорта</th><th>P(разорение)</th><th>Медиана банка</th><th>5/95 перцентили</th><th>Макс. просадка</th><th>% в плюсе</th></tr></table></div>
+</details>
+
 <!-- ============================ ОСНОВНАЯ СТАТИСТИКА ============================ -->
 <details class="zone">
 <summary><h2>📊 Основная статистика <span class="desc">журналы трёх видов спорта, архив советов, калибровка, лаборатория</span></h2></summary>
@@ -535,6 +541,15 @@ function render(d) {
         <td class="nowrap ${pnlCls}">${(m.pnl>=0?"+":"") + num(m.pnl)} вирт</td></tr>`;
     }).join("") || "<tr><td colspan=6 class='muted'>закрытых виртуальных билетов пока нет — песочница рассчитывает ставки при работе miniapp</td></tr>");
   const L = d.lag || [];
+  const MC = d.mc || {};
+  document.getElementById("mc").innerHTML =
+    "<tr><th>Когорта</th><th>P(разорение)</th><th>Медиана банка</th><th>5/95 перцентили</th><th>Макс. просадка</th><th>% в плюсе</th></tr>" +
+    (err(MC) || (MC.rows || []).map(r =>
+      `<tr><td><b>${r.label}</b><div class="muted">winrate ${(r.winrate*100).toFixed(1)}% @ ${num(r.odds)} · n=${r.n} · ${MC.days} дн. × 5 ставок · ${MC.runs} прогонов</div></td>
+       <td class="${r.ruin > 0.05 ? "neg" : ""}">${(r.ruin*100).toFixed(2)}%</td>
+       <td>${num(r.median)}₽</td><td class="nowrap">${num(r.p5)} / ${num(r.p95)}₽</td>
+       <td>${(r.max_dd*100).toFixed(1)}%</td><td>${(r.plus*100).toFixed(1)}%</td></tr>`
+    ).join("") || "<tr><td colspan=6 class='muted'>когорт с рассчитанными ставками пока нет — симуляция появится после первых расчётов</td></tr>");
   document.getElementById("lag").textContent = err(L) ||
     (L.length ? L.slice(0, 10).map(s =>
       `${s.sport === 'hockey' ? '🏒' : '🏀'} ${s.home} — ${s.away}: ${s.market} ${s.side} ${s.point} ` +
