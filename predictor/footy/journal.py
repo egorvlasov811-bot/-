@@ -72,6 +72,8 @@ def connect(path: str = DEFAULT_DB) -> sqlite3.Connection:
     db.row_factory = sqlite3.Row
     _wal(db)
     db.executescript(SCHEMA)
+    from . import extra_markets   # доп. линии (периодные ИТБ всех матчей NHL)
+    db.executescript(extra_markets.SCHEMA)
     cols = {r[1] for r in db.execute("PRAGMA table_info(snapshots)")}
     for c in ("e_home", "e_draw", "e_away"):  # ClubElo (добавлено позже)
         if c not in cols:

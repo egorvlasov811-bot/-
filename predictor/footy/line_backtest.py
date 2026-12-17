@@ -11,11 +11,17 @@ nhl_results/nba_results (hockey_journal.outcome / basketball_journal.outcome).
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 TABLES = {"nhl": ("nhl_snapshots", "nhl_lines", "nhl_results"),
           "nba": ("nba_snapshots", "nba_lines", "nba_results")}
+PERIOD_TEAM_MIN_N = 30
+
+
+def _parse(ts: str) -> datetime:
+    return datetime.fromisoformat(ts.replace("Z", "+00:00"))
 
 
 def _outcome(sport, market, side, point, r):
@@ -23,9 +29,69 @@ def _outcome(sport, market, side, point, r):
         from . import hockey_journal as hj
         return hj.outcome(market, side, point or "", r["hg"], r["ag"],
                           r.get("last_period"),
-                          periods=(r.get("p1"), r.get("p2"), r.get("p3")))
+                          periods=(r.get("p1"), r.get("p2"), r.get("p3")),
+                          team_periods=(r.get("hp1"), r.get("ap1"), r.get("hp2"),
+                                        r.get("ap2"), r.get("hp3"), r.get("ap3")))
     from . import basketball_journal as bj
     return bj.outcome(market, side, point or "", r["hs"], r["as_"])
+
+
+def period_team_stats(db, days: int = 30, now: Optional[datetime] = None) -> list:
+    """Периодные ИТБ (extra_lines: team_totals_p1/p2, over, точка ≥0.5) против
+    факта — голы по командам и периодам из nhl_results. 4 когорты:
+    хозяева/гости × 1-й/2-й период. model=mean(fair), market=mean(1/ru),
+    fact=winrate по сыгранным. game_id extra_lines — id The Odds API, матч
+    ищем в nhl_snapshots по названиям и времени старта (±3 ч)."""
+    from . import teams
+    now = now or datetime.now(timezone.utc)
+    since = (now - timedelta(days=days)).isoformat(timespec="seconds")
+    try:
+        rows = db.execute(
+            "SELECT * FROM extra_lines WHERE sport='hockey' AND "
+            "market IN ('team_totals_p1','team_totals_p2') AND side LIKE '%_over' "
+            "AND taken_at >= ?", (since,)).fetchall()
+        snaps = db.execute("SELECT game_id, home, away, start FROM nhl_snapshots").fetchall()
+        results = {r["game_id"]: dict(r) for r in db.execute("SELECT * FROM nhl_results")}
+    except sqlite3.OperationalError:
+        return []
+    cohorts = {(p, t): {"n": 0, "decided": 0, "won": 0, "fair": [], "impl": []}
+               for p in ("1", "2") for t in ("team1", "team2")}
+    for r in rows:
+        try:
+            if float(r["point"]) < 0.5:
+                continue
+            ko = _parse(r["start"])
+        except (TypeError, ValueError):
+            continue
+        cands = {(s["home"], s["away"]): s for s in snaps
+                 if abs((_parse(s["start"]) - ko).total_seconds()) <= 3 * 3600}
+        g = teams.match_pair(r["home"], r["away"], cands)
+        if g is None:
+            continue
+        c = cohorts[(r["market"][-1], r["side"].split("_", 1)[0])]
+        c["n"] += 1
+        if r["fair"]:
+            c["fair"].append(r["fair"])
+        if r["ru"]:
+            c["impl"].append(1 / r["ru"])
+        res = results.get(g["game_id"])
+        if res:
+            o = _outcome("nhl", r["market"], r["side"], r["point"], res)
+            if o in (1, -1):
+                c["decided"] += 1
+                c["won"] += 1 if o == 1 else 0
+    labels = {("1", "team1"): "ИТБ хозяев 1-й период",
+              ("1", "team2"): "ИТБ гостей 1-й период",
+              ("2", "team1"): "ИТБ хозяев 2-й период",
+              ("2", "team2"): "ИТБ гостей 2-й период"}
+    out = []
+    for key in (("1", "team1"), ("1", "team2"), ("2", "team1"), ("2", "team2")):
+        c = cohorts[key]
+        mean = lambda xs: sum(xs) / len(xs) if xs else None
+        out.append({"label": labels[key], "n": c["n"], "decided": c["decided"],
+                    "model": mean(c["fair"]), "market": mean(c["impl"]),
+                    "fact": c["won"] / c["decided"] if c["decided"] else None})
+    return out
 
 
 def run(db, days: int = 30, sport: str = "nhl", min_ev: float = 0.03,
@@ -103,7 +169,8 @@ def run(db, days: int = 30, sport: str = "nhl", min_ev: float = 0.03,
             "winrate": won / len(decided) if decided else None,
             "roi": pnl / len(decided) if decided else None,
             "pnl_units": round(pnl, 2),
-            "by_market": by_market, "bets": bets}
+            "by_market": by_market, "bets": bets,
+            "period_teams": period_team_stats(db, days, now) if sport == "nhl" else []}
 
 
 def render(rep: dict) -> str:
@@ -131,6 +198,17 @@ def render(rep: dict) -> str:
             wr = f" · заход {pct(m['winrate'])}" if m["winrate"] is not None else ""
             lines.append(f"  {name}: {m['n']} ({m['w']}–{m['l']}, возврат {m['void']}) · "
                          f"ср. EV {pct(m['avg_ev'])}{wr}{roi}")
+    if rep.get("period_teams"):
+        lines += ["", f"Периодные ИТБ (extra_lines, все матчи NHL; значимо при "
+                      f"n≥{PERIOD_TEAM_MIN_N}):"]
+        f3 = lambda x: "—" if x is None else f"{x:.3f}"
+        for c in rep["period_teams"]:
+            if c["n"] < PERIOD_TEAM_MIN_N:
+                lines.append(f"  {c['label']}: недостаточно данных (N={c['n']})")
+            else:
+                lines.append(f"  {c['label']}: модель {f3(c['model'])}, "
+                             f"рынок {f3(c['market'])}, факт {f3(c['fact'])} "
+                             f"· {c['decided']} матчей.")
     lines += ["", "Это бэктест без реальных ставок: честная линия Pinnacle на момент "
               "снимка против цены Пари, исход — по фактическому счёту."]
     return "\n".join(lines)

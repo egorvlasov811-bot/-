@@ -74,14 +74,49 @@ def test_collect_premium_only_and_ev(tmp_path):
     n = db.execute("SELECT COUNT(*) FROM extra_lines").fetchone()[0]
     assert n == len(legs)
 
-    # без премиум-ноги кредиты не тратятся
+    # без премиум-ноги: только периодные ИТБ p1/p2 для всех матчей NHL
     prov2 = _Provider()
     assert em.collect(_view(prob=0.60), "hockey", prov2, "ev2", db=db) == []
-    assert prov2.calls == []
+    assert prov2.calls == ["team_totals_p1", "team_totals_p2"]
 
     # for_match: EV седа отрицательный — фильтр коридор 1.2–1.8 / EV ≥ +1% не пускает
     fm = em.for_match(db, "H", "A")
     assert fm == {"legs": [], "exotic": []}
+
+
+def test_collect_non_premium_nhl_gets_period_team_totals(tmp_path):
+    """Все матчи NHL (не только премиум): периодные ИТБ p1/p2 пишутся в
+    extra_lines; остальные 5 рынков не запрашиваются. NBA без премиум — 0."""
+    db = sqlite3.connect(str(tmp_path / "np.db"))
+    db.row_factory = sqlite3.Row
+
+    class P:
+        def __init__(self):
+            self.calls = []
+
+        def event_market(self, sport, eid, market):
+            self.calls.append(market)
+            if market in ("team_totals_p1", "team_totals_p2"):
+                p = market[-1]
+                return {"per_book": {"pinnacle": {"pteam": {
+                    p: {"team1": {"1.5": {"over": 1.65, "under": 2.3}},
+                        "team2": {"1.5": {"over": 2.1, "under": 1.75}}}}}}}
+            return {"per_book": {"pinnacle": {}}}
+
+    v = _view(prob=0.60, ru=1.9)          # не премиум
+    v.ru_odds = {"pari": {"pteam": {"1": {"team1": {"1.5": {"over": 1.72}}}}}}
+    prov = P()
+    legs = em.collect(v, "hockey", prov, "evNP", db=db)
+    assert prov.calls == ["team_totals_p1", "team_totals_p2"]
+    assert any(l["market"] == "team_totals_p1" and l["side"] == "team1_over"
+               and l["ru"] == 1.72 for l in legs)
+    n = db.execute("SELECT COUNT(*) FROM extra_lines WHERE market='team_totals_p1'")\
+        .fetchone()[0]
+    assert n >= 1
+    # NBA без премиум-ноги — кредиты не тратятся
+    prov2 = P()
+    assert em.collect(v, "basketball", prov2, "evNBA", db=db) == []
+    assert prov2.calls == []
 
 
 def test_collect_nba_halves(tmp_path):

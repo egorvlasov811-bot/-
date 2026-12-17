@@ -1,13 +1,15 @@
-"""Дополнительные рынки Pinnacle для премиум-кандидатов NHL/NBA.
+"""Дополнительные рынки Pinnacle NHL/NBA.
 
-Основной прогон тянет только h2h/totals/spreads. Здесь для матчей, где уже
-есть премиум-нога (шанс ≥ PREMIUM_MIN_P по цене не ниже честного порога),
-дозапрашиваются по одному матчу: инд. тоталы команд, периодные тоталы и
-форы по периодам (NHL p1/p2, NBA h1/q1). Честная вероятность — Shin по
-сырой линии Pinnacle; цена — Пари/Фонбет из уже полученного ru_odds
-(периодные форы у Пари не предлагаются — остаются справкой без EV).
-Только отображение и журнал extra_lines: ничего не ставит.
-Кредиты: ~1 за рынок за матч (5 рынков × 1–3 матча в день).
+Основной прогон тянет только h2h/totals/spreads. Здесь дозапрашиваются по
+одному матчу: инд. тоталы команд, периодные тоталы и форы по периодам
+(NHL p1/p2, NBA h1/q1). Охват:
+  * NHL: периодные ИТБ (team_totals_p1/p2) — для ВСЕХ матчей (набор данных
+    для отчёта «модель/рынок/факт», ~2 кредита за матч); остальные 5
+    рынков — только премиум-кандидаты;
+  * NBA: всё только для премиум-кандидатов (экономия кредитов).
+Честная вероятность — Shin по сырой линии Pinnacle; цена — максимум из
+Пари/Фонбет/Марафон (line-shopping). Только отображение и журнал
+extra_lines: ничего не ставит.
 """
 
 from __future__ import annotations
@@ -126,12 +128,19 @@ def _ru_price(ru_odds: dict, market: str, side: str, point: str) -> Optional[flo
 
 def collect(v, sport: str, provider, event_id: str, db=None,
             now: Optional[datetime] = None) -> List[dict]:
-    """Дозапрос доп. рынков для премиум-кандидата. Без премиум-ноги не тратит
-    кредиты. Возвращает ноги с EV (по убыванию), пишет extra_lines."""
+    """Дозапрос доп. рынков. NHL: периодные ИТБ p1/p2 — все матчи, остальные
+    рынки — премиум-кандидаты; NBA: только премиум. Возвращает ноги с EV
+    (по убыванию), пишет extra_lines."""
     from . import vbank
     from .value import remove_margin_shin
-    if sport not in MARKETS or not event_id or not _premium_leg(v):
+    if sport not in MARKETS or not event_id:
         return []
+    premium = _premium_leg(v)
+    if sport == "basketball" and not premium:
+        return []                     # NBA: только премиум (экономия кредитов)
+    markets = MARKETS[sport]
+    if sport == "hockey" and not premium:
+        markets = ("team_totals_p1", "team_totals_p2")   # периодные ИТБ — все матчи NHL
     db = db if db is not None else vbank.connect()
     db.executescript(SCHEMA)
     cols = {r[1] for r in db.execute("PRAGMA table_info(extra_lines)")}
@@ -144,7 +153,7 @@ def collect(v, sport: str, provider, event_id: str, db=None,
     g = v.game
     ru_odds = getattr(v, "ru_odds", None) or {}
     out: List[dict] = []
-    for market in MARKETS[sport]:
+    for market in markets:
         try:
             data = provider.event_market(SPORT_KEY[sport], event_id, market)
         except Exception:

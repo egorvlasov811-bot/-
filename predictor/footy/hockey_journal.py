@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS nhl_picks (
 );
 CREATE TABLE IF NOT EXISTS nhl_results (
   game_id INTEGER PRIMARY KEY, hg INTEGER, ag INTEGER, last_period TEXT,
-  p1 INTEGER, p2 INTEGER, p3 INTEGER   -- голы по периодам (для ТБ 0.5 периодов)
+  p1 INTEGER, p2 INTEGER, p3 INTEGER,   -- голы по периодам (для ТБ 0.5 периодов)
+  hp1 INTEGER, ap1 INTEGER, hp2 INTEGER, ap2 INTEGER, hp3 INTEGER, ap3 INTEGER
 );
 -- КХЛ: каркас на будущее (The Odds API пока не покрывает КХЛ — снимки пустые;
 -- линия Пари/Фонбета есть, коды исходов те же, что у НХЛ). Итогов нет:
@@ -65,6 +66,9 @@ def connect(path: Optional[str] = None) -> sqlite3.Connection:
     cols = {r[1] for r in db.execute("PRAGMA table_info(nhl_results)")}
     for c in ("p1", "p2", "p3"):
         if c not in cols:    # голы по периодам (добавлено позже)
+            db.execute(f"ALTER TABLE nhl_results ADD COLUMN {c} INTEGER")
+    for c in ("hp1", "ap1", "hp2", "ap2", "hp3", "ap3"):
+        if c not in cols:    # голы по командам и периодам (периодные ИТБ)
             db.execute(f"ALTER TABLE nhl_results ADD COLUMN {c} INTEGER")
     return db
 
@@ -134,8 +138,10 @@ def update_results(db: sqlite3.Connection, data, now: Optional[datetime] = None)
         for g in games:
             if g.id in want and g.finished:
                 pg = g.period_goals or (None, None, None)
-                db.execute("INSERT OR REPLACE INTO nhl_results VALUES (?,?,?,?,?,?,?)",
-                           (g.id, g.hg, g.ag, g.last_period, *pg))
+                tp = g.team_period_goals or (None,) * 6
+                db.execute("INSERT OR REPLACE INTO nhl_results VALUES "
+                           "(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                           (g.id, g.hg, g.ag, g.last_period, *pg, *tp))
                 done += 1
         db.commit()
     db.commit()
@@ -147,11 +153,24 @@ def _parse(ts: str) -> datetime:
 
 
 def outcome(market: str, side: str, point: str, hg: int, ag: int,
-            last_period: Optional[str], periods: Optional[tuple] = None) -> Optional[int]:
+            last_period: Optional[str], periods: Optional[tuple] = None,
+            team_periods: Optional[tuple] = None) -> Optional[int]:
     """+1 выигрыш, 0 возврат, −1 проигрыш. Рынки «reg*»/«team» — по счёту
     основного времени (как у Пари), остальные — по итоговому (с ОТ).
-    «ptot» — тотал периода: side «1_over»/«2_under», нужны голы по периодам."""
+    «ptot» — тотал периода: side «1_over»/«2_under», нужны голы по периодам.
+    «team_totals_p1/p2/p3» — периодный ИТБ команды: side «team1_over»/…,
+    нужны голы по командам и периодам (hp1, ap1, hp2, ap2, hp3, ap3)."""
     sgn = lambda x: (x > 0) - (x < 0)
+    if market.startswith("team_totals_p"):
+        if not team_periods or len(team_periods) < 6:
+            return None
+        p = int(market.rsplit("_", 1)[1][1:])
+        team, ou = side.split("_", 1)
+        goals = team_periods[(p - 1) * 2 + (0 if team == "team1" else 1)]
+        if goals is None:
+            return None
+        over = goals > float(point)
+        return 1 if over == (ou == "over") else -1
     if market == "ptot":
         p, ou = side.split("_")
         if not periods or len(periods) < 3 or periods[int(p) - 1] is None:
