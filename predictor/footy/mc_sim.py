@@ -145,10 +145,15 @@ def render(rows: List[dict], bank: float) -> str:
 
 def summary(db, bank: float = 20000.0, days: int = 90, runs: int = 2000,
             now=None) -> dict:
-    """Блок дашборда «Симуляция выживаемости» (кэш 1 ч, только БД)."""
+    """Блок дашборда «Симуляция выживаемости» (кэш 1 ч, только БД).
+    Когорты real_bets; пока их нет — fallback на ноги песочницы/банка."""
     if _CACHE["data"] is not None and time.time() - _CACHE["ts"] < CACHE_TTL:
         return _CACHE["data"]
+    source = "real"
     rows = run(db, bank=bank, days=days, runs=runs, seed=42, now=now)
-    data = {"bank": bank, "days": days, "runs": runs, "rows": rows}
+    if not rows:
+        source = "vbank"
+        rows = run(db, bank=bank, days=days, source="vbank", runs=runs, seed=42, now=now)
+    data = {"bank": bank, "days": days, "runs": runs, "source": source, "rows": rows}
     _CACHE.update(ts=time.time(), data=data)
     return data

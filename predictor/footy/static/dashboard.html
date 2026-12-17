@@ -545,7 +545,7 @@ function render(d) {
   document.getElementById("mc").innerHTML =
     "<tr><th>Когорта</th><th>P(разорение)</th><th>Медиана банка</th><th>5/95 перцентили</th><th>Макс. просадка</th><th>% в плюсе</th></tr>" +
     (err(MC) || (MC.rows || []).map(r =>
-      `<tr><td><b>${r.label}</b><div class="muted">winrate ${(r.winrate*100).toFixed(1)}% @ ${num(r.odds)} · n=${r.n} · ${MC.days} дн. × 5 ставок · ${MC.runs} прогонов</div></td>
+      `<tr><td><b>${r.label}</b><div class="muted">winrate ${(r.winrate*100).toFixed(1)}% @ ${num(r.odds)} · n=${r.n} · ${MC.days} дн. × 5 ставок · ${MC.runs} прогонов · источник: ${MC.source === "vbank" ? "песочница/банк" : "real_bets"}</div></td>
        <td class="${r.ruin > 0.05 ? "neg" : ""}">${(r.ruin*100).toFixed(2)}%</td>
        <td>${num(r.median)}₽</td><td class="nowrap">${num(r.p5)} / ${num(r.p95)}₽</td>
        <td>${(r.max_dd*100).toFixed(1)}%</td><td>${(r.plus*100).toFixed(1)}%</td></tr>`
