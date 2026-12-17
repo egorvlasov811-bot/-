@@ -72,6 +72,8 @@ def _is_fixed(ts: str) -> bool:
 
 
 SOON_MIN = 30                # до старта < 30 мин — бейдж «скоро старт»
+PAST_H = 2                   # матч начался ≤ 2 ч назад — лаг ещё полезен
+FUTURE_H = 24                # горизонт будущих матчей для лаг-сигналов
 
 
 def start_info(start: str, now: datetime) -> tuple:
@@ -107,12 +109,14 @@ def find(db_path: Optional[str] = None, sports=("hockey", "basketball", "khl"),
             for old, new in zip(rs, rs[1:]):
                 if old["taken_at"] == new["taken_at"]:
                     continue
-                # матч должен быть впереди: сыгранные/начавшиеся — не сигнал
+                # окно матча: начался ≤ 2 ч назад (Пари ещё могла не обновить
+                # линию) или стартует в ближайшие 24 ч; сыгранные давно — нет
                 try:
                     st = datetime.fromisoformat(new["start"].replace("Z", "+00:00"))
                 except (ValueError, AttributeError):
                     continue
-                if st <= now:
+                if not (now - timedelta(hours=PAST_H) <= st
+                        <= now + timedelta(hours=FUTURE_H)):
                     continue
                 gap = _dt_min(old["taken_at"], new["taken_at"])
                 # стык фикс→динамик (один снимок у 21:00 МСК, второй нет):
@@ -151,13 +155,15 @@ def find(db_path: Optional[str] = None, sports=("hockey", "basketball", "khl"),
 
 def render(signals: List[dict]) -> str:
     if not signals:
-        return ("Lag-сигналов нет — Пари успевает за Pinnacle "
-                "(окно 15–120 мин, стык фикс/динамик до 180).")
+        return ("Lag-сигналов нет сегодня — Пари успевает за Pinnacle "
+                "(окно 15–120 мин, стык фикс/динамик до 180; "
+                "матчи от −2 ч до +24 ч).")
     lines = ["⚡ Lag-сигналы (Pinnacle сдвинулась ≥0.02 кэфа, Пари ещё нет; "
-             "только будущие матчи):"]
+             "матчи от −2 ч до +24 ч):"]
     for s in signals[:10]:
-        soon = (" ⏰ скоро старт" if s.get("mins_to_start", 10 ** 9) < SOON_MIN
-                else "")
+        mins = s.get("mins_to_start", 10 ** 9)
+        soon = (" ⏰ скоро старт" if 0 <= mins < SOON_MIN else
+                f" ▶ матч идёт ({-mins} мин)" if mins < 0 else "")
         lines.append(f"  {s.get('start_human', '')} · {s['home']} — {s['away']} "
                      f"[{s['sport']}]: {s['market']} {s['side']} {s['point']} "
                      f"кэф {s['odds0']:.2f}→{s['odds1']:.2f} ({s['shift']:+.2f}) за {s['gap_min']} мин, "

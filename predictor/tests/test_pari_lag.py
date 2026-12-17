@@ -85,20 +85,25 @@ def test_junction_fixed21_dyn22_gap60_caught(tmp_path):
     assert len(sig) == 1 and sig[0]["gap_min"] == 60
 
 
-def test_past_start_filtered_and_start_payload(tmp_path):
-    """Матч со start в прошлом → find пусто; в будущем → сигнал с start/
-    start_human; до старта < 30 мин — бейдж «скоро старт»."""
+def test_start_window_past_future_and_payload(tmp_path):
+    """Окно матча −2 ч…+24 ч: вчера → нет; через 3 ч → есть; 1 ч назад →
+    есть; через 25 ч → нет. Payload start/start_human; бейдж «скоро старт»."""
     path = str(tmp_path / "past.db")
     _seed(path)                                   # start = NOW + 3 ч
-    assert _find(path, now=NOW + timedelta(hours=4)) == []
+    assert _find(path, now=NOW + timedelta(hours=28)) == []   # вчера
+    assert _find(path, now=NOW - timedelta(hours=22)) == []   # через 25 ч
     sig = _find(path)
     assert len(sig) == 1
     assert sig[0]["start"] and sig[0]["start_human"].startswith("матч ")
     assert sig[0]["mins_to_start"] == 180
     assert "скоро старт" not in pari_lag.render(sig)
+    live = _find(path, now=NOW + timedelta(hours=4))          # начался 1 ч назад
+    assert len(live) == 1 and live[0]["mins_to_start"] == -60
+    assert "▶ матч идёт" in pari_lag.render(live)
     sig2 = _find(path, now=NOW + timedelta(hours=2, minutes=40))
     assert len(sig2) == 1 and sig2[0]["mins_to_start"] == 20
     assert "⏰ скоро старт" in pari_lag.render(sig2)
+    assert "нет сегодня" in pari_lag.render([])
 
 
 def test_dynamic_dynamic_window_stays_120(tmp_path, monkeypatch):

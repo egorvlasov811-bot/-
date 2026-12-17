@@ -644,8 +644,9 @@ function render(d) {
       `${s.sport === 'hockey' ? '🏒' : '🏀'} ${s.start_human || ""} · ${s.home} — ${s.away}: ${s.market} ${s.side} ${s.point} ` +
       `кэф ${num(s.odds0)}→${num(s.odds1)} (${s.shift >= 0 ? "+" : ""}${num(s.shift)}) за ${s.gap_min} мин, ` +
       `Пари ${s.price.toFixed(2)} EV ${(s.ev*100).toFixed(1)}%` +
-      ((s.mins_to_start != null && s.mins_to_start < 30) ? " ⏰ скоро старт" : "")).join("\n")
-     : "lag-сигналов нет — Пари успевает за Pinnacle (окно 15–120 мин, стык фикс/динамик до 180)");
+      ((s.mins_to_start != null && s.mins_to_start < 0) ? ` ▶ матч идёт (${-s.mins_to_start} мин)` :
+        (s.mins_to_start != null && s.mins_to_start < 30) ? " ⏰ скоро старт" : "")).join("\n")
+     : "lag-сигналов нет сегодня — Пари успевает за Pinnacle (окно 15–120 мин, стык фикс/динамик до 180; матчи от −2 ч до +24 ч)");
   // статистика
   document.getElementById("journals").innerHTML =
     journalCard("⚽ Футбол", d.football) + journalCard("🏒 NHL", d.nhl) + journalCard("🏀 NBA", d.nba);
