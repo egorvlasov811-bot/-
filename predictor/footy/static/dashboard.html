@@ -673,9 +673,22 @@ function prelimFactors(f) {
   const b2b = ["home", "away"].filter(s => (f.b2b || {})[s])
     .map(s => s === "home" ? "хозяева играли вчера" : "гости играли вчера").join(", ") || "—";
   const nd = v => v == null ? "нет данных" : v;
-  return [["🏥 Травмы", inj.join(", ") || "—"], ["🥅 Вратари", g], ["🔄 B2B", b2b],
-          ["📊 PDO", nd(f.pdo)], ["🏒 Броски", nd(f.shots)],
-          ["✈️ Перелёты", nd(f.travel)], ["⚖️ Судьи", nd(f.referees)]];
+  // shadow-фичи nhl_team_form: отображение, не расчёт, до валидации CLV
+  const sides = (v, fmt) => {
+    if (!v) return "нет данных";
+    const parts = [];
+    for (const s of ["home", "away"]) if (v[s]) parts.push(fmt(v[s]));
+    return parts.join("; ") || "нет данных";
+  };
+  const f3 = x => x == null ? "нет данных" : x.toFixed(3);
+  const f1 = x => x == null ? "нет данных" : x.toFixed(1);
+  return [["🏥 Травмы", inj.join(", ") || "—"], ["🥅 Вратари", g],
+          ["📈 GSAx", sides(f.gsax, d => `${d.team}: ${d.goalie || "—"} GSAx/60 ${d.gsax60 >= 0 ? "+" : ""}${d.gsax60.toFixed(2)}`)],
+          ["🔄 B2B", b2b],
+          ["📊 PDO", sides(f.pdo, d => `${d.team}: сезон ${d.season.toFixed(3)} → последние 10 ${f3(d.last10)}`)],
+          ["🏒 Броски", sides(f.shots, d => `${d.team}: сезон ${d.season.toFixed(1)}/матч, последние 5 ${f1(d.last5)}`)],
+          ["✈️ Перелёты", sides(f.travel, d => `${d.team}: ${Math.round(d.km)} км`)],
+          ["⚖️ Судьи", nd(f.referees)]];
 }
 function renderPrelim() {
   const rows = prelimData.filter(p => (prelimFilter === "all" || p.sport === prelimFilter)

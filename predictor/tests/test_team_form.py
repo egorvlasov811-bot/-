@@ -1,0 +1,128 @@
+"""Shadow-фичи nhl_team_form: сбор из моков NHL Stats/MoneyPuck и показ в
+карточке preliminary. Главное: EV/вероятность НЕ меняются от наличия фич.
+Офлайн: NhlData/MoneyPuck подменены моками (гард conftest)."""
+from datetime import datetime, timezone
+
+from footy import preliminary_picks as pp, team_form
+from footy.data.nhl import NhlGame
+
+NOW = datetime(2026, 12, 17, 12, 0, tzinfo=timezone.utc)
+START = "2026-12-18T00:30:00Z"
+HOME, AWAY = "New Jersey Devils", "Toronto Maple Leafs"
+
+
+def _g(i, day, home, away, hs, as_, hg, ag):
+    return NhlGame(id=i, date=day, start=f"{day}T00:00:00Z", home=home, away=away,
+                   home_abbr="NJD", away_abbr="TOR", state="OFF", hg=hg, ag=ag,
+                   home_sog=hs, away_sog=as_, last_period="REG")
+
+
+class _FakeNhl:
+    def __init__(self, games):
+        self.games = games
+
+    def range(self, d0, d1):
+        return list(self.games)
+
+
+class _FakePuck:
+    def goalie(self, name):
+        return {"gsax60": 0.35} if name == "Goalie H" else None
+
+
+def _games():
+    return [
+        _g(1, "2026-12-10", HOME, "X", 30, 20, 3, 1),
+        _g(2, "2026-12-11", HOME, "X", 28, 22, 2, 2),
+        _g(3, "2026-12-12", HOME, "X", 32, 24, 4, 2),
+        _g(4, "2026-12-13", HOME, "X", 26, 26, 1, 3),
+        _g(5, "2026-12-14", HOME, "X", 30, 20, 3, 1),
+        _g(6, "2026-12-17", HOME, "X", 34, 18, 5, 0),   # вчера → B2B
+        _g(7, "2026-12-16", AWAY, "X", 25, 25, 2, 2),
+    ]
+
+
+def _db(tmp_path):
+    from footy import hockey_journal as hj
+    db = hj.connect(str(tmp_path / "tf.db"))
+    db.execute("INSERT INTO nhl_snapshots (id, taken_at, game_id, home, away, start) "
+               "VALUES (1, ?, 7, ?, ?, ?)", (NOW.isoformat(), HOME, AWAY, START))
+    db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'ml', 'home', '', .70, 1.5, 1.5)")
+    db.execute("INSERT INTO nhl_picks VALUES (1, 7, 'Победа NJD', 'ml', 'home', '', "
+               "1.5, .70, .72, .08, '')")
+    db.commit()
+    return db
+
+
+def test_fill_from_mocked_sources(tmp_path):
+    db = _db(tmp_path)
+    n = team_form.fill(db, [{"home": HOME, "away": AWAY, "start": START,
+                             "g_home": "Goalie H", "g_away": "Goalie A"}],
+                       now=NOW, nhl=_FakeNhl(_games()), moneypuck=_FakePuck())
+    assert n == 2
+    h = team_form.latest(db, HOME, NOW)
+    assert h["shots_for"] == 30.0                     # 180 бросков / 6 матчей
+    assert abs(h["pdo"] - (18 / 180 + 121 / 130)) < 1e-9
+    assert h["last5_shots"] == 30.0                   # 150 / 5
+    assert abs(h["last10_pdo"] - h["pdo"]) < 1e-9     # окно 10 >= 6 матчей
+    assert h["b2b_flag"] == 1 and h["travel_km"] is None and h["xg"] is None
+    assert h["gsax60"] == 0.35 and h["goalie"] == "Goalie H"
+    a = team_form.latest(db, AWAY, NOW)
+    assert a["shots_for"] == 25.0 and a["b2b_flag"] == 0 and a["gsax60"] is None
+
+
+def test_features_shown_and_ev_unchanged(tmp_path):
+    db = _db(tmp_path)
+    before = pp.collect_picks(db, now=NOW)
+    assert before[0]["features"]["pdo"] is None       # до сбора — «нет данных»
+    team_form.fill(db, [{"home": HOME, "away": AWAY, "start": START,
+                         "g_home": "Goalie H", "g_away": "Goalie A"}],
+                   now=NOW, nhl=_FakeNhl(_games()), moneypuck=_FakePuck())
+    after = pp.collect_picks(db, now=NOW)
+    # защита от включения shadow-фич в расчёт: p/EV/стейк не изменились
+    assert after[0]["ev"] == before[0]["ev"] == 0.72 * 1.5 - 1
+    assert after[0]["prob"] == before[0]["prob"] == 0.72
+    assert after[0]["prob_adj"] == before[0]["prob_adj"]
+    f = after[0]["features"]
+    assert abs(f["pdo"]["home"]["season"] - (18 / 180 + 121 / 130)) < 1e-9
+    assert f["pdo"]["home"]["last10"] is not None
+    assert f["shots"]["home"]["season"] == 30.0 and f["shots"]["home"]["last5"] == 30.0
+    assert f["shots"]["away"]["season"] == 25.0
+    assert f["gsax"]["home"]["gsax60"] == 0.35 and f["gsax"]["away"] is None
+    assert f["travel"] is None                        # источника нет — честно
+    text = pp.render(after)
+    assert "сезон 1.031 → последние 10" in text
+    assert "сезон 30.0/матч, последние 5 30.0" in text
+    assert "GSAx/60 +0.35" in text
+    assert "Перелёты: нет данных" in text and "Судьи: нет данных" in text
+
+
+def test_snapshot_hook_fills_form(tmp_path, monkeypatch):
+    """snapshot_all дозаполняет nhl_team_form; сбой сбора не ломает снимок."""
+    from footy import hockey_journal as hj
+
+    class _Svc:
+        def upcoming(self, days=2):
+            return [_g(7, "2026-12-18", HOME, AWAY, None, None, None, None)]
+
+        def analyze(self, g):
+            class V:
+                game = g
+                model = {"ml_home": 0.7}
+                line = {"ml": {"home": 1.5}}
+                bets = []
+                picks = []
+                goalies = None
+            return V()
+
+    db = hj.connect(str(tmp_path / "hook.db"))
+    calls = []
+    monkeypatch.setattr(team_form, "fill",
+                        lambda db, entries, now=None, **kw: calls.append(entries) or 0)
+    assert hj.snapshot_all(_Svc(), db, now=NOW) == 1
+    assert calls and calls[0][0]["home"] == HOME and calls[0][0]["start"] == _g(
+        7, "2026-12-18", HOME, AWAY, None, None, None, None).start
+    # сбой сбора shadow-фич не ломает снимок
+    monkeypatch.setattr(team_form, "fill",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert hj.snapshot_all(_Svc(), db, now=NOW) == 1

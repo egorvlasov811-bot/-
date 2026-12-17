@@ -9,8 +9,9 @@ rolling-слоем (rolling_form.leg_estimate) по extra_lines. Только ч
 Порог 0.68 — ДО де-байаса верхнего бакета (≥80% → −3 п.п.); в карточке
 показывается «сырая → скорректированная», EV считается по скорректированной.
 Факторы модели собираются из БД: травмы (nhl_injuries), вратари
-(g_home/g_away/g_confirmed снимка), B2B (расписание снимков). PDO, броски,
-перелёты и судьи в БД не хранятся — показываются как «нет данных».
+(g_home/g_away/g_confirmed снимка), B2B (расписание снимков). PDO, броски и
+GSAx — shadow-строки nhl_team_form (team_form.fill при снимке): отображение,
+не расчёт, до валидации CLV. Перелёты и судьи не собираются — «нет данных».
 
 CLI: python -m footy preliminary [--sport nhl|nba] [--min-prob 0.68]
      [--hours-before 2]  # за 1–2 часа до матча — повторное обновление
@@ -104,19 +105,43 @@ def _goalies(db, snap: dict) -> Optional[dict]:
             "away": {"name": snap.get("g_away"), "confirmed": conf}}
 
 
+def _abbr(team: str) -> str:
+    from .data.nhl import NHL_TEAMS
+    for ab, name in NHL_TEAMS.items():
+        if name == team:
+            return ab
+    return team
+
+
+def _form_side(row: Optional[dict], team: str, mapping: dict) -> Optional[dict]:
+    """mapping: ключ карточки -> колонка nhl_team_form; нет значения — None."""
+    if row is None or row.get(next(iter(mapping.values()))) is None:
+        return None
+    return {"team": _abbr(team), **{k: row.get(c) for k, c in mapping.items()}}
+
+
 def _features(db, sport: str, s_t: str, snap: dict, now: datetime) -> dict:
     home, away, start = snap["home"], snap["away"], snap["start"]
+    # shadow-фичи: отображение, не расчёт, до валидации CLV (nhl_team_form)
+    from . import team_form
+    fh = team_form.latest(db, home, now) if sport == "nhl" else None
+    fa = team_form.latest(db, away, now) if sport == "nhl" else None
+
+    def pair(mapping):
+        h, a = _form_side(fh, home, mapping), _form_side(fa, away, mapping)
+        return {"home": h, "away": a} if (h or a) else None
+
     return {
         "injuries": {"home": _injuries(db, home) if sport == "nhl" else [],
                      "away": _injuries(db, away) if sport == "nhl" else []},
         "goalies": _goalies(db, snap) if sport == "nhl" else None,
-        "gsax": None,          # MoneyPuck — только live-сервис, в БД нет
+        "gsax": pair({"gsax60": "gsax60", "goalie": "goalie"}),
         "b2b": {"home": _b2b(db, s_t, home, start),
                 "away": _b2b(db, s_t, away, start)},
-        "pdo": None,           # в проекте не считается
-        "shots": None,         # бросковые рейтинги — live-модель, в БД нет
-        "travel": None,        # перелёты не собираются
-        "referees": None,      # судьи не собираются
+        "pdo": pair({"season": "pdo", "last10": "last10_pdo"}),
+        "shots": pair({"season": "shots_for", "last5": "last5_shots"}),
+        "travel": pair({"km": "travel_km"}),
+        "referees": None,      # судьи: нет разрешённого источника, отложено
     }
 
 
@@ -248,6 +273,28 @@ def _f_line(f: dict, key: str) -> str:
     if key == "b2b":
         parts = [f"{s} играл вчера" for s in ("home", "away") if v.get(s)]
         return ", ".join(parts) or "—"
+    if key in ("pdo", "shots", "travel", "gsax"):
+        if not v:
+            return "нет данных"
+        parts = []
+        for s in ("home", "away"):
+            d = v.get(s)
+            if not d:
+                continue
+            t = d["team"]
+            if key == "pdo":
+                parts.append(f"{t}: сезон {d['season']:.3f} → последние 10 "
+                             + (f"{d['last10']:.3f}" if d["last10"] is not None
+                                else "нет данных"))
+            elif key == "shots":
+                parts.append(f"{t}: сезон {d['season']:.1f}/матч, последние 5 "
+                             + (f"{d['last5']:.1f}" if d["last5"] is not None
+                                else "нет данных"))
+            elif key == "travel":
+                parts.append(f"{t}: {d['km']:.0f} км")
+            else:
+                parts.append(f"{t}: {d['goalie'] or '—'} GSAx/60 {d['gsax60']:+.2f}")
+        return "; ".join(parts) or "нет данных"
     return "нет данных" if v is None else str(v)
 
 
@@ -274,6 +321,7 @@ def render(picks: List[dict], min_ev: Optional[float] = None) -> str:
         f = p["features"]
         lines.append(f"🏥 Травмы: {_f_line(f, 'injuries')}")
         lines.append(f"🥅 Вратари: {_f_line(f, 'goalies')}")
+        lines.append(f"📈 GSAx: {_f_line(f, 'gsax')}")
         lines.append(f"🔄 B2B: {_f_line(f, 'b2b')}")
         lines.append(f"📊 PDO: {_f_line(f, 'pdo')}")
         lines.append(f"🏒 Броски: {_f_line(f, 'shots')}")

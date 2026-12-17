@@ -408,15 +408,28 @@ def snapshot_all(service, db: sqlite3.Connection, hours: float = 30.0,
     """Снимок всех матчей в ближайшие hours часов: один запрос линии (3 кредита)."""
     now = now or datetime.now(timezone.utc)
     n = 0
+    entries = []
     for g in service.upcoming(days=2):
         st = _parse(g.start)
         if not now < st <= now + timedelta(hours=hours):
             continue
         try:
-            if record(db, service.analyze(g), now):
+            v = service.analyze(g)
+            if record(db, v, now):
                 n += 1
+                gh, ga = v.goalies or (None, None)
+                entries.append({"home": g.home, "away": g.away, "start": g.start,
+                                "g_home": gh.name if gh else None,
+                                "g_away": ga.name if ga else None})
         except Exception as e:
             print(f"NHL {g.home} — {g.away}: {e}")
+    if entries:
+        # shadow-фичи: отображение, не расчёт, до валидации CLV; сбой не ломает снимок
+        try:
+            from . import team_form
+            team_form.fill(db, entries, now=now)
+        except Exception as e:
+            print(f"nhl_team_form: {type(e).__name__}: {e}")
     return n
 
 
