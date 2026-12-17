@@ -7,8 +7,10 @@ import pytest
 
 from footy import cli, daily_alerts, express as ex, picks, value_bets as vb
 
-NOW = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
-DAY = "2026-12-17"
+# NOW/DAY — от текущей даты: place_today/find внутри берут реальные часы,
+# фиксированная дата ломается при смене суток (матчи уходят в прошлое)
+NOW = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
+DAY = (NOW + timedelta(days=1)).date().isoformat()
 
 
 def _row(i, prob=0.58, odds=1.85, start=None, market="team", side="home_over",
