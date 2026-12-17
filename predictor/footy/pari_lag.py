@@ -1,7 +1,7 @@
 """Lag-сигналы: Pinnacle сдвинулась, Пари/Фонбет ещё нет.
 
 Сравниваем соседние снимки одного исхода с интервалом 15–120 минут;
-на стыке фикс 19:00 МСК → почасовой динамик окно расширено до 180 минут
+на стыке фикс 21:00 МСК → почасовой динамик окно расширено до 180 минут
 (срабатывания расширенного окна логируются в logs/pari_lag.log).
 Сдвиг измеряется по честному кэфу Pinnacle (1/fair после vig-removal —
 сырые кэфы Pinnacle в снимках не хранятся, честный кэф повторяет её линию
@@ -22,9 +22,9 @@ MIN_EV = 0.005
 PRICE_EPS = 0.005
 MIN_GAP_MIN = 15             # окно интервала между снимками
 MAX_GAP_MIN = 120            # обычное окно (динамик-динамик)
-JUNCTION_MAX_GAP_MIN = 180   # стык фикс 19:00 МСК → динамик (логируется)
-FIXED_MSK_HOUR = 19          # плановый фикс-снимок (ai.footy.line-snapshot-fixed)
-FIXED_TOL_MIN = 30           # «близко к 19:00 МСК»
+JUNCTION_MAX_GAP_MIN = 180   # стык фикс 21:00 МСК → динамик (логируется)
+FIXED_MSK_HOUR = 21          # плановый фикс-снимок (ai.footy.line-snapshot-fixed)
+FIXED_TOL_MIN = 30           # «близко к 21:00 МСК»
 MSK = timezone(timedelta(hours=3))
 
 LOG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -62,7 +62,7 @@ def _dt_min(a: str, b: str) -> float:
 
 
 def _is_fixed(ts: str) -> bool:
-    """Снимок фикс-агента: taken_at близок к 19:00 МСК (±45 мин).
+    """Снимок фикс-агента: taken_at близок к 21:00 МСК (±45 мин).
     Колонки-маркера в снимках нет — детекция по времени запуска."""
     try:
         t = datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(MSK)
@@ -96,7 +96,7 @@ def find(db_path: Optional[str] = None, sports=("hockey", "basketball", "khl"),
                 if old["taken_at"] == new["taken_at"]:
                     continue
                 gap = _dt_min(old["taken_at"], new["taken_at"])
-                # стык фикс→динамик (один снимок у 19:00 МСК, второй нет):
+                # стык фикс→динамик (один снимок у 21:00 МСК, второй нет):
                 # окно до 180 мин; обычные пары динамик-динамик — до max_gap
                 junction = _is_fixed(old["taken_at"]) != _is_fixed(new["taken_at"])
                 hi = max(max_gap, JUNCTION_MAX_GAP_MIN) if junction else max_gap

@@ -1,12 +1,12 @@
 """Lag-сигналы: кэф Pinnacle (1/fair) сдвинулся ≥0.02 за 15–120 мин
-(стык фикс 19:00 МСК → динамик — до 180, логируется), цена Пари прежняя, EV плюс."""
+(стык фикс 21:00 МСК → динамик — до 180, логируется), цена Пари прежняя, EV плюс."""
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
 from footy import pari_lag
 
 NOW = datetime(2026, 12, 16, 20, 0, tzinfo=timezone.utc)
-FIXED_T0 = datetime(2026, 12, 16, 16, 0, tzinfo=timezone.utc)   # 19:00 МСК
+FIXED_T0 = datetime(2026, 12, 16, 18, 0, tzinfo=timezone.utc)   # 21:00 МСК
 DYN_T0 = datetime(2026, 12, 16, 17, 0, tzinfo=timezone.utc)     # 20:00 МСК
 
 
@@ -60,7 +60,7 @@ def test_lag_signal_and_filters(tmp_path):
 
 
 def test_junction_gap_150_caught_200_not(tmp_path, monkeypatch):
-    """Стык фикс(19:00 МСК)→динамик: gap 150 мин ловится и логируется, 200 — нет."""
+    """Стык фикс(21:00 МСК)→динамик: gap 150 мин ловится и логируется, 200 — нет."""
     monkeypatch.setattr(pari_lag, "LOG", str(tmp_path / "lag.log"))
     monkeypatch.setattr(pari_lag.logger, "handlers", [])
     path = str(tmp_path / "j.db")
@@ -71,6 +71,14 @@ def test_junction_gap_150_caught_200_not(tmp_path, monkeypatch):
     assert "lag signal с gap 150 мин (стык фикс/динамик)" in log
     _seed(str(tmp_path / "j2.db"), gap_min=200, at0=FIXED_T0)
     assert pari_lag.find(str(tmp_path / "j2.db")) == []
+
+
+def test_junction_fixed21_dyn22_gap60_caught(tmp_path):
+    """Пример ТЗ: фикс 21:00 МСК + динамик 22:00 МСК = gap 60 мин — в окне."""
+    path = str(tmp_path / "j60.db")
+    _seed(path, gap_min=60, at0=FIXED_T0)
+    sig = pari_lag.find(path)
+    assert len(sig) == 1 and sig[0]["gap_min"] == 60
 
 
 def test_dynamic_dynamic_window_stays_120(tmp_path, monkeypatch):

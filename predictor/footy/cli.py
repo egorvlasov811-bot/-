@@ -416,7 +416,7 @@ def cmd_clv_report(args: argparse.Namespace) -> int:
 
 
 def cmd_snapshot_all(args: argparse.Namespace) -> int:
-    """Плановые снимки линий (фикс-агент 19:00 МСК + динамик за 1–3 ч до матча).
+    """Плановые снимки линий (фикс-агент 21:00 МСК + динамик за 1–3 ч до матча).
     NHL/NBA — The Odds API (~3 кредита на вид спорта), футбол — бесплатный
     football-data. Кэш обходится только если задан FOOTY_ODDS_CACHE_TTL=0
     (так настроены агенты); ручной клик «обновить линию» работает отдельно
@@ -568,7 +568,7 @@ def cmd_model_audit(args: argparse.Namespace) -> int:
 
 
 def cmd_preliminary(args: argparse.Namespace) -> int:
-    """Предварительные ставки: ноги модели ≥68% после фикс-снимка 19:00 МСК."""
+    """Предварительные ставки: ноги модели ≥68% после фикс-снимка 21:00 МСК."""
     _load_dotenv()
     from . import preliminary_picks as pp
     db = pp.connect(args.db)
@@ -1554,7 +1554,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("snapshot-all", parents=[common],
                         help="плановые снимки линий NHL/NBA/футбола "
-                             "(фикс 19:00 МСК + динамик за 1–3 ч до матча)")
+                             "(фикс 21:00 МСК + динамик за 1–3 ч до матча)")
     sp.add_argument("--sport", default="all",
                     help="all | nhl | nba | khl | football; можно список: nhl,nba")
     sp.add_argument("--window", type=float, default=36.0,
@@ -1629,7 +1629,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("preliminary", parents=[common],
                         help="предварительные ставки: ноги модели ≥68% после "
-                             "фикс-снимка 19:00 МСК + обновление за 1–2 ч")
+                             "фикс-снимка 21:00 МСК + обновление за 1–2 ч")
     sp.add_argument("--sport", choices=["nhl", "nba"], default=None)
     sp.add_argument("--min-prob", type=float, default=0.68)
     sp.add_argument("--hours-before", type=float, default=None,

@@ -26,7 +26,7 @@ LINE_SOURCE = "Pinnacle (The Odds API), честная вероятность �
 PRICE_SOURCE = "Пари/Фонбет/Марафон — line-shopping (максимум цены)"
 RESULTS_SOURCE = {"hockey": "NHL API (бесплатно)", "basketball": "ESPN (бесплатно)",
                   "football": "football-data.org / ESPN (бесплатно)"}
-SCHEDULE = "фикс 19:00 МСК (все виды) + динамик каждый час при матчах через 1–3 ч"
+SCHEDULE = "фикс 21:00 МСК (все виды) + динамик каждый час при матчах через 1–3 ч"
 
 
 def _count(db, table: str) -> int:

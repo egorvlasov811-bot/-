@@ -1,4 +1,4 @@
-"""Предварительные ставки: ноги модели ≥68% после фикс-снимка 19:00 МСК.
+"""Предварительные ставки: ноги модели ≥68% после фикс-снимка 21:00 МСК.
 
 Источник вероятности — модель сервисов (hockey_service/basketball_service),
 сохранённая в снимках журнала: nhl_picks.model / nba_picks.model (запись при
@@ -18,7 +18,7 @@ GSAx — shadow-строки nhl_team_form (team_form.fill при снимке):
 
 CLI: python -m footy preliminary [--sport nhl|nba] [--min-prob 0.68]
      [--hours-before 2]  # за 1–2 часа до матча — повторное обновление
-Авто-рассылка: maybe_notify() после снимков (фикс 19:00 МСК / динамик при
+Авто-рассылка: maybe_notify() после снимков (фикс 21:00 МСК / динамик при
 матчах через 1–2 ч), дедуп по (день, режим) в preliminary_sent.
 """
 from __future__ import annotations
@@ -31,7 +31,7 @@ from typing import List, Optional
 MIN_PROB = 0.68
 BOT_MIN_EV = 0.01
 MSK = timezone(timedelta(hours=3))
-FIXED_HOUR_MSK = 19
+FIXED_HOUR_MSK = 21
 PREMATCH_LO_H, PREMATCH_HI_H = 1.0, 2.0
 SPORTS = {"nhl": ("nhl_snapshots", "nhl_lines", "nhl_picks"),
           "nba": ("nba_snapshots", "nba_lines", "nba_picks")}
@@ -56,7 +56,7 @@ def _dt(ts: str) -> datetime:
 
 
 def _after_fixed(ts: str, now: datetime) -> bool:
-    """Снимок после сегодняшнего фикс-снимка 19:00 МСК."""
+    """Снимок после сегодняшнего фикс-снимка 21:00 МСК."""
     t = _dt(ts).astimezone(MSK)
     n = now.astimezone(MSK)
     return t.date() == n.date() and t.hour >= FIXED_HOUR_MSK
@@ -327,7 +327,7 @@ def render(picks: List[dict], min_ev: Optional[float] = None) -> str:
         lines.append("⚠️ ставим только валуи; вероятные без EV — не для банка")
     if not rows:
         lines.append("Ног с модельной вероятностью ≥ порога пока нет "
-                     "(появятся после фикс-снимка 19:00 МСК и динамиков).")
+                     "(появятся после фикс-снимка 21:00 МСК и динамиков).")
         return "\n".join(lines)
     for p in rows:
         icon = "🏒" if p["sport"] == "nhl" else "🏀"
@@ -383,7 +383,7 @@ def _mode(db, now: datetime) -> Optional[str]:
 
 def notify(db_path: Optional[str] = None, now: Optional[datetime] = None,
            send=None, recipients=None) -> int:
-    """Авто-рассылка после снимков: режим fixed (19:00 МСК) или prematch
+    """Авто-рассылка после снимков: режим fixed (21:00 МСК) или prematch
     (матчи через 1–2 ч). Дедуп по (день, режим). Возвращает число отправлений."""
     now = now or datetime.now(timezone.utc)
     db = connect(db_path)

@@ -4,7 +4,8 @@ from datetime import datetime, timedelta, timezone
 
 from footy import cli, preliminary_picks as pp
 
-NOW = datetime.now(timezone.utc)
+# 15:00 МСК — до фикс-снимка 21:00; не зависим от реальных часов прогона
+NOW = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
 
 
 def _db(tmp_path):
@@ -16,19 +17,20 @@ def _db(tmp_path):
     return db, path
 
 
-def _seed(db):
-    start = (NOW + timedelta(hours=5)).isoformat()
-    soon = (NOW + timedelta(hours=1.5)).isoformat()
+def _seed(db, now=None):
+    now = now or NOW
+    start = (now + timedelta(hours=5)).isoformat()
+    soon = (now + timedelta(hours=1.5)).isoformat()
     db.execute("INSERT INTO nhl_snapshots (id, taken_at, game_id, home, away, start, "
                "g_home, g_away, g_confirmed) VALUES (1, ?, 7, 'Колорадо', 'Айлендерс', "
-               "?, 'Георгиев', 'Сорокин', 1)", (NOW.isoformat(), start))
+               "?, 'Георгиев', 'Сорокин', 1)", (now.isoformat(), start))
     db.execute("INSERT INTO nhl_snapshots (id, taken_at, game_id, home, away, start) "
-               "VALUES (2, ?, 8, 'Вегас', 'Даллас', ?)", (NOW.isoformat(), soon))
+               "VALUES (2, ?, 8, 'Вегас', 'Даллас', ?)", (now.isoformat(), soon))
     # вчерашний матч Колорадо → B2B
     db.execute("INSERT INTO nhl_snapshots (id, taken_at, game_id, home, away, start) "
                "VALUES (90, ?, 90, 'Колорадо', 'Юта', ?)",
-               ((NOW - timedelta(days=1)).isoformat(),
-                (NOW - timedelta(days=1)).isoformat()))
+               ((now - timedelta(days=1)).isoformat(),
+                (now - timedelta(days=1)).isoformat()))
     db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'ml', 'home', '', .70, 1.5, 1.5)")
     db.execute("INSERT INTO nhl_picks VALUES (1, 7, 'Победа Колорадо с ОТ', 'ml', "
                "'home', '', 1.5, .70, .72, .08, '')")
@@ -38,7 +40,7 @@ def _seed(db):
     db.execute("INSERT INTO nhl_picks VALUES (2, 8, 'Победа Вегас с ОТ', 'ml', 'home', "
                "'', 1.4, .74, .75, .05, '')")
     db.execute("INSERT INTO nba_snapshots (id, taken_at, game_id, home, away, start) "
-               "VALUES (1, ?, 1, 'Бостон', 'Майами', ?)", (NOW.isoformat(), start))
+               "VALUES (1, ?, 1, 'Бостон', 'Майами', ?)", (now.isoformat(), start))
     db.execute("INSERT INTO nba_picks VALUES (1, 1, 'Победа Бостон', 'ml', 'home', '', "
                "1.6, .70, .70, .12, '')")
     db.commit()
@@ -62,7 +64,7 @@ def test_collect_min_prob_and_features(tmp_path):
     assert f["b2b"]["home"] and not f["b2b"]["away"]
     assert f["pdo"] is None and f["shots"] is None      # нет данных — честно
     assert abs(col["prob_adj"] - 0.72) < 1e-9           # <80% — де-байас не применяется
-    assert col["after_fixed"] is False                  # снимок до 19:00 МСК
+    assert col["after_fixed"] is False                  # снимок до 21:00 МСК
     text = pp.render(picks)
     assert "Предварительные ставки" in text and "Маккиннон" in text
     assert "нет данных" in text
@@ -71,8 +73,10 @@ def test_collect_min_prob_and_features(tmp_path):
 
 def test_hours_before_and_cli(tmp_path, capsys):
     db, path = _db(tmp_path)
-    _seed(db)
-    soon = pp.collect_picks(db, hours_before=2, now=NOW)
+    # CLI читает реальные часы — сеем и читаем от них, без зависимости от времени прогона
+    real = datetime.now(timezone.utc)
+    _seed(db, now=real)
+    soon = pp.collect_picks(db, hours_before=2, now=real)
     assert len(soon) == 1 and soon[0]["home"] == "Вегас"
     rc = cli.main(["preliminary", "--db", path, "--sport", "nhl"])
     out = capsys.readouterr().out
@@ -87,7 +91,7 @@ def test_notify_modes_and_dedup(tmp_path):
     _seed(db)
     sent = []
     fake = lambda c, t: sent.append(t)
-    fixed_now = NOW.replace(hour=16, minute=0, second=0, microsecond=0)  # 19:00 МСК
+    fixed_now = NOW.replace(hour=18, minute=0, second=0, microsecond=0)  # 21:00 МСК
     n = pp.notify(path, now=fixed_now, send=fake, recipients=[42])
     assert n == 1 and "Предварительные ставки" in sent[0]
     assert pp.notify(path, now=fixed_now, send=fake, recipients=[42]) == 0

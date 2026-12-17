@@ -154,7 +154,7 @@ def test_markets_table_ru_display_only(tmp_path):
 def test_refresh_line_light_12h_and_returns_timestamp(monkeypatch):
     """Ручной клик — лёгкий: окно 12 ч, только основные рынки (--light),
     кэш обойдён (FOOTY_ODDS_CACHE_TTL=0), таймаут 300 с; полный снимок
-    остаётся за плановыми агентами (19:00 МСК + за 1–3 ч до матча)."""
+    остаётся за плановыми агентами (21:00 МСК + за 1–3 ч до матча)."""
     import subprocess
     from footy import web
     seen = []

@@ -99,7 +99,7 @@
 <div class="muted" id="stamp"></div>
 <div id="exposure-badge" style="margin:4px 0"></div>
 <p style="margin:8px 0 0"><button onclick="load()">Обновить</button>
-<button onclick="refreshLine(this)" title="ближайшие 12 ч · только ML/тоталы/форы · полный снимок — 19:00 МСК + за 1–3 ч до матча">🔄 Обновить линию</button>
+<button onclick="refreshLine(this)" title="ближайшие 12 ч · только ML/тоталы/форы · полный снимок — 21:00 МСК + за 1–3 ч до матча">🔄 Обновить линию</button>
 <span class="muted">метрики считаются при открытии · данные — локальный footy.db</span>
 <span class="muted" id="refresh-status"></span></p>
 
@@ -119,7 +119,7 @@
 
 <!-- ===================== ПРЕДВАРИТЕЛЬНЫЕ СТАВКИ ===================== -->
 <details class="zone" open>
-<summary><h2>🎯 Предварительные ставки <span class="desc">ноги модели ≥68% (до де-байаса) после фикс-снимка 19:00 МСК; повторное обновление за 1–2 ч до матча; факторы модели из БД, отсутствующие — «нет данных»</span></h2></summary>
+<summary><h2>🎯 Предварительные ставки <span class="desc">ноги модели ≥68% (до де-байаса) после фикс-снимка 21:00 МСК; повторное обновление за 1–2 ч до матча; факторы модели из БД, отсутствующие — «нет данных»</span></h2></summary>
 <p style="margin:6px 0">
 <button onclick="setPrelimFilter('all')">Все</button>
 <button onclick="setPrelimFilter('nhl')">🏒 NHL</button>
@@ -152,7 +152,7 @@
 <details class="zone">
 <summary><h2>📚 Все время по рынкам и сторонам <span class="desc">закрытые виртуальные билеты (песочница + банк). Проход = выиграно / (выиграно + проиграно); возвраты и аннулированные отдельно; «Итог» — P&amp;L в вирт. ₽ (одинары — по stake ноги, экспрессы целиком)</span> <span class="pill g" id="mv-closed">— закрыто</span></h2></summary>
 <div class="card"><table id="markets"><tr><th>Рынок</th><th>+ / − / возврат / аннул</th><th>Проход</th><th>Ср. кф</th><th>Модель</th><th>Итог</th></tr></table></div>
-<h2 style="margin-top:22px">⚡ Lag-сигналы <span class="desc">Pinnacle сдвинулась на ≥0.02 кэфа за 15–120 мин между снимками (стык фикс 19:00 МСК → динамик — до 180), цена Пари прежняя — временный перевес</span></h2>
+<h2 style="margin-top:22px">⚡ Lag-сигналы <span class="desc">Pinnacle сдвинулась на ≥0.02 кэфа за 15–120 мин между снимками (стык фикс 21:00 МСК → динамик — до 180), цена Пари прежняя — временный перевес</span></h2>
 <pre id="lag">—</pre>
 </details>
 
@@ -366,7 +366,7 @@ function renderBoard(pb) {
           w.extra.legs.map(x => `<div class="leg">${sportIcon(w.sport)} ${x.label} · честный ${num(x.fair_pinnacle)} · Пари ${bk(x.pari)} / Фонбет ${bk(x.fonbet)} / Марафон ${bk(x.marathon)} → лучш. ${num(x.best_price)} (${RU_BOOK[x.best_book] || "—"}) · <span class="${cls(x.ev)}">EV ${(x.ev*100).toFixed(1)}%</span></div>`).join("") : ""}
         ${((w.extra || {}).exotic || []).map(x => `<div class="leg muted">${sportIcon(w.sport)} ${x.label} – ${num(x.price)} <span class="badge shadow">экзотика/низкий лимит</span></div>`).join("")}
       </div>`).join("")
-     : `<div class="muted">ближайших окон нет — снимки создадут плановые прогоны (19:00 МСК + за 1–3 ч до матча)</div>`);
+     : `<div class="muted">ближайших окон нет — снимки создадут плановые прогоны (21:00 МСК + за 1–3 ч до матча)</div>`);
   const anti = pb.anti || [];
   A.innerHTML = `<h3>🚫 Антилист</h3>` +
     (anti.length ? anti.map(a => `<div class="anti-item">❌ ${a}</div>`).join("")
@@ -501,7 +501,7 @@ function render(d) {
   const S = d.selections || [];
   document.getElementById("selections").innerHTML = err(S) ||
     (S.length ? S.map(selCard).join("") :
-      "<span class='muted'>нет данных — плановые снимки (19:00 МСК + за 1–3 ч до матча) создадут их</span>");
+      "<span class='muted'>нет данных — плановые снимки (21:00 МСК + за 1–3 ч до матча) создадут их</span>");
   // гейт reliability: переоценённые бакеты — не в валуях, отдельный блок
   const G = d.gated || [];
   document.getElementById("gated").innerHTML = G.length ? `<div class="card">
@@ -710,13 +710,13 @@ function renderPrelim() {
         ${p.is_value ? `<span class="badge prem">💎 валуй EV ${(p.ev * 100).toFixed(1)}%</span>` : `<span class="badge shadow">только вероятная (${p.ev <= 0 ? "EV≤0" : "EV<+1%"}) — не для банка</span>`}
         ${gd.home || gd.away ? `<span class="badge">${(gd.home || gd.away).startsWith("⚠️") ? "⚠️ вратарь: аномалия — проверь вызов/трейд/травму" : "⏳ вратарь: прогноз DF — подтвердится за 1–2 ч до матча"}</span>` : ""}
         ${["home", "away"].filter(s => ig[s]).map(s => ig[s].kind === "out" ? `<span class="badge">⛔ травма звезды — не для банка</span>` : `<span class="badge">⚠️ звезда под вопросом</span>`).join("")}
-        <div class="muted">кэф ${num(p.price)}${p.after_fixed ? "" : " · снимок до фикс 19:00"}</div>
+        <div class="muted">кэф ${num(p.price)}${p.after_fixed ? "" : " · снимок до фикс 21:00"}</div>
       </div><div class="sel-side">
         ${prelimFactors(p.features).map(([k, v]) => `<div class="muted">${k}: ${v}</div>`).join("")}
       </div></div></div>`;
   }).join("") : (prelimData.length
     ? "<span class='muted'>валуев (EV≥+1%) нет — вероятные ноги скрыты фильтром «только валуи»</span>"
-    : "<span class='muted'>ног ≥68% пока нет — появятся после фикс-снимка 19:00 МСК и динамиков</span>");
+    : "<span class='muted'>ног ≥68% пока нет — появятся после фикс-снимка 21:00 МСК и динамиков</span>");
 }
 setInterval(() => fetchPreliminary(prelimHours), 5 * 60 * 1000);
 
