@@ -567,6 +567,8 @@ def collect(db_path: Optional[str] = None) -> dict:
     out["picks"] = _safe(lambda: _picks(db))
     out["markets"] = _safe(lambda: _markets(db))
     out["markets_vb"] = _safe(lambda: _markets_vb(db))
+    from . import exposure
+    out["exposure"] = _safe(lambda: exposure.report(db))
     out["open_bets"] = _safe(lambda: open_bets(db))
     out["selections"] = _safe(lambda: _selections(db))
     out["premium_board"] = _safe(lambda: _premium_board(db))

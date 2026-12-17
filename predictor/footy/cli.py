@@ -523,6 +523,17 @@ def cmd_find_patterns(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_exposure(args: argparse.Namespace) -> int:
+    """Дневная экспозиция с учётом корреляции ставок (риск-слой, не ставки)."""
+    _load_dotenv()
+    from . import exposure, real_bets as rb
+    db = rb.connect(args.db)
+    rep = exposure.report(db, date=args.date, source=args.source)
+    print(json.dumps(rep, ensure_ascii=False, indent=2, default=str) if args.json
+          else exposure.render(rep))
+    return 0
+
+
 def cmd_evening_settle(args: argparse.Namespace) -> int:
     """Вечерний settle-прогон: grade советов + расчёт real_bets + needs_manual."""
     _load_dotenv()
@@ -1516,6 +1527,15 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--days", type=int, default=90)
     sp.add_argument("--db", default=None)
     sp.set_defaults(func=cmd_find_patterns)
+
+    sp = sub.add_parser("exposure", parents=[common],
+                        help="дневная экспозиция с учётом корреляции ставок "
+                             "(риск-слой): сумма, эффективная, % банка, лимит")
+    sp.add_argument("--date", default=None, help="день YYYY-MM-DD (деф. сегодня МСК)")
+    sp.add_argument("--source", default="real", choices=["real", "vbank"],
+                    help="real_bets (деф.) или ноги песочницы/банка")
+    sp.add_argument("--db", default=None)
+    sp.set_defaults(func=cmd_exposure)
 
     sp = sub.add_parser("evening-settle", parents=[common],
                         help="вечерний settle-прогон: grade советов, расчёт "

@@ -303,6 +303,13 @@ class Bot:
             except Exception as e:
                 print(f"limit: {e}")
                 lim = ""
+            try:   # риск-слой: текущая экспозиция дня перед подтверждением
+                from . import exposure
+                ex = exposure.badge(exposure.report(picks.connect()))
+                if ex:
+                    lim += "\n🧮 " + st_esc(ex)
+            except Exception as e:
+                print(f"exposure: {e}")
             self.send(chat, f"📒 Записал купон №{cid}:\n{st_esc(legs)}\n<i>{', '.join(tail)}</i>"
                       + (("\n⚠️ " + st_esc("; ".join(c.errors))) if c.errors else "") + lim)
             return
