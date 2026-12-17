@@ -305,6 +305,11 @@ def _premium_board(db) -> dict:
         if st > now + timedelta(hours=36):
             continue
         legs = sorted(m["legs"], key=lambda l: -l["prob"])[:3]
+        from . import stake
+        smode = stake.mode(db)
+        for l in legs:
+            l["stake_rec"] = stake.recommend(l["prob"], l["price"], mode=smode,
+                                             db=db, now=now)
         top = next((l for l in legs if l["premium"]), legs[0])
         team, _ = leg_team({"bet": top["bet"], "home": m["home"], "away": m["away"]})
         # отдельная группа: same-game пара премиум-ног с записанным joint

@@ -338,7 +338,7 @@ function renderBoard(pb) {
       <div class="win">
         <b class="nowrap">${sportIcon(w.sport)} ${w.home} 🏠 – ${w.away}</b>
         <div class="muted">${hhmm(w.start)} МСК · <span class="rel" data-open="${w.window_open}"></span></div>
-        ${(w.legs || []).map(l => `<div class="leg">▸ ${l.bet} – ${num(l.price)} · ${(l.prob*100).toFixed(0)}%${l.premium ? '<span class="badge prem">💎 премиум</span>' : ""}</div>`).join("")}
+        ${(w.legs || []).map(l => `<div class="leg">▸ ${l.bet} – ${num(l.price)} · ${(l.prob*100).toFixed(0)}%${l.premium ? '<span class="badge prem">💎 премиум</span>' : ""}${l.stake_rec ? ` · 💰 стейк ${l.stake_rec.text}` : ""}</div>`).join("")}
         ${w.combo ? `<div class="combo">🔗 ${w.combo}</div>` : ""}
         ${((w.extra || {}).legs || []).length ? `<div class="muted" style="margin-top:6px">доп. рынки Pinnacle (ИТБ/периоды, коридор 1.2–1.8 · EV ≥ +1%):</div>` +
           w.extra.legs.map(x => `<div class="leg">${sportIcon(w.sport)} ${x.label} · честный ${num(x.fair_pinnacle)} · Пари ${bk(x.pari)} / Фонбет ${bk(x.fonbet)} / Марафон ${bk(x.marathon)} → лучш. ${num(x.best_price)} (${RU_BOOK[x.best_book] || "—"}) · <span class="${cls(x.ev)}">EV ${(x.ev*100).toFixed(1)}%</span></div>`).join("") : ""}

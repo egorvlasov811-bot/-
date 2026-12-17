@@ -50,7 +50,7 @@ def _start_msk(start: str) -> str:
 def render(rows: List[dict], decayed: Optional[List[dict]] = None,
            expresses: Optional[List[ex.ValueExpress]] = None,
            stopped: bool = False, journal_block: Optional[str] = None,
-           lottery: Optional[List[dict]] = None) -> str:
+           lottery: Optional[List[dict]] = None, stake_mode: str = "fixed") -> str:
     """Сообщение по формату ТЗ: топ ординаров, рекомендуемые двойники/комбо,
     упавшие кэфы (⚠️), итоги журнала советов и правила риска. При stopped=True
     (2 луза подряд) ставки не рекомендуются — показываются только для наблюдения.
@@ -68,7 +68,9 @@ def render(rows: List[dict], decayed: Optional[List[dict]] = None,
             lines.append(f"{i}. {_esc(r['home'])} vs {_esc(r['away'])}")
             lines.append(f"   {vb.bet_label(r)} | Prob: {r['prob'] * 100:.1f}% | "
                          f"Кэф: {r['odds']:.2f} | EV: {r['ev'] * 100:+.2f}%")
-            stake_s = "0% (СТОП)" if stopped else f"{r['stake_pct'] * 100:.1f}% банка"
+            from . import stake
+            stake_s = "0% (СТОП)" if stopped else \
+                stake.recommend(r["prob"], r["odds"], mode=stake_mode)["text"]
             lines.append(f"   💰 Рекомендация: {stake_s} | "
                          f"⏰ Старт: {_start_msk(r['start'])} МСК")
         lines.append("")
@@ -134,7 +136,8 @@ def _report_block(db, now: datetime) -> Optional[str]:
 def send_daily_picks(db=None, send: Optional[Callable[[int, str], None]] = None,
                      recipients: Optional[Sequence[int]] = None,
                      now: Optional[datetime] = None, limit: int = 10,
-                     with_journal: bool = True, with_report: bool = True) -> int:
+                     with_journal: bool = True, with_report: bool = True,
+                     stake_mode: str = "fixed") -> int:
     """Ищет валуи и шлёт сообщение. Возвращает число найденных валуев."""
     _log()
     db = db or journal.connect()
@@ -146,7 +149,8 @@ def send_daily_picks(db=None, send: Optional[Callable[[int, str], None]] = None,
     journal_block = _journal_block(db, now) if with_journal else None
     if rows or decayed or expresses:
         text = render(rows, decayed, expresses, stopped=stopped,
-                      journal_block=journal_block, lottery=lottery)
+                      journal_block=journal_block, lottery=lottery,
+                      stake_mode=stake_mode)
     else:
         text = "🎯 *Топ валуи на сегодня*\n\nСегодня валуев нет 📭"
         if journal_block:
@@ -178,6 +182,9 @@ def main(argv=None) -> int:
                     help="без блока итогов журнала советов (и без picks.grade)")
     ap.add_argument("--no-report", action="store_true",
                     help="без «Вчерашнего отчёта» (settle_loop) в конце сообщения")
+    ap.add_argument("--stake-mode", choices=["fixed", "kelly"], default="fixed",
+                    help="размер ставки: fixed — тиры как сейчас (деф.), "
+                         "kelly — ¼ Kelly с полом 0.5% и обрезкой по лимиту/экспозиции")
     ap.add_argument("--db", default=None)
     args = ap.parse_args(argv)
     from .cli import _load_dotenv
@@ -200,7 +207,8 @@ def main(argv=None) -> int:
         journal_block = None if args.no_journal else _journal_block(db, now)
         if rows or decayed or expresses:
             text = render(rows, decayed, expresses, stopped=stopped,
-                          journal_block=journal_block, lottery=lottery)
+                          journal_block=journal_block, lottery=lottery,
+                          stake_mode=args.stake_mode)
         else:
             text = "🎯 *Топ валуи на сегодня*\n\nСегодня валуев нет 📭"
             if journal_block:
@@ -219,6 +227,6 @@ def main(argv=None) -> int:
         "chat_id": chat, "text": text, "parse_mode": "Markdown",
         "disable_web_page_preview": True})
     n = send_daily_picks(db, send, ids, with_journal=not args.no_journal,
-                         with_report=not args.no_report)
+                         with_report=not args.no_report, stake_mode=args.stake_mode)
     print(f"отправлено, валуев: {n}")
     return 0
