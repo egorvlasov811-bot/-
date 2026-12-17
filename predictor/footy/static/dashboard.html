@@ -144,6 +144,12 @@
 <div id="itbref"></div>
 </details>
 
+<!-- ===================== PAPER-БАНК (СИМУЛЯЦИЯ) ===================== -->
+<details class="zone">
+<summary><h2>📈 Paper-банк (симуляция) <span class="desc">виртуальный банк 10 000 → 100 000 на песочных исходах: ¼ Kelly, де-байас, дневной стоп и экспозиция как в реальном; рост — гипотеза, не доказанный ROI</span></h2></summary>
+<div id="paper"></div>
+</details>
+
 <!-- ===================== ОТКРЫТЫЕ БИЛЕТЫ ===================== -->
 <details class="zone">
 <summary><h2>🎫 Открытые билеты <span class="desc">не рассчитанные ставки песочницы и банка: матч · ставка | кэф | шанс модели</span></h2></summary>
@@ -494,8 +500,8 @@ function renderDailyReport(rep) {
         ${r.clv != null ? `<span class="muted">· CLV ${(r.clv*100).toFixed(2)}%</span>` : ""}</span></div>`).join("") : "") +
     ((rep.lag || []).length ? `<div class="muted" style="margin:8px 0 4px">⚡ lag-сигналы (Pinnacle ушла, Пари ещё нет)</div>` +
       rep.lag.map(s => `<div class="open-bet"><span>${s.sport === "hockey" ? "🏒" : "🏀"}
-        <b>${s.home} — ${s.away}</b> · ${s.market} ${s.side} ${s.point}
-        <span class="muted">кэф ${num(s.odds0)}→${num(s.odds1)} за ${s.gap_min} мин · Пари ${num(s.price)}</span></span>
+        <b>${s.home} — ${s.away}</b> · ${s.start_human || ""} · ${s.market} ${s.side} ${s.point}
+        <span class="muted">кэф ${num(s.odds0)}→${num(s.odds1)} за ${s.gap_min} мин · Пари ${num(s.price)}${(s.mins_to_start != null && s.mins_to_start < 30) ? " · ⏰ скоро старт" : ""}</span></span>
         <span class="price ${cls(s.ev)}">EV ${(s.ev*100).toFixed(1)}%</span></div>`).join("") : "");
 }
 
@@ -596,6 +602,20 @@ function render(d) {
        <td>${num(r.median)}₽</td><td class="nowrap">${num(r.p5)} / ${num(r.p95)}₽</td>
        <td>${(r.max_dd*100).toFixed(1)}%</td><td>${(r.plus*100).toFixed(1)}%</td></tr>`
     ).join("") || "<tr><td colspan=7 class='muted'>когорт с рассчитанными ставками пока нет — симуляция появится после первых расчётов</td></tr>");
+  // paper-банк: СИМУЛЯЦИЯ, рост — гипотеза (серая пометка обязательна)
+  const P = d.paper_bank || {};
+  document.getElementById("paper").innerHTML = err(P) || (P.simulated ? (() => {
+    const c = P.curve || [];
+    const banks = c.map(x => x.bank);
+    const lo = Math.min(...banks), hi = Math.max(...banks);
+    const W = 600, H = 120;
+    const pts = c.map((x, i) => `${(i / Math.max(1, c.length - 1) * W).toFixed(1)},${(H - (x.bank - lo) / Math.max(1e-9, hi - lo) * (H - 10) - 5).toFixed(1)}`).join(" ");
+    return `<div><b>${num(P.bank)}₽</b> <span class="muted">старт ${num(P.start)}₽ · цель ${num(P.target)}₽ · ставок ${P.bets} · заход ${P.hit == null ? "—" : (P.hit * 100).toFixed(1) + "%"} · макс. просадка ${P.max_drawdown_pct.toFixed(1)}%</span></div>
+      <svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;height:${H}px"><polyline points="${pts}" fill="none" stroke="#7ee2a8" stroke-width="1.5"/></svg>
+      <div style="background:#12161d;border:1px solid #2b3442;border-radius:6px;height:10px;max-width:${W}px"><div style="width:${(P.progress * 100).toFixed(1)}%;height:10px;background:#3b4a63;border-radius:6px"></div></div>
+      <div class="muted">прогресс симуляции 10k→100k: ${(P.progress * 100).toFixed(1)}% — не обещание</div>
+      <div class="muted">⚠️ ${P.disclaimer}</div>`;
+  })() : "<span class='muted'>симуляция недоступна</span>");
   // входные данные + аудит модели (прозрачность)
   const IN = d.inputs || {};
   document.getElementById("inputs").innerHTML =
@@ -621,9 +641,10 @@ function render(d) {
       : `<div class="muted">адаптивная калибровка не применялась (мало рассчитанных ставок или нет отрицательных CLV-когорт n≥30)</div>`);
   document.getElementById("lag").textContent = err(L) ||
     (L.length ? L.slice(0, 10).map(s =>
-      `${s.sport === 'hockey' ? '🏒' : '🏀'} ${s.home} — ${s.away}: ${s.market} ${s.side} ${s.point} ` +
+      `${s.sport === 'hockey' ? '🏒' : '🏀'} ${s.start_human || ""} · ${s.home} — ${s.away}: ${s.market} ${s.side} ${s.point} ` +
       `кэф ${num(s.odds0)}→${num(s.odds1)} (${s.shift >= 0 ? "+" : ""}${num(s.shift)}) за ${s.gap_min} мин, ` +
-      `Пари ${s.price.toFixed(2)} EV ${(s.ev*100).toFixed(1)}%`).join("\n")
+      `Пари ${s.price.toFixed(2)} EV ${(s.ev*100).toFixed(1)}%` +
+      ((s.mins_to_start != null && s.mins_to_start < 30) ? " ⏰ скоро старт" : "")).join("\n")
      : "lag-сигналов нет — Пари успевает за Pinnacle (окно 15–120 мин, стык фикс/динамик до 180)");
   // статистика
   document.getElementById("journals").innerHTML =
@@ -814,7 +835,7 @@ async function refreshLine(btn) {
 }
 
 async function load() {
-  for (const id of ["vbank","mysb","premium","journals","picks","calibration","clv","daily-report","selections","openbets","markets","pb-candidate","pb-windows","pb-anti","prelim","itbref"])
+  for (const id of ["vbank","mysb","premium","journals","picks","calibration","clv","daily-report","selections","openbets","markets","pb-candidate","pb-windows","pb-anti","prelim","itbref","paper"])
     document.getElementById(id).innerHTML = "…";
   try {
     const r = await fetch("/api/dashboard");

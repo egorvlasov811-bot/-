@@ -83,12 +83,14 @@ def render_signal(s: dict) -> str:
     label = _sel_label(s["market"], s["side"], s["point"], s["home"], s["away"])
     try:
         start = datetime.fromisoformat(s["start"].replace("Z", "+00:00"))
-        ko = start.astimezone(MSK).strftime("%H:%M")
+        ko = start.astimezone(MSK).strftime("%d.%m %H:%M")
     except (ValueError, AttributeError):
         ko = s.get("start", "")[:16]
+    soon = (" | ⏰ скоро старт"
+            if s.get("mins_to_start", 10 ** 9) < 30 else "")
     return (f"⚡ [{SPORT_TAG.get(s['sport'], s['sport'])}] {ru(s['home'])} — {ru(s['away'])}: "
             f"{label} @{s['price']:.2f} (Пари) | Pinnacle {s['odds0']:.2f}→{s['odds1']:.2f} "
-            f"за {s['gap_min']}м | EV {s['ev'] * 100:+.0f}% | старт {ko} МСК")
+            f"за {s['gap_min']}м | EV {s['ev'] * 100:+.0f}% | старт {ko} МСК{soon}")
 
 
 def notify(db_path: Optional[str] = None,

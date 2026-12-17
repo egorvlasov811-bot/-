@@ -80,13 +80,139 @@ def _table_exists(db, table: str) -> bool:
 BUCKETS = ((0.0, 0.5), (0.5, 0.6), (0.6, 0.7), (0.7, 0.8), (0.8, 0.9), (0.9, 1.01))
 
 
-def reliability(db) -> list:
-    """Заявленная вероятность vs фактический заход по бакетам (picks)."""
+def _fact(market: str, side: str, point, hg: int, ag: int,
+          rhg, rag) -> Optional[int]:
+    """1/0 — фактический исход линии; None — пуш/нет данных (исключается)."""
+    pt = float(point) if point not in (None, "") else None
+    if market == "ml":
+        return int(hg > ag) if side == "home" else int(ag > hg)
+    if market == "reg1x2":
+        if rhg is None:
+            return None
+        if side == "home":
+            return int(rhg > rag)
+        if side == "away":
+            return int(rag > rhg)
+        return int(rhg == rag)
+    if market == "regdc":
+        if rhg is None:
+            return None
+        return {"1X": int(rhg >= rag), "X2": int(rag >= rhg),
+                "12": int(rhg != rag)}.get(side)
+    if market in ("totals", "regtot"):
+        if market == "regtot":
+            if rhg is None:
+                return None
+            t = rhg + rag
+        else:
+            t = hg + ag
+        if t == pt:
+            return None
+        return int(t > pt) if side == "over" else int(t < pt)
+    if market in ("spreads", "regsp"):
+        if market == "regsp":
+            if rhg is None:
+                return None
+            h, a = rhg, rag
+        else:
+            h, a = hg, ag
+        m = (h - a) if side == "home" else (a - h)
+        if m + pt == 0:
+            return None
+        return int(m + pt > 0)
+    if market == "team":
+        g = hg if side.startswith("home") else ag
+        if g == pt:
+            return None
+        return int(g > pt) if side.endswith("over") else int(g < pt)
+    return None
+
+
+def outcome_rows(db) -> list:
+    """Все исходы всех снятых матчей (не только отобранных picks): исход не
+    зависит от отбора модели → калибровка на этом наборе не circular.
+    p_model — модельные p снимков (m_home/m_over55), p_fair — рыночная Shin
+    линия каждой строки nhl_lines/nba_lines последнего снимка матча."""
+    out = []
     try:
-        rows = db.execute("SELECT prob, result FROM picks "
-                          "WHERE result IN (0, 1) AND prob IS NOT NULL").fetchall()
+        snaps = db.execute(
+            "SELECT s.id, s.m_home, s.m_over55, r.hg, r.ag, r.hp1, r.ap1, "
+            "r.hp2, r.ap2, r.hp3, r.ap3 FROM nhl_snapshots s "
+            "JOIN nhl_results r ON r.game_id = s.game_id "
+            "WHERE s.id IN (SELECT MAX(id) FROM nhl_snapshots GROUP BY game_id)"
+        ).fetchall()
     except sqlite3.OperationalError:
-        return []
+        snaps = []
+    for s in snaps:
+        hg, ag = s["hg"], s["ag"]
+        per = (s["hp1"], s["hp2"], s["hp3"], s["ap1"], s["ap2"], s["ap3"])
+        rhg = sum(per[:3]) if all(x is not None for x in per[:3]) else None
+        rag = sum(per[3:]) if all(x is not None for x in per[3:]) else None
+        if s["m_home"] is not None:
+            out.append({"sport": "nhl", "market": "ml", "side": "home",
+                        "point": "", "p_model": s["m_home"], "p_fair": None,
+                        "y": int(hg > ag)})
+            out.append({"sport": "nhl", "market": "ml", "side": "away",
+                        "point": "", "p_model": 1 - s["m_home"], "p_fair": None,
+                        "y": int(ag > hg)})
+        if s["m_over55"] is not None and hg + ag != 5.5:
+            out.append({"sport": "nhl", "market": "totals", "side": "over",
+                        "point": "5.5", "p_model": s["m_over55"], "p_fair": None,
+                        "y": int(hg + ag > 5.5)})
+            out.append({"sport": "nhl", "market": "totals", "side": "under",
+                        "point": "5.5", "p_model": 1 - s["m_over55"],
+                        "p_fair": None, "y": int(hg + ag < 5.5)})
+        for l in db.execute("SELECT market, side, point, fair FROM nhl_lines "
+                            "WHERE snapshot_id=?", (s["id"],)):
+            y = _fact(l["market"], l["side"], l["point"], hg, ag, rhg, rag)
+            if y is None or l["fair"] is None:
+                continue
+            out.append({"sport": "nhl", "market": l["market"], "side": l["side"],
+                        "point": l["point"], "p_model": None,
+                        "p_fair": l["fair"], "y": y})
+    try:
+        snaps = db.execute(
+            "SELECT s.id, s.m_home, r.hs, r.as_ FROM nba_snapshots s "
+            "JOIN nba_results r ON r.game_id = s.game_id "
+            "WHERE s.id IN (SELECT MAX(id) FROM nba_snapshots GROUP BY game_id)"
+        ).fetchall()
+    except sqlite3.OperationalError:
+        snaps = []
+    for s in snaps:
+        hg, ag = s["hs"], s["as_"]
+        if s["m_home"] is not None:
+            out.append({"sport": "nba", "market": "ml", "side": "home",
+                        "point": "", "p_model": s["m_home"], "p_fair": None,
+                        "y": int(hg > ag)})
+            out.append({"sport": "nba", "market": "ml", "side": "away",
+                        "point": "", "p_model": 1 - s["m_home"], "p_fair": None,
+                        "y": int(ag > hg)})
+        for l in db.execute("SELECT market, side, point, fair FROM nba_lines "
+                            "WHERE snapshot_id=?", (s["id"],)):
+            y = _fact(l["market"], l["side"], l["point"], hg, ag, None, None)
+            if y is None or l["fair"] is None:
+                continue
+            out.append({"sport": "nba", "market": l["market"], "side": l["side"],
+                        "point": l["point"], "p_model": None,
+                        "p_fair": l["fair"], "y": y})
+    return out
+
+
+def reliability(db, scope: str = "picks") -> list:
+    """Заявленная вероятность vs фактический заход по бакетам.
+    scope='picks' — отобранные советы (circular: отбор зависит от модели);
+    scope='all_outcomes' — модельные p ВСЕХ исходов снятых матчей;
+    scope='market' — рыночная Shin-линия всех строк (справочно)."""
+    if scope == "picks":
+        try:
+            rows = db.execute("SELECT prob, result FROM picks "
+                              "WHERE result IN (0, 1) AND prob IS NOT NULL").fetchall()
+        except sqlite3.OperationalError:
+            return []
+    else:
+        key = "p_model" if scope == "all_outcomes" else "p_fair"
+        rows = [{"prob": r[key], "result": r["y"]} for r in outcome_rows(db)
+                if r[key] is not None]
     out = []
     for lo, hi in BUCKETS:
         rs = [r for r in rows if lo <= r["prob"] < hi]
@@ -99,6 +225,33 @@ def reliability(db) -> list:
                     "delta_pp": (actual - stated) * 100,
                     "significant": len(rs) >= 30})
     return out
+
+
+SHIFT_CAP_PP = 5.0       # потолок сдвига де-байаса на бакет (защита от артефактов)
+_SHIFTS_CACHE = {"ts": 0.0, "shifts": {}}
+
+
+def bucket_shifts(db) -> dict:
+    """Сдвиги де-байаса по бакетам из калибровки НА ВСЕХ ИСХОДАХ (не circular):
+    только значимые бакеты (n≥30), Δ capped ±5 п.п. Заменяет константу −3 п.п.
+    там, где данных достаточно; иначе защитный де-байас value_bets.debias."""
+    return {r["bucket"]: max(-SHIFT_CAP_PP, min(SHIFT_CAP_PP, r["delta_pp"])) / 100.0
+            for r in reliability(db, scope="all_outcomes") if r["significant"]}
+
+
+def shifts_cached(db=None, ttl: float = 300.0) -> dict:
+    """Кэш сдвигов на 5 мин для вызовов без db (stake/карточки)."""
+    import time
+    use_cache = db is None
+    if use_cache and _SHIFTS_CACHE["shifts"] and time.time() - _SHIFTS_CACHE["ts"] < ttl:
+        return _SHIFTS_CACHE["shifts"]
+    if use_cache:
+        from . import journal
+        db = journal.connect(journal.DEFAULT_DB)
+    sh = bucket_shifts(db)
+    if use_cache:
+        _SHIFTS_CACHE.update(ts=time.time(), shifts=sh)
+    return sh
 
 
 GATE_DELTA_PP = -3.0     # гейт: модель завышает p на ≥3 п.п. (значимо n≥30)
@@ -184,6 +337,9 @@ def audit(db, days: int = 30, now: Optional[datetime] = None) -> dict:
     except sqlite3.OperationalError:
         params = []
     return {"reliability": rel, "overconfident_buckets": over,
+            "reliability_all": reliability(db, scope="all_outcomes"),
+            "reliability_market": reliability(db, scope="market"),
+            "debias_shifts": bucket_shifts(db),
             "rules": rules(db),
             "clv": clv, "auto_audit": aa, "patterns": patterns,
             "calibration_params": params,
@@ -219,6 +375,30 @@ def render(rep: dict, inp: dict) -> str:
                          f"Δ {b['delta_pp']:+.1f} п.п.{mark}")
     else:
         lines.append("Reliability: рассчитанных советов с вероятностью пока нет.")
+    if rep.get("reliability_all"):
+        lines.append("Reliability НА ВСЕХ ИСХОДАХ снятых матчей (модельные p "
+                     "снимков, не circular — исход не зависит от отбора):")
+        for b in rep["reliability_all"]:
+            mark = "" if b["significant"] else " (мало данных)"
+            lines.append(f"  {b['bucket']}: n={b['n']} · заявлено "
+                         f"{b['stated'] * 100:.1f}% · факт {b['actual'] * 100:.1f}% · "
+                         f"Δ {b['delta_pp']:+.1f} п.п.{mark}")
+        pk = {b["bucket"]: b["delta_pp"] for b in rep["reliability"]}
+        diff = [f"{b['bucket']}: все {b['delta_pp']:+.1f} vs picks "
+                f"{pk[b['bucket']]:+.1f} п.п." for b in rep["reliability_all"]
+                if b["bucket"] in pk and
+                abs(b["delta_pp"] - pk[b["bucket"]]) >= 1.0]
+        if diff:
+            lines.append("  circular-смещение отбора (расхождение ≥1 п.п.): "
+                         + "; ".join(diff))
+        sh = rep.get("debias_shifts") or {}
+        lines.append("  де-байас stake/карточек из всех исходов (n≥30, ±5 п.п.): "
+                     + (", ".join(f"{k} {v * 100:+.1f}" for k, v in sh.items())
+                        or "значимых бакетов нет — защитные −3 п.п. на ≥80%"))
+    if rep.get("reliability_market"):
+        lines.append("Reliability рыночной Shin-линии на всех исходах (справочно):")
+        for b in rep["reliability_market"]:
+            lines.append(f"  {b['bucket']}: n={b['n']} · Δ {b['delta_pp']:+.1f} п.п.")
     if rep["overconfident_buckets"]:
         lines.append("⚠️ Overconfident-бакеты (n≥30, Δ≤−3 п.п.): " +
                      ", ".join(b["bucket"] for b in rep["overconfident_buckets"]))

@@ -71,10 +71,22 @@ def _is_fixed(ts: str) -> bool:
     return abs(t.hour * 60 + t.minute - FIXED_MSK_HOUR * 60) <= FIXED_TOL_MIN
 
 
+SOON_MIN = 30                # до старта < 30 мин — бейдж «скоро старт»
+
+
+def start_info(start: str, now: datetime) -> tuple:
+    """(human-строка «матч 18.12 03:00 МСК», минут до старта)."""
+    t = datetime.fromisoformat(start.replace("Z", "+00:00"))
+    mins = (t - now).total_seconds() / 60
+    return "матч " + t.astimezone(MSK).strftime("%d.%m %H:%M") + " МСК", mins
+
+
 def find(db_path: Optional[str] = None, sports=("hockey", "basketball", "khl"),
          min_ev: float = MIN_EV, min_gap: float = MIN_GAP_MIN,
-         max_gap: float = MAX_GAP_MIN) -> List[dict]:
+         max_gap: float = MAX_GAP_MIN,
+         now: Optional[datetime] = None) -> List[dict]:
     from . import journal
+    now = now or datetime.now(timezone.utc)
     db = journal.connect(db_path or journal.DEFAULT_DB)
     out: List[dict] = []
     import sqlite3
@@ -95,6 +107,13 @@ def find(db_path: Optional[str] = None, sports=("hockey", "basketball", "khl"),
             for old, new in zip(rs, rs[1:]):
                 if old["taken_at"] == new["taken_at"]:
                     continue
+                # матч должен быть впереди: сыгранные/начавшиеся — не сигнал
+                try:
+                    st = datetime.fromisoformat(new["start"].replace("Z", "+00:00"))
+                except (ValueError, AttributeError):
+                    continue
+                if st <= now:
+                    continue
                 gap = _dt_min(old["taken_at"], new["taken_at"])
                 # стык фикс→динамик (один снимок у 21:00 МСК, второй нет):
                 # окно до 180 мин; обычные пары динамик-динамик — до max_gap
@@ -111,9 +130,12 @@ def find(db_path: Optional[str] = None, sports=("hockey", "basketball", "khl"),
                 ev = new["fair"] * new["ru"] - 1
                 if ev < min_ev:
                     continue
+                human, mins = start_info(new["start"], now)
                 out.append({"sport": sport, "game_id": gid,
                             "home": new["home"], "away": new["away"],
-                            "start": new["start"], "market": market, "side": side,
+                            "start": new["start"], "start_human": human,
+                            "mins_to_start": round(mins),
+                            "market": market, "side": side,
                             "point": point, "fair0": old["fair"], "fair1": new["fair"],
                             "odds0": round(odds0, 3), "odds1": round(odds1, 3),
                             "shift": round(shift, 3), "gap_min": round(gap),
@@ -131,9 +153,13 @@ def render(signals: List[dict]) -> str:
     if not signals:
         return ("Lag-сигналов нет — Пари успевает за Pinnacle "
                 "(окно 15–120 мин, стык фикс/динамик до 180).")
-    lines = ["⚡ Lag-сигналы (Pinnacle сдвинулась ≥0.02 кэфа, Пари ещё нет):"]
+    lines = ["⚡ Lag-сигналы (Pinnacle сдвинулась ≥0.02 кэфа, Пари ещё нет; "
+             "только будущие матчи):"]
     for s in signals[:10]:
-        lines.append(f"  {s['home']} — {s['away']} [{s['sport']}]: {s['market']} {s['side']} {s['point']} "
+        soon = (" ⏰ скоро старт" if s.get("mins_to_start", 10 ** 9) < SOON_MIN
+                else "")
+        lines.append(f"  {s.get('start_human', '')} · {s['home']} — {s['away']} "
+                     f"[{s['sport']}]: {s['market']} {s['side']} {s['point']} "
                      f"кэф {s['odds0']:.2f}→{s['odds1']:.2f} ({s['shift']:+.2f}) за {s['gap_min']} мин, "
-                     f"Пари {s['price']:.2f} EV {s['ev'] * 100:+.1f}%")
+                     f"Пари {s['price']:.2f} EV {s['ev'] * 100:+.1f}%{soon}")
     return "\n".join(lines)

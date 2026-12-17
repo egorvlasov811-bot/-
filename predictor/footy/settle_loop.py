@@ -265,8 +265,11 @@ def render_report(rep: dict) -> str:
     if rep.get("lag"):
         lines += ["", "⚡ *Lag-сигналы* (Pinnacle ушла, Пари ещё нет):"]
         for s in rep["lag"]:
-            lines.append(f"• {_esc(s['home'])} — {_esc(s['away'])}: {s['market']} "
+            soon = (" ⏰ скоро старт"
+                    if s.get("mins_to_start", 10 ** 9) < 30 else "")
+            lines.append(f"• {s.get('start_human', '')} · {_esc(s['home'])} — "
+                         f"{_esc(s['away'])}: {s['market']} "
                          f"{s['side']} {s['point']} кэф {s['odds0']:.2f}→{s['odds1']:.2f} "
                          f"за {s['gap_min']} мин, Пари {s['price']:.2f} "
-                         f"EV {s['ev'] * 100:+.1f}%")
+                         f"EV {s['ev'] * 100:+.1f}%{soon}")
     return "\n".join(lines)

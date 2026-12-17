@@ -64,8 +64,9 @@ def recommend(p: float, odds: float, bank: Optional[float] = None,
     p де-байасирован выше по стеку (combo.period_legs / vbank.stake_for),
     чтобы не дублировать поправку."""
     from . import value_bets as vb
-    # калибровка: см. model_audit.reliability — бакет 80–90% почти честен
-    # (Δ≈−0.6 п.п., n=112); −3 п.п. здесь — защитный де-байас, не авто-калибровка
+    # калибровка: vb.debias берёт сдвиги из model_audit.bucket_shifts
+    # (все исходы снятых матчей, не circular); без значимых данных —
+    # защитные −3 п.п. на ≥80%. Platt/isotonic в EV не вводятся.
     p_used = vb.debias(p) if (mode == "kelly" and debias) else p
     ev = p_used * odds - 1
     opt = kelly_optimal(p_used, odds)

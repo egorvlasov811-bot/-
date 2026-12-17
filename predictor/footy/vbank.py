@@ -726,3 +726,71 @@ def mark_reported(db, now: Optional[datetime] = None) -> None:
     db.execute("INSERT INTO vbank_reports VALUES (?, ?)",
                ((now or _now()).isoformat(timespec="seconds"), state(db)["bank"]))
     db.commit()
+
+
+PAPER_START, PAPER_TARGET = 10000.0, 100000.0
+PAPER_STOP_LOSSES = 2      # дневной стоп как в value-контуре
+
+
+def paper_sim(db, start: float = PAPER_START, target: float = PAPER_TARGET) -> dict:
+    """Paper-банк как СИМУЛЯЦИЯ на песочных исходах (picks source='sandbox'):
+    стейки stake.recommend (¼ Kelly, де-байас из всех исходов), дневной стоп
+    после 2 лузов подряд и экспозиция exposure.effective с лимитом как в
+    реальном контуре. Рост — гипотеза при допущении что модель права;
+    edge подтвердит только CLV реальных ставок. simulated=True всегда."""
+    from . import exposure, stake
+    try:
+        rows = db.execute(
+            "SELECT kickoff, settled_at, sport, grp, bet, prob, price, result "
+            "FROM picks WHERE source='sandbox' AND result IN (0,1) "
+            "AND prob IS NOT NULL AND price IS NOT NULL "
+            "ORDER BY COALESCE(settled_at, kickoff), id").fetchall()
+    except sqlite3.OperationalError:
+        rows = []
+    limit = exposure._limit(db)
+    bank, peak, max_dd = start, start, 0.0
+    curve = [{"t": None, "bank": bank}]
+    day, day_losses, day_bets = None, 0, []
+    wins = bets_n = 0
+    for r in rows:
+        d = (r["settled_at"] or r["kickoff"] or "")[:10]
+        if d != day:
+            day, day_losses, day_bets = d, 0, []
+        if day_losses >= PAPER_STOP_LOSSES:
+            continue                       # дневной стоп: остаток дня пропускаем
+        rec = stake.recommend(r["prob"], r["price"], bank=bank, mode="kelly",
+                              db=None)     # без реальных лимитов БД — свои ниже
+        pct = rec["pct"]
+        if pct <= 0:
+            continue
+        head = max(0.0, limit - exposure.effective(day_bets))
+        pct = min(pct, head)               # экспозиция с корреляцией как в реальном
+        if pct <= 0:
+            continue
+        day_bets.append({"stake_pct": pct, "sport": r["sport"],
+                         "market": r["grp"], "side": r["bet"]})
+        bets_n += 1
+        if r["result"] == 1:
+            wins += 1
+            bank += pct * bank * (r["price"] - 1)
+            day_losses = 0
+        else:
+            bank -= pct * bank
+            day_losses += 1
+        peak = max(peak, bank)
+        max_dd = max(max_dd, (peak - bank) / peak if peak else 0.0)
+        curve.append({"t": r["settled_at"] or r["kickoff"], "bank": round(bank, 2)})
+    try:
+        clv_n = db.execute("SELECT COUNT(*) c FROM real_bets "
+                           "WHERE clv IS NOT NULL").fetchone()["c"]
+    except sqlite3.OperationalError:
+        clv_n = 0
+    return {"simulated": True, "start": start, "target": target,
+            "bank": round(bank, 2), "bets": bets_n, "wins": wins,
+            "hit": wins / bets_n if bets_n else None,
+            "max_drawdown_pct": max_dd * 100,
+            "progress": min(1.0, max(0.0, (bank - start) / (target - start))),
+            "curve": curve, "real_clv_n": clv_n,
+            "disclaimer": "рост = гипотеза при допущении что модель права; "
+                          f"edge подтвердит только CLV реальных ставок "
+                          f"(сейчас n={clv_n}). Не доказанный ROI."}

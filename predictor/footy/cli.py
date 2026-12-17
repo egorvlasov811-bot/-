@@ -594,6 +594,19 @@ def cmd_itb_reference(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_feature_validate(args: argparse.Namespace) -> int:
+    """Валидация shadow-фич на всех исходах снятых матчей: Brier без/с фичей."""
+    _load_dotenv()
+    from . import feature_validate as fv, journal
+    db = journal.connect(args.db or journal.DEFAULT_DB)
+    res = fv.validate(db, sport=args.sport)
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2, default=str))
+    else:
+        print(fv.render(res))
+    return 0
+
+
 def cmd_combo(args: argparse.Namespace) -> int:
     """Экспрессы из периодных ног NHL: joint с корреляцией, правила, стейк."""
     _load_dotenv()
@@ -1658,6 +1671,13 @@ def build_parser() -> argparse.ArgumentParser:
                     help="только линии с EV >= +1%")
     sp.add_argument("--db", default=None)
     sp.set_defaults(func=cmd_itb_reference)
+
+    sp = sub.add_parser("feature-validate", parents=[common],
+                        help="валидация shadow-фич на всех исходах: "
+                             "Brier/logloss модели без/с фичей, вердикт")
+    sp.add_argument("--sport", choices=["nhl"], default="nhl")
+    sp.add_argument("--db", default=None)
+    sp.set_defaults(func=cmd_feature_validate)
 
     sp = sub.add_parser("evening-settle", parents=[common],
                         help="вечерний settle-прогон: grade советов, расчёт "

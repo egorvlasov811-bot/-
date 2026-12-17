@@ -52,8 +52,18 @@ def stake_size(ev: float, bank: float = BANK) -> float:
     return round(bank * stake_pct(ev), 2)
 
 
-def debias(prob: float) -> float:
-    """Де-байас верхнего бакета: шанс ≥80% линия завышает — минус 3 п.п."""
+def debias(prob: float, shifts: Optional[dict] = None) -> float:
+    """Де-байас по бакетам из калибровки НА ВСЕХ ИСХОДАХ (model_audit.
+    bucket_shifts): исход не зависит от отбора модели → не circular.
+    Значимый бакет (n≥30) — сдвиг Δ (capped ±5 п.п.); пока данных по бакету
+    нет — защитный де-байас −3 п.п. на ≥80%. shifts можно передать явно
+    (тесты/комбо); иначе кэш model_audit.shifts_cached (5 мин)."""
+    from . import model_audit as ma
+    if shifts is None:
+        shifts = ma.shifts_cached()
+    lab = ma.bucket_label(prob)
+    if lab in shifts:
+        return min(1.0, max(0.0, prob + shifts[lab]))
     return max(0.0, prob - DEBIAS_PP) if prob >= DEBIAS_PROB else prob
 
 

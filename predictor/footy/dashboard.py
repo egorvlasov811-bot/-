@@ -588,6 +588,8 @@ def collect(db_path: Optional[str] = None) -> dict:
     out["exposure"] = _safe(lambda: exposure.report(db))
     from . import mc_sim
     out["mc"] = _safe(lambda: mc_sim.summary(db))
+    from . import vbank as vb_mod
+    out["paper_bank"] = _safe(lambda: vb_mod.paper_sim(db))
     from . import labels
     out["market_ru"] = labels.MARKET_RU   # единый словарь рынков (отображение)
     from . import model_audit

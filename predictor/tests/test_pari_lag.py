@@ -6,6 +6,10 @@ from datetime import datetime, timedelta, timezone
 from footy import pari_lag
 
 NOW = datetime(2026, 12, 16, 20, 0, tzinfo=timezone.utc)
+
+
+def _find(path, now=NOW, **kw):
+    return pari_lag.find(path, now=now, **kw)
 FIXED_T0 = datetime(2026, 12, 16, 18, 0, tzinfo=timezone.utc)   # 21:00 МСК
 DYN_T0 = datetime(2026, 12, 16, 17, 0, tzinfo=timezone.utc)     # 20:00 МСК
 
@@ -37,7 +41,7 @@ def _seed(path, gap_min=45, fair1=0.52, ru1=2.10, at0=None):
 def test_lag_signal_and_filters(tmp_path):
     path = str(tmp_path / "lag.db")
     _seed(path)
-    sig = pari_lag.find(path)
+    sig = _find(path)
     assert len(sig) == 1
     s = sig[0]
     assert s["market"] == "ml" and s["gap_min"] == 45
@@ -46,15 +50,15 @@ def test_lag_signal_and_filters(tmp_path):
 
     # Пари отреагировала — сигнала нет
     _seed(str(tmp_path / "b.db"), ru1=1.95)
-    assert pari_lag.find(str(tmp_path / "b.db")) == []
+    assert _find(str(tmp_path / "b.db")) == []
     # сдвиг кэфа < 0.02 (fair .505 → 1.980, Δ0.0198)
     _seed(str(tmp_path / "c.db"), fair1=0.505)
-    assert pari_lag.find(str(tmp_path / "c.db")) == []
+    assert _find(str(tmp_path / "c.db")) == []
     # интервал вне окна: 200 мин не ловится даже на стыке, 5 — меньше минимума
     _seed(str(tmp_path / "d.db"), gap_min=200)
-    assert pari_lag.find(str(tmp_path / "d.db")) == []
+    assert _find(str(tmp_path / "d.db")) == []
     _seed(str(tmp_path / "e.db"), gap_min=5)
-    assert pari_lag.find(str(tmp_path / "e.db")) == []
+    assert _find(str(tmp_path / "e.db")) == []
     assert "Lag-сигналов нет" in pari_lag.render([])
     assert "Lag-сигналы" in pari_lag.render(sig)
 
@@ -65,20 +69,36 @@ def test_junction_gap_150_caught_200_not(tmp_path, monkeypatch):
     monkeypatch.setattr(pari_lag.logger, "handlers", [])
     path = str(tmp_path / "j.db")
     _seed(path, gap_min=150, at0=FIXED_T0)
-    sig = pari_lag.find(path)
+    sig = _find(path)
     assert len(sig) == 1 and sig[0]["gap_min"] == 150
     log = (tmp_path / "lag.log").read_text()
     assert "lag signal с gap 150 мин (стык фикс/динамик)" in log
     _seed(str(tmp_path / "j2.db"), gap_min=200, at0=FIXED_T0)
-    assert pari_lag.find(str(tmp_path / "j2.db")) == []
+    assert _find(str(tmp_path / "j2.db")) == []
 
 
 def test_junction_fixed21_dyn22_gap60_caught(tmp_path):
     """Пример ТЗ: фикс 21:00 МСК + динамик 22:00 МСК = gap 60 мин — в окне."""
     path = str(tmp_path / "j60.db")
     _seed(path, gap_min=60, at0=FIXED_T0)
-    sig = pari_lag.find(path)
+    sig = _find(path)
     assert len(sig) == 1 and sig[0]["gap_min"] == 60
+
+
+def test_past_start_filtered_and_start_payload(tmp_path):
+    """Матч со start в прошлом → find пусто; в будущем → сигнал с start/
+    start_human; до старта < 30 мин — бейдж «скоро старт»."""
+    path = str(tmp_path / "past.db")
+    _seed(path)                                   # start = NOW + 3 ч
+    assert _find(path, now=NOW + timedelta(hours=4)) == []
+    sig = _find(path)
+    assert len(sig) == 1
+    assert sig[0]["start"] and sig[0]["start_human"].startswith("матч ")
+    assert sig[0]["mins_to_start"] == 180
+    assert "скоро старт" not in pari_lag.render(sig)
+    sig2 = _find(path, now=NOW + timedelta(hours=2, minutes=40))
+    assert len(sig2) == 1 and sig2[0]["mins_to_start"] == 20
+    assert "⏰ скоро старт" in pari_lag.render(sig2)
 
 
 def test_dynamic_dynamic_window_stays_120(tmp_path, monkeypatch):
@@ -86,9 +106,9 @@ def test_dynamic_dynamic_window_stays_120(tmp_path, monkeypatch):
     monkeypatch.setattr(pari_lag, "LOG", str(tmp_path / "lag.log"))
     monkeypatch.setattr(pari_lag.logger, "handlers", [])
     _seed(str(tmp_path / "dd.db"), gap_min=150, at0=DYN_T0)
-    assert pari_lag.find(str(tmp_path / "dd.db")) == []
+    assert _find(str(tmp_path / "dd.db")) == []
     _seed(str(tmp_path / "dd2.db"), gap_min=100, at0=DYN_T0)
-    sig = pari_lag.find(str(tmp_path / "dd2.db"))
+    sig = _find(str(tmp_path / "dd2.db"))
     assert len(sig) == 1 and sig[0]["gap_min"] == 100
     assert not (tmp_path / "lag.log").exists() or \
         "стык фикс/динамик" not in (tmp_path / "lag.log").read_text()
