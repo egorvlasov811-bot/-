@@ -283,12 +283,33 @@ REG_MARK = "(осн. время)"
 
 
 def settle_us(bet: str, home: str, away: str, hg: int, ag: int,
-              reg: Optional[Tuple[int, int]] = None) -> Optional[float]:
+              reg: Optional[Tuple[int, int]] = None,
+              periods: Optional[tuple] = None,
+              team_periods: Optional[tuple] = None) -> Optional[float]:
     """НХЛ/НБА: «Победа X (с ОТ)», «Фора X +1.5», «ТБ 5.5», П1/П2,
     «X не проиграет», комбо через «и» («Детройт не проиграет и ТБ 5.5»).
-    Пометка «(осн. время)» — по счёту 60 минут reg (без него — не рассчитать)."""
+    Пометка «(осн. время)» — по счёту 60 минут reg (без него — не рассчитать).
+    «(N-й период)» — по голам в периоде: periods=(p1,p2,p3) и/или
+    team_periods=(hp1,ap1,hp2,ap2,hp3,ap3); без данных — None (не рассчитать).
+    Половины/четверти NBA не хранятся — тоже None."""
     from .coupon import team_score
     t = bet.strip()
+    pm = re.search(r"\((\d)-й период\)\s*$", t)
+    if pm:
+        p = int(pm.group(1))
+        base = t[:pm.start()].strip()
+        if team_periods and len(team_periods) >= 2 * p \
+                and team_periods[(p - 1) * 2] is not None:
+            return settle_us(base, home, away,
+                             team_periods[(p - 1) * 2], team_periods[(p - 1) * 2 + 1])
+        if periods and len(periods) >= p and periods[p - 1] is not None:
+            m = re.match(r"^(ТБ|ТМ)\s*\(?\s*" + NUM, base, re.I)
+            if m:
+                return _line_outcome(periods[p - 1], _f(m.group(2)),
+                                     m.group(1).upper() == "ТБ")
+        return None
+    if re.search(r"\(\d-я (?:половина|четверть)\)\s*$", t):
+        return None                     # периодных счетов NBA в базе нет
     if REG_MARK in t:
         if reg is None:
             return None
@@ -448,6 +469,27 @@ class _Memo:
         return self.res.football_stats(fid)
 
 
+def _nhl_periods(db, home: str, away: str, kickoff: str):
+    """(periods, team_periods) из nhl_results для периодных ставок: матч ищем
+    в nhl_snapshots по названиям и дате старта. None — данных нет."""
+    from . import teams
+    try:
+        snaps = db.execute("SELECT game_id, home, away, start FROM nhl_snapshots").fetchall()
+        cands = {(s["home"], s["away"]): s["game_id"] for s in snaps
+                 if (s["start"] or "")[:10] == (kickoff or "")[:10]}
+        gid = teams.match_pair(home, away, cands)
+        if gid is None:
+            return None, None
+        r = db.execute("SELECT p1, p2, p3, hp1, ap1, hp2, ap2, hp3, ap3 "
+                       "FROM nhl_results WHERE game_id=?", (gid,)).fetchone()
+        if r is None:
+            return None, None
+        return (r["p1"], r["p2"], r["p3"]), \
+               (r["hp1"], r["ap1"], r["hp2"], r["ap2"], r["hp3"], r["ap3"])
+    except Exception:
+        return None, None
+
+
 def grade(db, res=None, now: Optional[datetime] = None) -> int:
     """Рассчитывает все ноги, у которых матч уже сыгран; затем купоны."""
     from .data.results import Results
@@ -496,7 +538,9 @@ def grade(db, res=None, now: Optional[datetime] = None) -> int:
                     # у Пари/Фонбета тоталы, форы и исходы НХЛ — основное время
                     bet = " и ".join(f"{x} {REG_MARK}"
                                      for x in re.split(r"\s+и\s+|\s+\+\s+", bet))
-                x = settle_us(bet, r["home"], r["away"], g["hg"], g["ag"], reg)
+                x = settle_us(bet, r["home"], r["away"], g["hg"], g["ag"], reg,
+                              **(_period_kwargs(db, r) if r["sport"] == "hockey"
+                                 and re.search(r"\(\d-й период\)", bet) else {}))
         except Exception:
             continue
         db.execute("UPDATE picks SET result=?, settled_at=? WHERE id=?",
@@ -510,6 +554,11 @@ def grade(db, res=None, now: Optional[datetime] = None) -> int:
     except Exception as e:
         print(f"advice_journal: {e}")
     return done
+
+
+def _period_kwargs(db, r) -> dict:
+    periods, team_periods = _nhl_periods(db, r["home"], r["away"], r["kickoff"] or "")
+    return {"periods": periods, "team_periods": team_periods}
 
 
 def _grade_coupons(db) -> None:

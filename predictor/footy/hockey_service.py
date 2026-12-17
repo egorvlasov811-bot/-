@@ -467,7 +467,13 @@ class HockeyService:
                 sandbox.lab_record_us(v)
         except Exception as e:
             print(f"lab: {e}")
-        try:   # виртуальный банк
+        if not self.light:
+            try:   # доп. рынки Pinnacle: ИТБ p1/p2 — все матчи, остальные — премиум
+                from . import extra_markets
+                v.extra = extra_markets.collect(v, "hockey", self.odds_provider, _event_id)
+            except Exception as e:
+                print(f"extra markets: {e}")
+        try:   # виртуальный банк (доп. рынки берёт из extra_lines — после collect)
             from . import vbank
             v.ot_home = self.params.ot_home
             lh, la = v.reg_lams or (v.model["lam_home"], v.model["lam_away"])
@@ -475,12 +481,6 @@ class HockeyService:
             vbank.record_us("hockey", v)
         except Exception as e:
             print(f"vbank: {e}")
-        if not self.light:
-            try:   # доп. рынки Pinnacle (ИТБ/периоды) — только для премиум-кандидатов
-                from . import extra_markets
-                v.extra = extra_markets.collect(v, "hockey", self.odds_provider, _event_id)
-            except Exception as e:
-                print(f"extra markets: {e}")
         return v
 
 

@@ -29,6 +29,7 @@ from __future__ import annotations
 import html
 import json
 import os
+import sqlite3
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
 
@@ -287,6 +288,25 @@ def record_us(sport: str, v, db=None) -> int:
                               b.label, grp, sport, b.prob, pa, b.best, "best",
                               pa * b.best - 1, json.dumps({**refd, "src": "best"}),
                               picks._now(), q0, qb), "best")
+    # доп. рынки — прямо из extra_lines: как только запись появилась (любым
+    # прогоном), песочница её учитывает. NHL — все рынки таблицы (p1/p2 пишутся
+    # для всех матчей, остальные — премиум), NBA — только инд. тоталы
+    # (половины/четверти нечем рассчитать: периодных счетов в базе нет)
+    for leg in _extra_legs(db, g.home, g.away):
+        price = leg.get("ru")
+        p = leg.get("fair")
+        if not price or not p or not (P_LO <= p <= P_HI):
+            continue
+        if sport == "basketball" and leg["market"] != "team_totals":
+            continue
+        grp = picks.group_of(leg["label"])
+        pa = adjust(p, grp, seg, sport)
+        refd = {"k": "extra", "sp": sport, "market": leg["market"],
+                "side": leg["side"], "point": leg["point"]}
+        _upsert_cand(db, (g.start[:10], g.start, sport.upper(), g.home, g.away,
+                          leg["label"], grp, sport, p, pa, price,
+                          leg.get("best_book") or "pari", pa * price - 1,
+                          json.dumps(refd), picks._now(), None, None), "ru")
     # joint для same-game пар НХЛ — из матрицы 60 минут с ветвлением ОТ (us_sgp)
     m60 = getattr(v, "sgp_matrix", None)
     if sport == "hockey" and m60 and len(leg_keys) >= 2:
@@ -302,6 +322,29 @@ def record_us(sport: str, v, db=None) -> int:
                 continue        # неподдерживаемая нога — комбо по ней запрещено
     db.commit()
     return decide(db)
+
+
+def _extra_legs(db, home: str, away: str) -> List[dict]:
+    """Свежие ноги доп. рынков матча из extra_lines (последняя запись на исход)."""
+    from . import extra_markets
+    try:
+        rows = db.execute(
+            "SELECT market, side, point, fair, ru, best_book FROM extra_lines "
+            "WHERE home=? AND away=? AND ru IS NOT NULL AND fair IS NOT NULL "
+            "ORDER BY taken_at DESC", (home, away)).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    seen, out = set(), []
+    for r in rows:
+        k = (r["market"], r["side"], r["point"])
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append({"market": r["market"], "side": r["side"], "point": r["point"],
+                    "label": extra_markets._label(r["market"], r["side"], r["point"],
+                                                  home, away),
+                    "fair": r["fair"], "ru": r["ru"], "best_book": r["best_book"]})
+    return out
 
 
 def _q0(ru_odds: dict, ref: dict):
