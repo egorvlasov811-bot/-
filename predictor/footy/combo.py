@@ -70,7 +70,12 @@ def period_legs(db, now: Optional[datetime] = None, window: int = 8) -> List[dic
             est = rolling_form.leg_estimate(db, leg, leg["home"], leg["away"], window)
         except Exception:
             est = None
-        p = est["adj"] if est else leg["fair"]
+        from . import value_bets as vb
+        # p ноги — СЫРАЯ (rolling/fair): применяем тот же де-байас верхнего
+        # бакета (≥80% → −3 п.п.), что и в stake.recommend/vbank.stake_for,
+        # ДО расчёта joint. Joint из уже де-байасированных ног повторно не
+        # де-байасим (debias=False ниже).
+        p = vb.debias(est["adj"] if est else leg["fair"])
         parsed = rolling_form._parse_leg(leg, leg["home"], leg["away"])
         if parsed is None or p is None or p < 0.05 or not leg["ru"]:
             continue        # fair=0 (Pinnacle не дал период) и без rolling — не нога
@@ -136,7 +141,9 @@ def build(db, window: int = 8, max_legs: int = MAX_LEGS,
             if ev < 0:
                 rejected += 1       # joint EV < 0 → разбить на ординары
                 continue
-            rec = stake.recommend(j, odds, mode="kelly", debias=False)  # joint уже скорр.
+            # p ног уже де-байасирован выше (period_legs, ≥80% → −3 п.п.);
+            # joint — произведение/min скорректированных ног, не дублируем
+            rec = stake.recommend(j, odds, mode="kelly", debias=False)
             pct = min(STAKE_HI, max(STAKE_LO, rec["pct"]))
             cands.append({"legs": list(combo), "joint": j, "corr": corr,
                           "odds": round(odds, 3), "ev": ev,

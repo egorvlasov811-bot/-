@@ -151,6 +151,37 @@ def test_combo_skips_degenerate_fair(tmp_path):
     assert combo.build(db, now=NOW)["candidates"] == []
 
 
+def test_combo_legs_debiased_before_joint(tmp_path):
+    """Две ноги с сырой p=0.85 → joint считается от 0.82 (де-байас −3 п.п.),
+    а не 0.85; повторного де-байаса joint нет (debias=False)."""
+    db = hj.connect(str(tmp_path / "dj.db"))
+    start = (NOW + timedelta(hours=12)).isoformat().replace("+00:00", "Z")
+    for i, (market, side) in enumerate((("team_totals_p1", "team1_over"),
+                                        ("totals_p1", "over"))):
+        db.execute("INSERT INTO nhl_snapshots (id, taken_at, game_id, home, away, start) "
+                   "VALUES (?,?,?,?,?,?)", (i + 1, NOW.isoformat(), i + 1,
+                                            f"H{i}", f"A{i}", start))
+        db.execute("INSERT INTO extra_lines (sport, game_id, taken_at, market, side, "
+                   "point, fair, ru, ev, home, away, start) VALUES "
+                   "('hockey',?,?,?,?,?,?,?,?,?,?,?)",
+                   (f"ev{i}", NOW.isoformat(), market, side, "0.5", 0.85, 1.3, 0.105,
+                    f"H{i}", f"A{i}", start))
+    db.commit()
+    legs = combo.period_legs(db, now=NOW)
+    assert len(legs) == 2
+    assert all(abs(l["p"] - 0.82) < 1e-9 for l in legs)   # 0.85 − 0.03
+    j, corr = combo.joint_prob(legs)
+    assert corr == "низкая"                                # разные типы
+    assert abs(j - 0.82 * 0.82) < 1e-9                     # не 0.85·0.85
+    assert abs(j - 0.85 * 0.85) > 0.04
+    rep = combo.build(db, now=NOW)
+    assert rep["candidates"]
+    assert abs(rep["candidates"][0]["joint"] - 0.82 * 0.82) < 1e-9
+    from footy import stake
+    rec = stake.recommend(j, 1.3 * 1.3, mode="kelly", debias=False)
+    assert rec["p_used"] == j                              # без повторного де-байаса
+
+
 def test_cli_combo(tmp_path, capsys):
     from footy import cli
     path = str(tmp_path / "cli.db")
