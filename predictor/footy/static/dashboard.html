@@ -53,6 +53,8 @@
   .badge { display:inline-block; border:1px solid #4d3a12; background:#241c08; color:#ffd479; border-radius:6px;
            padding:3px 8px; font-size:11px; font-weight:700; letter-spacing:.06em; margin-top:8px; }
   .badge.shadow { border-color:#2b3442; background:#12161d; color:#8ab4f8; }
+  .badge.value { border-color:#1d4a2c; background:#0f2416; color:#7ee2a8; }
+  .badge.over { border-color:#5a1d1d; background:#2a1010; color:#ff9b9b; }
   .verdict { display:inline-block; border-radius:6px; padding:2px 8px; font-size:12px; font-weight:700; }
   .verdict.ok { background:#14532d; color:#86efac; }
   .verdict.no { background:#7f1d1d; color:#fca5a5; }
@@ -129,6 +131,17 @@
 <span class="muted" id="prelim-status"></span>
 </p>
 <div id="prelim"></div>
+</details>
+
+<!-- ===================== СПРАВКА ИТБ ОБЕИХ КОМАНД ===================== -->
+<details class="zone">
+<summary><h2>📋 ИТБ обеих команд <span class="desc">справка: модельные p + цены Пари/Фонбет, EV = p·кэф−1, фичи и периодные ИТБ из extra_lines; сортировка по EV; не сигнал к ставке</span></h2></summary>
+<p style="margin:6px 0">
+<button id="itbref-value" onclick="toggleItbValue()" title="оставить только линии с EV ≥ +1%">💎 только валуи (EV≥+1%): ВЫКЛ</button>
+<button onclick="fetchItbRef()">🔄 Обновить</button>
+<span class="muted" id="itbref-status"></span>
+</p>
+<div id="itbref"></div>
 </details>
 
 <!-- ===================== ОТКРЫТЫЕ БИЛЕТЫ ===================== -->
@@ -720,6 +733,63 @@ function renderPrelim() {
 }
 setInterval(() => fetchPreliminary(prelimHours), 5 * 60 * 1000);
 
+// ===== справка ИТБ обеих команд (только чтение БД через /api/itb-reference) =====
+let itbValueOnly = false;
+function toggleItbValue() {
+  itbValueOnly = !itbValueOnly;
+  document.getElementById("itbref-value").textContent =
+    `💎 только валуи (EV≥+1%): ${itbValueOnly ? "ВКЛ" : "ВЫКЛ"}`;
+  fetchItbRef();
+}
+const ITB_BADGE = {value: ["value", "💎 валуй"], over: ["over", "⚠️ переоценка"],
+                   prob: ["shadow", "только вероятная"], "": null};
+function itbLine(l) {
+  const b = ITB_BADGE[l.badge];
+  const head = l.period
+    ? `${l.period}-й период ИТБ ${l.point}` + (l.model ? "" : " (рынок)") + " ·"
+    : `ИТБ ${l.point} · основное время` + (l.model === false ? " (рынок)" : "");
+  const tail = l.price == null ? "цена не установлена"
+    : `кэф ${l.price.toFixed(2)} · EV ${(l.ev * 100).toFixed(1)}%`;
+  const badge = b ? ` <span class="badge ${b[0]}">${b[1]}${l.badge === "value" ? " EV+" + (l.ev * 100).toFixed(1) + "%" : ""}</span>` : "";
+  return `<div class="muted" style="margin:2px 0 2px 10px">${head} ${(l.prob * 100).toFixed(1)}% · ${tail}${badge}</div>`;
+}
+async function fetchItbRef() {
+  const el = document.getElementById("itbref");
+  try {
+    const r = await fetch("/api/itb-reference" + (itbValueOnly ? "?value_only=1" : ""));
+    const d = await r.json();
+    const ms = d.matches || [];
+    document.getElementById("itbref-status").textContent =
+      `матчей: ${ms.length} · обновлено ${new Date().toLocaleTimeString("ru-RU")}`;
+    if (!ms.length) {
+      el.innerHTML = "<span class='muted'>будущих матчей NHL в снимках нет</span>";
+      return;
+    }
+    const keep = ["🏥 Травмы", "🥅 Вратари", "📈 GSAx", "🔄 B2B", "📊 PDO"];
+    el.innerHTML = ms.map(m => {
+      const f = m.features;
+      const stars = [...f.injuries.home, ...f.injuries.away]
+        .filter(i => i.star && (i.status === "out" || i.status === "ir"))
+        .map(i => `${i.player} (${i.status})`).join(", ") || "—";
+      const feats = prelimFactors(f).filter(([k]) => keep.some(x => k.startsWith(x)))
+        .map(([k, v]) => `<div class="muted">${k}: ${v}</div>`).join("");
+      const teamBlock = t => {
+        const tl = m.lines.filter(l => l.team === t);
+        return tl.length ? `<div style="margin:4px 0 0 6px"><b>${t}</b></div>` + tl.map(itbLine).join("") : "";
+      };
+      const per = m.period.length
+        ? `<div style="margin:4px 0 0 6px"><b>📊 Периодные ИТБ</b></div>` + m.period.map(itbLine).join("")
+        : `<div class="muted" style="margin:4px 0 0 6px">📊 Периодные ИТБ: нет данных (extra_lines пуст)</div>`;
+      return `<div class="card" style="margin:8px 0"><b>🏒 ${m.home} — ${m.away}</b>
+        <span class="muted">${new Date(m.start).toLocaleString("ru-RU", MSK)}</span>
+        <div class="muted">🏥 Травмы звёзд: ${stars}</div>${feats}
+        ${teamBlock(m.home)}${teamBlock(m.away)}${per}</div>`;
+    }).join("");
+  } catch (e) {
+    el.innerHTML = `<span class="err">${e}</span>`;
+  }
+}
+
 async function refreshLine(btn) {
   const st = document.getElementById("refresh-status");
   btn.disabled = true;
@@ -744,7 +814,7 @@ async function refreshLine(btn) {
 }
 
 async function load() {
-  for (const id of ["vbank","mysb","premium","journals","picks","calibration","clv","daily-report","selections","openbets","markets","pb-candidate","pb-windows","pb-anti","prelim"])
+  for (const id of ["vbank","mysb","premium","journals","picks","calibration","clv","daily-report","selections","openbets","markets","pb-candidate","pb-windows","pb-anti","prelim","itbref"])
     document.getElementById(id).innerHTML = "…";
   try {
     const r = await fetch("/api/dashboard");
@@ -754,6 +824,7 @@ async function load() {
   }
   jhLoad();
   fetchPreliminary(prelimHours);   // авто-обновление секции после каждого load/refresh
+  fetchItbRef();
 }
 load();
 </script>

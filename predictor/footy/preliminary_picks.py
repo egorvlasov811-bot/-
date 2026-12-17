@@ -232,21 +232,26 @@ def collect_picks(db, sport: Optional[str] = None, min_prob: float = MIN_PROB,
                             "fair": r["fair"], "ev": ev,
                             "is_value": ev >= BOT_MIN_EV, "source": "journal"})
             if sp == "nhl":
-                out += _rolling_legs(db, snap, min_prob, vb, base)
+                out += _rolling_legs(db, snap, min_prob, vb, base, now)
     if value_only:
         out = [p for p in out if p["is_value"]]
     out.sort(key=lambda r: -r["ev"])
     return out
 
 
-def _rolling_legs(db, snap: dict, min_prob: float, vb, base: dict) -> List[dict]:
+def _rolling_legs(db, snap: dict, min_prob: float, vb, base: dict,
+                  now: datetime) -> List[dict]:
     """Периодные ноги NHL из extra_lines: модельная rolling-оценка (сырая)."""
     from . import rolling_form
     try:
+        # game_id в extra_lines — хэш события Odds API, не числовой id снимка;
+        # taken_at экстра чуть позже снимка того же прогона — стык по именам
+        # и времени не позже now (как vbank._extra_legs / itb_reference)
         rows = db.execute(
-            "SELECT * FROM extra_lines WHERE sport='hockey' AND game_id=? "
-            "AND ru IS NOT NULL AND fair IS NOT NULL ORDER BY taken_at DESC",
-            (snap["game_id"],)).fetchall()
+            "SELECT * FROM extra_lines WHERE sport='hockey' AND home=? AND away=? "
+            "AND ru IS NOT NULL AND fair IS NOT NULL AND taken_at <= ? "
+            "ORDER BY taken_at DESC",
+            (snap["home"], snap["away"], now.isoformat())).fetchall()
     except sqlite3.OperationalError:
         return []
     seen, out = set(), []

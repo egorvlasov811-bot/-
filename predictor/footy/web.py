@@ -98,6 +98,12 @@ def make_handler(service: FootyService):
                         sport=q.get("sport") or None,
                         min_prob=float(q.get("min_prob", pp.MIN_PROB)),
                         hours_before=float(hb) if hb else None)})
+                elif url.path == "/api/itb-reference":
+                    from . import itb_reference as ir
+                    self._json({"matches": ir.collect(
+                        ir.pp.connect(q.get("db") or None),
+                        sport=q.get("sport") or "nhl",
+                        value_only=q.get("value_only") == "1")})
                 elif url.path == "/api/refresh-line":
                     # лёгкое ручное обновление (кнопка на дашборде): 12 ч,
                     # только ML/totals/spreads. ВНЕШНИЕ ЗАПРОСЫ: The Odds API

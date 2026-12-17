@@ -581,6 +581,19 @@ def cmd_preliminary(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_itb_reference(args: argparse.Namespace) -> int:
+    """Справка «ИТБ обеих команд»: модель + цены Пари/Фонбет, EV, фичи, периодные ИТБ."""
+    _load_dotenv()
+    from . import itb_reference as ir
+    db = ir.pp.connect(args.db)
+    matches = ir.collect(db, sport=args.sport, value_only=args.value_only)
+    if args.json:
+        print(json.dumps(matches, ensure_ascii=False, indent=2, default=str))
+    else:
+        print(ir.render(matches))
+    return 0
+
+
 def cmd_combo(args: argparse.Namespace) -> int:
     """Экспрессы из периодных ног NHL: joint с корреляцией, правила, стейк."""
     _load_dotenv()
@@ -1636,6 +1649,15 @@ def build_parser() -> argparse.ArgumentParser:
                     help="только матчи со стартом через (N-1)…N часов")
     sp.add_argument("--db", default=None)
     sp.set_defaults(func=cmd_preliminary)
+
+    sp = sub.add_parser("itb-reference", parents=[common],
+                        help="справка ИТБ обеих команд: модель + цены, EV, "
+                             "фичи, периодные ИТБ (только чтение БД)")
+    sp.add_argument("--sport", choices=["nhl"], default="nhl")
+    sp.add_argument("--value-only", action="store_true",
+                    help="только линии с EV >= +1%")
+    sp.add_argument("--db", default=None)
+    sp.set_defaults(func=cmd_itb_reference)
 
     sp = sub.add_parser("evening-settle", parents=[common],
                         help="вечерний settle-прогон: grade советов, расчёт "

@@ -140,3 +140,31 @@ def test_dashboard_section_and_endpoint_wiring(tmp_path):
     assert "💎 валуй EV" in html and "только вероятная" in html
     src = open(web.__file__, encoding="utf-8").read()
     assert "/api/preliminary" in src
+
+
+def test_period_legs_join_by_names_not_hash(tmp_path, monkeypatch):
+    """extra_lines.game_id — хэш события Odds API: периодные ноги должны
+    находиться по именам команд (регрессия на пустой join по числовому id)."""
+    from footy import rolling_form
+    db, path = _db(tmp_path)
+    _seed(db)
+    monkeypatch.setattr(rolling_form, "leg_estimate",
+                        lambda db, leg, h, a: {"adj": 0.75})
+    start = (NOW + timedelta(hours=5)).isoformat()
+    db.execute("INSERT INTO extra_lines (id, sport, game_id, taken_at, market, side, "
+               "point, fair, ru, ev, home, away, start) VALUES (1, 'hockey', "
+               "'3c423eb32849c807946625f1a425c92f', ?, 'team_totals_p1', "
+               "'team1_over', '0.5', .70, 1.5, .05, 'Колорадо', 'Айлендерс', ?)",
+               (NOW.isoformat(), start))
+    db.commit()
+    picks = pp.collect_picks(db, now=NOW)
+    roll = [p for p in picks if p["source"] == "rolling"]
+    assert len(roll) == 1
+    assert roll[0]["prob"] == 0.75 and "в 1-м периоде" in roll[0]["label"]
+    assert roll[0]["home"] == "Колорадо"
+    # строка новее снимка не подмешивается
+    db.execute("UPDATE extra_lines SET taken_at=?",
+               ((NOW + timedelta(hours=1)).isoformat(),))
+    db.commit()
+    assert [p for p in pp.collect_picks(db, now=NOW)
+            if p["source"] == "rolling"] == []
