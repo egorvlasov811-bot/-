@@ -459,6 +459,8 @@ def cmd_snapshot_all(args: argparse.Namespace) -> int:
                                             window_hours=args.window)
         journal.update_results(fs, db)
     print(f"[{stamp}] снимки: " + ", ".join(f"{k}={v}" for k, v in counts.items()))
+    from . import preliminary_picks
+    preliminary_picks.maybe_notify(args.db)   # авто-рассылка после фикс/динамик
     return 0
 
 
@@ -562,6 +564,20 @@ def cmd_model_audit(args: argparse.Namespace) -> int:
                          indent=2, default=str))
     else:
         print(model_audit.render(rep, inp))
+    return 0
+
+
+def cmd_preliminary(args: argparse.Namespace) -> int:
+    """Предварительные ставки: ноги модели ≥68% после фикс-снимка 19:00 МСК."""
+    _load_dotenv()
+    from . import preliminary_picks as pp
+    db = pp.connect(args.db)
+    picks = pp.collect_picks(db, sport=args.sport, min_prob=args.min_prob,
+                             hours_before=args.hours_before)
+    if args.json:
+        print(json.dumps(picks, ensure_ascii=False, indent=2, default=str))
+    else:
+        print(pp.render(picks))
     return 0
 
 
@@ -1610,6 +1626,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--days", type=int, default=30)
     sp.add_argument("--db", default=None)
     sp.set_defaults(func=cmd_model_audit)
+
+    sp = sub.add_parser("preliminary", parents=[common],
+                        help="предварительные ставки: ноги модели ≥68% после "
+                             "фикс-снимка 19:00 МСК + обновление за 1–2 ч")
+    sp.add_argument("--sport", choices=["nhl", "nba"], default=None)
+    sp.add_argument("--min-prob", type=float, default=0.68)
+    sp.add_argument("--hours-before", type=float, default=None,
+                    help="только матчи со стартом через (N-1)…N часов")
+    sp.add_argument("--db", default=None)
+    sp.set_defaults(func=cmd_preliminary)
 
     sp = sub.add_parser("evening-settle", parents=[common],
                         help="вечерний settle-прогон: grade советов, расчёт "

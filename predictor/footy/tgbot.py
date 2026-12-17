@@ -415,6 +415,11 @@ class Bot:
                 self.send(chat, "Считаю купон… (первый раз до минуты)")
             self.send(chat, coupon.render(coupon.evaluate(self.service, body)))
             return
+        if low.startswith("/preliminary"):
+            from . import preliminary_picks as pp
+            picks = pp.collect_picks(pp.connect())
+            self.send(chat, pp.render(picks, min_ev=pp.BOT_MIN_EV))
+            return
         if low.startswith("/signals"):
             from . import signal_notify as sn
             sigs = sn.signals()

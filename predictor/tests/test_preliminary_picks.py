@@ -1,0 +1,108 @@
+"""Предварительные ставки: ноги модели ≥68% из снимков + факторы из БД.
+Только локальная БД — 0 запросов к API (офлайн-гард conftest)."""
+from datetime import datetime, timedelta, timezone
+
+from footy import cli, preliminary_picks as pp
+
+NOW = datetime.now(timezone.utc)
+
+
+def _db(tmp_path):
+    from footy import basketball_journal as bj, hockey_factors as hf, hockey_journal as hj
+    path = str(tmp_path / "p.db")
+    db = hj.connect(path)
+    bj.connect(path).close()
+    hf.connect(db)
+    return db, path
+
+
+def _seed(db):
+    start = (NOW + timedelta(hours=5)).isoformat()
+    soon = (NOW + timedelta(hours=1.5)).isoformat()
+    db.execute("INSERT INTO nhl_snapshots (id, taken_at, game_id, home, away, start, "
+               "g_home, g_away, g_confirmed) VALUES (1, ?, 7, 'Колорадо', 'Айлендерс', "
+               "?, 'Георгиев', 'Сорокин', 1)", (NOW.isoformat(), start))
+    db.execute("INSERT INTO nhl_snapshots (id, taken_at, game_id, home, away, start) "
+               "VALUES (2, ?, 8, 'Вегас', 'Даллас', ?)", (NOW.isoformat(), soon))
+    # вчерашний матч Колорадо → B2B
+    db.execute("INSERT INTO nhl_snapshots (id, taken_at, game_id, home, away, start) "
+               "VALUES (90, ?, 90, 'Колорадо', 'Юта', ?)",
+               ((NOW - timedelta(days=1)).isoformat(),
+                (NOW - timedelta(days=1)).isoformat()))
+    db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'ml', 'home', '', .70, 1.5, 1.5)")
+    db.execute("INSERT INTO nhl_picks VALUES (1, 7, 'Победа Колорадо с ОТ', 'ml', "
+               "'home', '', 1.5, .70, .72, .08, '')")
+    db.execute("INSERT INTO nhl_picks VALUES (1, 7, 'ТБ 5.5', 'totals', 'over', '5.5', "
+               "1.9, .55, .60, .05, '')")          # ниже порога 68%
+    db.execute("INSERT INTO nhl_lines VALUES (2, 8, 'ml', 'home', '', .74, 1.4, 1.4)")
+    db.execute("INSERT INTO nhl_picks VALUES (2, 8, 'Победа Вегас с ОТ', 'ml', 'home', "
+               "'', 1.4, .74, .75, .05, '')")
+    db.execute("INSERT INTO nba_snapshots (id, taken_at, game_id, home, away, start) "
+               "VALUES (1, ?, 1, 'Бостон', 'Майами', ?)", (NOW.isoformat(), start))
+    db.execute("INSERT INTO nba_picks VALUES (1, 1, 'Победа Бостон', 'ml', 'home', '', "
+               "1.6, .70, .70, .12, '')")
+    db.commit()
+
+
+def test_collect_min_prob_and_features(tmp_path):
+    from footy import hockey_factors as hf
+    db, path = _db(tmp_path)
+    _seed(db)
+    hf.add_injury(db, "Колорадо", "Маккиннон", status="out", star=True)
+    picks = pp.collect_picks(db, now=NOW)
+    assert len(picks) == 3                       # .72 NHL, .75 NHL, .70 NBA; .60 отсечён
+    assert all(p["prob"] >= 0.68 for p in picks)
+    assert picks[0]["ev"] >= picks[-1]["ev"]     # сортировка по EV убыв.
+    col = next(p for p in picks if p["home"] == "Колорадо")
+    f = col["features"]
+    assert f["injuries"]["home"][0]["player"] == "Маккиннон"
+    assert f["injuries"]["home"][0]["star"]
+    assert f["goalies"]["home"]["name"] == "Георгиев"
+    assert f["goalies"]["home"]["confirmed"]
+    assert f["b2b"]["home"] and not f["b2b"]["away"]
+    assert f["pdo"] is None and f["shots"] is None      # нет данных — честно
+    assert abs(col["prob_adj"] - 0.72) < 1e-9           # <80% — де-байас не применяется
+    assert col["after_fixed"] is False                  # снимок до 19:00 МСК
+    text = pp.render(picks)
+    assert "Предварительные ставки" in text and "Маккиннон" in text
+    assert "нет данных" in text
+    assert pp.render(picks, min_ev=0.10) .count("Вероятность") == 1   # фильтр EV бота
+
+
+def test_hours_before_and_cli(tmp_path, capsys):
+    db, path = _db(tmp_path)
+    _seed(db)
+    soon = pp.collect_picks(db, hours_before=2, now=NOW)
+    assert len(soon) == 1 and soon[0]["home"] == "Вегас"
+    rc = cli.main(["preliminary", "--db", path, "--sport", "nhl"])
+    out = capsys.readouterr().out
+    assert rc == 0 and "Колорадо" in out and "Бостон" not in out
+    rc = cli.main(["preliminary", "--db", path, "--hours-before", "2"])
+    out = capsys.readouterr().out
+    assert rc == 0 and "Вегас" in out and "Колорадо" not in out
+
+
+def test_notify_modes_and_dedup(tmp_path):
+    db, path = _db(tmp_path)
+    _seed(db)
+    sent = []
+    fake = lambda c, t: sent.append(t)
+    fixed_now = NOW.replace(hour=16, minute=0, second=0, microsecond=0)  # 19:00 МСК
+    n = pp.notify(path, now=fixed_now, send=fake, recipients=[42])
+    assert n == 1 and "Предварительные ставки" in sent[0]
+    assert pp.notify(path, now=fixed_now, send=fake, recipients=[42]) == 0
+    # prematch: за 1.5 ч до старта Вегас (матч через 1–2 ч)
+    pre_now = NOW + timedelta(hours=0.5)
+    n = pp.notify(path, now=pre_now, send=fake, recipients=[42])
+    assert n == 1
+    # вне режимов — не шлёт
+    assert pp.notify(path, now=NOW, send=fake, recipients=[42]) == 0
+
+
+def test_dashboard_section_and_endpoint_wiring(tmp_path):
+    from footy import web
+    html = open(web.DASHBOARD, encoding="utf-8").read()
+    assert 'id="prelim"' in html and "Предварительные ставки" in html
+    assert "/api/preliminary" in html and "setInterval" in html
+    src = open(web.__file__, encoding="utf-8").read()
+    assert "/api/preliminary" in src

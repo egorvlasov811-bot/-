@@ -90,6 +90,14 @@ def make_handler(service: FootyService):
                         sport=q.get("sport") or None,
                         status=q.get("status") or None,
                         limit=int(q.get("limit", 20))))
+                elif url.path == "/api/preliminary":
+                    from . import preliminary_picks as pp
+                    hb = q.get("hours_before")
+                    self._json({"picks": pp.collect_picks(
+                        pp.connect(q.get("db") or None),
+                        sport=q.get("sport") or None,
+                        min_prob=float(q.get("min_prob", pp.MIN_PROB)),
+                        hours_before=float(hb) if hb else None)})
                 elif url.path == "/api/refresh-line":
                     # лёгкое ручное обновление (кнопка на дашборде): 12 ч,
                     # только ML/totals/spreads. ВНЕШНИЕ ЗАПРОСЫ: The Odds API

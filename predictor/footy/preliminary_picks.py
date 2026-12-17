@@ -1,0 +1,337 @@
+"""Предварительные ставки: ноги модели ≥68% после фикс-снимка 19:00 МСК.
+
+Источник вероятности — модель сервисов (hockey_service/basketball_service),
+сохранённая в снимках журнала: nhl_picks.model / nba_picks.model (запись при
+snapshot-all/journal run). Периодные ноги NHL дополнительно оцениваются
+rolling-слоем (rolling_form.leg_estimate) по extra_lines. Только чтение БД —
+0 запросов к API (ни платных, ни бесплатных): дашборд/бот не дёргают сеть.
+
+Порог 0.68 — ДО де-байаса верхнего бакета (≥80% → −3 п.п.); в карточке
+показывается «сырая → скорректированная», EV считается по скорректированной.
+Факторы модели собираются из БД: травмы (nhl_injuries), вратари
+(g_home/g_away/g_confirmed снимка), B2B (расписание снимков). PDO, броски,
+перелёты и судьи в БД не хранятся — показываются как «нет данных».
+
+CLI: python -m footy preliminary [--sport nhl|nba] [--min-prob 0.68]
+     [--hours-before 2]  # за 1–2 часа до матча — повторное обновление
+Авто-рассылка: maybe_notify() после снимков (фикс 19:00 МСК / динамик при
+матчах через 1–2 ч), дедуп по (день, режим) в preliminary_sent.
+"""
+from __future__ import annotations
+
+import os
+import sqlite3
+from datetime import datetime, timedelta, timezone
+from typing import List, Optional
+
+MIN_PROB = 0.68
+BOT_MIN_EV = 0.01
+MSK = timezone(timedelta(hours=3))
+FIXED_HOUR_MSK = 19
+PREMATCH_LO_H, PREMATCH_HI_H = 1.0, 2.0
+SPORTS = {"nhl": ("nhl_snapshots", "nhl_lines", "nhl_picks"),
+          "nba": ("nba_snapshots", "nba_lines", "nba_picks")}
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS preliminary_sent (
+  day TEXT, mode TEXT, sent_at TEXT,
+  PRIMARY KEY (day, mode)
+);
+"""
+
+
+def connect(db_path: Optional[str] = None):
+    from . import journal
+    db = journal.connect(db_path or journal.DEFAULT_DB)
+    db.executescript(SCHEMA)
+    return db
+
+
+def _dt(ts: str) -> datetime:
+    return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+
+
+def _after_fixed(ts: str, now: datetime) -> bool:
+    """Снимок после сегодняшнего фикс-снимка 19:00 МСК."""
+    t = _dt(ts).astimezone(MSK)
+    n = now.astimezone(MSK)
+    return t.date() == n.date() and t.hour >= FIXED_HOUR_MSK
+
+
+def _latest_games(db, s_t: str, now: datetime) -> List[dict]:
+    iso = now.isoformat()
+    try:
+        return [dict(r) for r in db.execute(
+            f"SELECT * FROM {s_t} WHERE id IN (SELECT MAX(id) FROM {s_t} "
+            f"GROUP BY game_id) AND start > ? ORDER BY start", (iso,))]
+    except sqlite3.OperationalError:
+        return []
+
+
+def _injuries(db, team: str) -> List[dict]:
+    try:
+        rows = db.execute("SELECT player, status, is_star FROM nhl_injuries "
+                          "WHERE team=? AND status IN ('out','ir')", (team,)).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    out = []
+    for r in rows:
+        star = bool(r["is_star"])
+        if not star:
+            ts = db.execute("SELECT player FROM nhl_top_scorers WHERE team=?",
+                            (team,)).fetchone()
+            star = bool(ts and ts["player"] and
+                        ts["player"].lower() == r["player"].lower())
+        out.append({"player": r["player"], "status": r["status"], "star": star})
+    return out
+
+
+def _b2b(db, s_t: str, team: str, start: str) -> bool:
+    try:
+        prev = (_dt(start).date() - timedelta(days=1)).isoformat()
+        return db.execute(f"SELECT 1 FROM {s_t} WHERE (home=? OR away=?) "
+                          f"AND substr(start,1,10)=? LIMIT 1",
+                          (team, team, prev)).fetchone() is not None
+    except (sqlite3.OperationalError, ValueError):
+        return False
+
+
+def _goalies(db, snap: dict) -> Optional[dict]:
+    if not snap.get("g_home") and not snap.get("g_away"):
+        return None
+    conf = bool(snap.get("g_confirmed"))
+    return {"home": {"name": snap.get("g_home"), "confirmed": conf},
+            "away": {"name": snap.get("g_away"), "confirmed": conf}}
+
+
+def _features(db, sport: str, s_t: str, snap: dict, now: datetime) -> dict:
+    home, away, start = snap["home"], snap["away"], snap["start"]
+    return {
+        "injuries": {"home": _injuries(db, home) if sport == "nhl" else [],
+                     "away": _injuries(db, away) if sport == "nhl" else []},
+        "goalies": _goalies(db, snap) if sport == "nhl" else None,
+        "gsax": None,          # MoneyPuck — только live-сервис, в БД нет
+        "b2b": {"home": _b2b(db, s_t, home, start),
+                "away": _b2b(db, s_t, away, start)},
+        "pdo": None,           # в проекте не считается
+        "shots": None,         # бросковые рейтинги — live-модель, в БД нет
+        "travel": None,        # перелёты не собираются
+        "referees": None,      # судьи не собираются
+    }
+
+
+def _extra_label(leg: dict, home: str, away: str) -> Optional[str]:
+    from . import rolling_form
+    parsed = rolling_form._parse_leg(leg, home, away)
+    if parsed is None:
+        return None
+    kind, period, team, ou, point = parsed
+    if kind == "itb":
+        return (f"{'ИТБ' if ou == 'over' else 'ИТМ'} {team} {point:g} "
+                f"в {period}-м периоде")
+    if kind == "sp":
+        return f"Фора {team} {point:+g} в {period}-м периоде"
+    return (f"{'ТБ' if ou == 'over' else 'ТМ'} {point:g} в {period}-м периоде")
+
+
+def collect_picks(db, sport: Optional[str] = None, min_prob: float = MIN_PROB,
+                  hours_before: Optional[float] = None,
+                  now: Optional[datetime] = None) -> List[dict]:
+    """Ноги модели ≥ min_prob (до де-байаса) по последним снимкам будущих
+    матчей. hours_before=2 — только матчи со стартом через 1–2 часа."""
+    from . import value_bets as vb
+    now = now or datetime.now(timezone.utc)
+    sports = {k: v for k, v in SPORTS.items()
+              if sport is None or k == sport.lower()}
+    out: List[dict] = []
+    for sp, (s_t, l_t, p_t) in sports.items():
+        for snap in _latest_games(db, s_t, now):
+            start = _dt(snap["start"])
+            if hours_before is not None:
+                lo = now + timedelta(hours=hours_before - 1)
+                hi = now + timedelta(hours=hours_before)
+                if not (lo <= start <= hi):
+                    continue
+            feats = _features(db, sp, s_t, snap, now)
+            base = {"sport": sp, "game_id": snap["game_id"],
+                    "home": snap["home"], "away": snap["away"],
+                    "start": snap["start"],
+                    "after_fixed": _after_fixed(snap["taken_at"], now),
+                    "taken_at": snap["taken_at"], "features": feats}
+            try:
+                rows = db.execute(
+                    f"SELECT p.label, p.market, p.side, p.point, p.model, "
+                    f"p.price, l.fair, l.best, l.ru FROM {p_t} p "
+                    f"LEFT JOIN {l_t} l ON l.snapshot_id = p.snapshot_id "
+                    f"AND l.game_id = p.game_id AND l.market = p.market "
+                    f"AND l.side = p.side AND l.point = p.point "
+                    f"WHERE p.snapshot_id = ? AND p.model IS NOT NULL "
+                    f"AND p.model >= ?", (snap["id"], min_prob)).fetchall()
+            except sqlite3.OperationalError:
+                rows = []
+            for r in rows:
+                price = r["ru"] or r["best"] or r["price"]
+                if not price:
+                    continue
+                p_raw = r["model"]
+                p_adj = vb.debias(p_raw)
+                out.append({**base, "label": r["label"], "market": r["market"],
+                            "side": r["side"], "point": r["point"],
+                            "prob": p_raw, "prob_adj": p_adj, "price": price,
+                            "fair": r["fair"], "ev": p_adj * price - 1,
+                            "source": "journal"})
+            if sp == "nhl":
+                out += _rolling_legs(db, snap, min_prob, vb, base)
+    out.sort(key=lambda r: -r["ev"])
+    return out
+
+
+def _rolling_legs(db, snap: dict, min_prob: float, vb, base: dict) -> List[dict]:
+    """Периодные ноги NHL из extra_lines: модельная rolling-оценка (сырая)."""
+    from . import rolling_form
+    try:
+        rows = db.execute(
+            "SELECT * FROM extra_lines WHERE sport='hockey' AND game_id=? "
+            "AND ru IS NOT NULL AND fair IS NOT NULL ORDER BY taken_at DESC",
+            (snap["game_id"],)).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    seen, out = set(), []
+    for r in rows:
+        k = (r["market"], r["side"], r["point"])
+        if k in seen:
+            continue
+        seen.add(k)
+        leg = dict(r)
+        try:
+            est = rolling_form.leg_estimate(db, leg, snap["home"], snap["away"])
+        except Exception:
+            est = None
+        if not est or est.get("adj") is None or est["adj"] < min_prob:
+            continue
+        label = _extra_label(leg, snap["home"], snap["away"])
+        if label is None:
+            continue
+        p_raw = est["adj"]
+        p_adj = vb.debias(p_raw)
+        out.append({**base, "label": label, "market": r["market"],
+                    "side": r["side"], "point": r["point"],
+                    "prob": p_raw, "prob_adj": p_adj, "price": r["ru"],
+                    "fair": r["fair"], "ev": p_adj * r["ru"] - 1,
+                    "source": "rolling", "rolling": est})
+    return out
+
+
+def _f_line(f: dict, key: str) -> str:
+    v = f.get(key)
+    if key == "injuries":
+        parts = []
+        for side in ("home", "away"):
+            for i in v.get(side) or []:
+                parts.append(f"{i['player']} ({i['status']}"
+                             + (", звезда" if i["star"] else "") + ")")
+        return ", ".join(parts) or "—"
+    if key == "goalies":
+        if not v:
+            return "—"
+        return " / ".join(
+            f"{v[s]['name'] or '—'} ({'подтверждён' if v[s]['confirmed'] else 'прогноз'})"
+            for s in ("home", "away"))
+    if key == "b2b":
+        parts = [f"{s} играл вчера" for s in ("home", "away") if v.get(s)]
+        return ", ".join(parts) or "—"
+    return "нет данных" if v is None else str(v)
+
+
+def render(picks: List[dict], min_ev: Optional[float] = None) -> str:
+    rows = [p for p in picks if min_ev is None or p["ev"] >= min_ev]
+    lines = [f"🎯 Предварительные ставки (порог {MIN_PROB * 100:.0f}%):"]
+    if not rows:
+        lines.append("Ног с модельной вероятностью ≥ порога пока нет "
+                     "(появятся после фикс-снимка 19:00 МСК и динамиков).")
+        return "\n".join(lines)
+    for p in rows:
+        icon = "🏒" if p["sport"] == "nhl" else "🏀"
+        ko = _dt(p["start"]).astimezone(MSK).strftime("%d.%m %H:%M")
+        lines += ["", f"{icon} {p['home']} — {p['away']}, {ko} МСК",
+                  p["label"],
+                  f"Вероятность: {p['prob'] * 100:.0f}% → {p['prob_adj'] * 100:.0f}% "
+                  f"(де-байас) | EV {p['ev'] * 100:+.1f}% | кэф {p['price']:.2f}",
+                  "Факторы:"]
+        f = p["features"]
+        lines.append(f"🏥 Травмы: {_f_line(f, 'injuries')}")
+        lines.append(f"🥅 Вратари: {_f_line(f, 'goalies')}")
+        lines.append(f"🔄 B2B: {_f_line(f, 'b2b')}")
+        lines.append(f"📊 PDO: {_f_line(f, 'pdo')}")
+        lines.append(f"🏒 Броски: {_f_line(f, 'shots')}")
+        lines.append(f"✈️ Перелёты: {_f_line(f, 'travel')}")
+        lines.append(f"⚖️ Судьи: {_f_line(f, 'referees')}")
+    lines += ["", "Предварительно — не автоставка; сверка за 1–2 ч до матча."]
+    return "\n".join(lines)
+
+
+def _mode(db, now: datetime) -> Optional[str]:
+    n = now.astimezone(MSK)
+    if n.hour == FIXED_HOUR_MSK:
+        return "fixed"
+    for s_t, _, _ in SPORTS.values():
+        for g in _latest_games(db, s_t, now):
+            h = (_dt(g["start"]) - now).total_seconds() / 3600
+            if PREMATCH_LO_H <= h <= PREMATCH_HI_H:
+                return "prematch"
+    return None
+
+
+def notify(db_path: Optional[str] = None, now: Optional[datetime] = None,
+           send=None, recipients=None) -> int:
+    """Авто-рассылка после снимков: режим fixed (19:00 МСК) или prematch
+    (матчи через 1–2 ч). Дедуп по (день, режим). Возвращает число отправлений."""
+    now = now or datetime.now(timezone.utc)
+    db = connect(db_path)
+    mode = _mode(db, now)
+    if mode is None:
+        return 0
+    day = now.astimezone(MSK).date().isoformat()
+    cur = db.execute("INSERT OR IGNORE INTO preliminary_sent (day, mode, sent_at) "
+                     "VALUES (?,?,?)", (day, mode, now.isoformat(timespec="seconds")))
+    db.commit()
+    if cur.rowcount == 0:
+        return 0
+    picks = collect_picks(db, now=now)
+    text = render(picks, min_ev=BOT_MIN_EV)
+    ids = recipients if recipients is not None else [
+        int(x) for x in os.environ.get("TELEGRAM_ALLOWED_IDS", "")
+        .replace(" ", "").split(",") if x]
+    if send is None:
+        token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+        if token and ids:
+            from .tgbot import _http_api
+            api = _http_api(token)
+
+            def send(chat, txt):
+                api("sendMessage", {"chat_id": chat, "text": txt,
+                                    "disable_web_page_preview": True})
+        else:
+            send = None
+    sent = 0
+    if send is not None:
+        for chat in ids:
+            try:
+                send(chat, text)
+                sent += 1
+            except Exception as e:
+                print(f"preliminary send {chat}: {type(e).__name__}: {e}")
+    else:
+        print(f"preliminary ({mode}, нет отправителя):\n{text}")
+    return sent
+
+
+def maybe_notify(db_path: Optional[str] = None,
+                 now: Optional[datetime] = None) -> int:
+    """Хук после успешного снимка (фикс/динамик/ручной snapshot-all).
+    Сбой рассылки не ломает прогон снимка."""
+    try:
+        return notify(db_path, now=now)
+    except Exception as e:
+        print(f"preliminary notify: {type(e).__name__}: {e}")
+        return 0

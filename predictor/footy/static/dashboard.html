@@ -117,6 +117,19 @@
 <div id="gated"></div>
 </details>
 
+<!-- ===================== ПРЕДВАРИТЕЛЬНЫЕ СТАВКИ ===================== -->
+<details class="zone" open>
+<summary><h2>🎯 Предварительные ставки <span class="desc">ноги модели ≥68% (до де-байаса) после фикс-снимка 19:00 МСК; повторное обновление за 1–2 ч до матча; факторы модели из БД, отсутствующие — «нет данных»</span></h2></summary>
+<p style="margin:6px 0">
+<button onclick="setPrelimFilter('all')">Все</button>
+<button onclick="setPrelimFilter('nhl')">🏒 NHL</button>
+<button onclick="setPrelimFilter('nba')">🏀 NBA</button>
+<button onclick="fetchPreliminary(2)" title="только матчи со стартом через 1–2 часа (вратари подтверждены, свежие снимки)">🔄 Обновить за 1–2 ч до матча</button>
+<span class="muted" id="prelim-status"></span>
+</p>
+<div id="prelim"></div>
+</details>
+
 <!-- ===================== ОТКРЫТЫЕ БИЛЕТЫ ===================== -->
 <details class="zone">
 <summary><h2>🎫 Открытые билеты <span class="desc">не рассчитанные ставки песочницы и банка: матч · ставка | кэф | шанс модели</span></h2></summary>
@@ -627,6 +640,54 @@ function render(d) {
     : "<span class='muted'>нет — все сегменты в игре</span>");
 }
 
+// ---- предварительные ставки: фильтр, обновление за 1–2 ч, авто-таймер 5 мин
+let prelimFilter = "all", prelimHours = null, prelimData = [];
+function setPrelimFilter(f) { prelimFilter = f; renderPrelim(); }
+async function fetchPreliminary(hours) {
+  prelimHours = hours || null;
+  const st = document.getElementById("prelim-status");
+  st.textContent = "обновляю…";
+  try {
+    const r = await fetch("/api/preliminary" + (hours ? "?hours_before=" + hours : ""));
+    const d = await r.json();
+    prelimData = d.picks || [];
+    st.textContent = hours ? "обновление за 1–2 ч до матча ✓" : "";
+    renderPrelim();
+  } catch (e) { st.textContent = "ошибка: " + e; }
+}
+function prelimFactors(f) {
+  f = f || {};
+  const inj = [];
+  for (const s of ["home", "away"])
+    for (const i of ((f.injuries || {})[s] || []))
+      inj.push(`${i.player} (${i.status}${i.star ? ", звезда" : ""})`);
+  const g = f.goalies ? ["home", "away"].map(s =>
+    `${(f.goalies[s] || {}).name || "—"} (${(f.goalies[s] || {}).confirmed ? "подтверждён" : "прогноз"})`).join(" / ") : "—";
+  const b2b = ["home", "away"].filter(s => (f.b2b || {})[s])
+    .map(s => s === "home" ? "хозяева играли вчера" : "гости играли вчера").join(", ") || "—";
+  const nd = v => v == null ? "нет данных" : v;
+  return [["🏥 Травмы", inj.join(", ") || "—"], ["🥅 Вратари", g], ["🔄 B2B", b2b],
+          ["📊 PDO", nd(f.pdo)], ["🏒 Броски", nd(f.shots)],
+          ["✈️ Перелёты", nd(f.travel)], ["⚖️ Судьи", nd(f.referees)]];
+}
+function renderPrelim() {
+  const rows = prelimData.filter(p => prelimFilter === "all" || p.sport === prelimFilter);
+  document.getElementById("prelim").innerHTML = rows.length ? rows.map(p => {
+    const icon = p.sport === "nhl" ? "🏒" : "🏀";
+    const ko = new Date(p.start).toLocaleString("ru-RU", MSK);
+    return `<div class="sel"><div class="sel-top"><span class="lg">${icon} ${p.sport.toUpperCase()} · ${p.source === "rolling" ? "rolling-оценка" : "модель снимка"}</span><span>${ko} МСК</span></div>
+      <div class="sel-body"><div>
+        <div class="sel-match">${p.home} — ${p.away}</div>
+        <div class="sel-bet">▸ ${p.label}</div>
+        <div class="prob">${(p.prob * 100).toFixed(0)}% → ${(p.prob_adj * 100).toFixed(0)}% (де-байас)</div>
+        <div class="muted">кэф ${num(p.price)} · <span class="${cls(p.ev)}">EV ${(p.ev * 100).toFixed(1)}%</span>${p.after_fixed ? "" : " · снимок до фикс 19:00"}</div>
+      </div><div class="sel-side">
+        ${prelimFactors(p.features).map(([k, v]) => `<div class="muted">${k}: ${v}</div>`).join("")}
+      </div></div></div>`;
+  }).join("") : "<span class='muted'>ног ≥68% пока нет — появятся после фикс-снимка 19:00 МСК и динамиков</span>";
+}
+setInterval(() => fetchPreliminary(prelimHours), 5 * 60 * 1000);
+
 async function refreshLine(btn) {
   const st = document.getElementById("refresh-status");
   btn.disabled = true;
@@ -651,7 +712,7 @@ async function refreshLine(btn) {
 }
 
 async function load() {
-  for (const id of ["vbank","mysb","premium","journals","picks","calibration","clv","daily-report","selections","openbets","markets","pb-candidate","pb-windows","pb-anti"])
+  for (const id of ["vbank","mysb","premium","journals","picks","calibration","clv","daily-report","selections","openbets","markets","pb-candidate","pb-windows","pb-anti","prelim"])
     document.getElementById(id).innerHTML = "…";
   try {
     const r = await fetch("/api/dashboard");
@@ -660,6 +721,7 @@ async function load() {
     document.getElementById("journals").innerHTML = `<span class="err">${e}</span>`;
   }
   jhLoad();
+  fetchPreliminary(prelimHours);   // авто-обновление секции после каждого load/refresh
 }
 load();
 </script>
