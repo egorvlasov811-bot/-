@@ -123,14 +123,24 @@ def pari_event(rubooks, m: dict) -> Optional[dict]:
     except Exception:
         return None
     ko = _ko(m["kickoff"])
-    best, best_s = None, 0.0
-    for e in evs:
-        if ko is not None and abs((e.start - ko).total_seconds()) > 3 * 3600:
-            continue
-        s = min(team_score(e.home, m["home"]), team_score(e.away, m["away"]))
-        if s > best_s:
-            best, best_s = e, s
-    if best is None or best_s < 0.6:
+
+    def pick(evs):
+        best, best_s = None, 0.0
+        for e in evs:
+            if ko is not None and abs((e.start - ko).total_seconds()) > 3 * 3600:
+                continue
+            s = min(team_score(e.home, m["home"]), team_score(e.away, m["away"]))
+            if s > best_s:
+                best, best_s = e, s
+        return best if best_s >= 0.6 else None
+
+    best = pick(evs)
+    if best is None and m["sport"] == "hockey":
+        try:   # КХЛ: те же коды исходов, отдельная лига в линии Пари
+            best = pick(rubooks.us_events("pari", "khl"))
+        except Exception:
+            pass
+    if best is None:
         return None
     if m["sport"] == "hockey" and best.odds.get("eid"):
         try:   # инд. тоталы НХЛ — только в росписи матча

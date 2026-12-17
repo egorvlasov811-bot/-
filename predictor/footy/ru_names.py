@@ -143,6 +143,18 @@ RU = {
     "Sacramento Kings": "Сакраменто", "San Antonio Spurs": "Сан-Антонио",
     "Toronto Raptors": "Торонто Рэпторс", "Utah Jazz": "Юта Джаз",
     "Washington Wizards": "Вашингтон Уизардс",
+    # КХЛ (каркас: английские названия будущих источников -> русские;
+    # Пари/Фонбет отдают КХЛ сразу по-русски)
+    "SKA St. Petersburg": "СКА", "CSKA Moscow": "ЦСКА", "Ak Bars Kazan": "Ак Барс",
+    "Avangard Omsk": "Авангард", "Metallurg Magnitogorsk": "Металлург Мг",
+    "Salavat Yulaev Ufa": "Салават Юлаев", "Lokomotiv Yaroslavl": "Локомотив",
+    "Dynamo Moscow": "Динамо М", "Spartak Moscow": "Спартак М",
+    "Torpedo Nizhny Novgorod": "Торпедо НН", "Severstal Cherepovets": "Северсталь",
+    "Traktor Chelyabinsk": "Трактор", "Avtomobilist Yekaterinburg": "Автомобилист",
+    "Neftekhimik Nizhnekamsk": "Нефтехимик", "Sibir Novosibirsk": "Сибирь",
+    "Amur Khabarovsk": "Амур", "Kunlun Red Star": "Куньлунь",
+    "Barys Astana": "Барыс", "Dinamo Minsk": "Динамо Минск",
+    "Admiral Vladivostok": "Адмирал", "Lada Togliatti": "Лада", "HC Sochi": "Сочи",
 }
 
 

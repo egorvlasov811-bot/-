@@ -16,6 +16,7 @@ def test_snapshot_all_cli_wiring(tmp_path, monkeypatch, capsys):
     calls = []
     monkeypatch.setattr(hj, "snapshot_all", lambda svc, db, hours=30: calls.append("nhl") or 2)
     monkeypatch.setattr(bj, "snapshot_all", lambda svc, db, hours=30: calls.append("nba") or 3)
+    monkeypatch.setattr(hj, "snapshot_khl", lambda provider, db, hours=36: calls.append("khl") or 0)
     monkeypatch.setattr(journal, "record", lambda *a, **k: calls.append("football") or 4)
     monkeypatch.setattr(journal, "update_results", lambda *a, **k: 0)
     monkeypatch.setattr("footy.hockey_service.HockeyService",
@@ -25,8 +26,8 @@ def test_snapshot_all_cli_wiring(tmp_path, monkeypatch, capsys):
     path = str(tmp_path / "s.db")
     rc = cli.main(["snapshot-all", "--db", path])
     out = capsys.readouterr().out
-    assert rc == 0 and calls == ["nhl", "nba", "football"]
-    assert "снимки: nhl=2, nba=3, football=4" in out and "МСК" in out
+    assert rc == 0 and calls == ["nhl", "nba", "khl", "football"]
+    assert "снимки: nhl=2, nba=3, khl=0, football=4" in out and "МСК" in out
     calls.clear()
     rc = cli.main(["snapshot-all", "--sport", "nhl", "--db", path])
     assert rc == 0 and calls == ["nhl"]

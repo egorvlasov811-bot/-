@@ -170,28 +170,33 @@ def parse_reg(fs: Dict[int, dict]) -> dict:
 
 
 def parse_us(data: dict) -> Dict[str, List["RuEvent"]]:
-    """{'hockey': [...], 'basketball': [...]} — матчи НХЛ/НБА (не кибер).
-    У хоккея из того же ответа цепляем тоталы периодов (дочерние события
-    kind 100101/100102/100103) в odds['periods']['1'..'3']."""
+    """{'hockey': [...], 'basketball': [...], 'khl': [...]} — матчи НХЛ/НБА/КХЛ
+    (не кибер). У хоккея из того же ответа цепляем тоталы периодов (дочерние
+    события kind 100101/100102/100103) в odds['periods']['1'..'3']."""
     sports = {s["id"]: s for s in data.get("sports", [])}
     factors = {c["e"]: c.get("factors", []) for c in data.get("customFactors", [])}
     blocked = {b["eventId"] for b in data.get("eventBlocks", []) if b.get("state") == "blocked"}
-    out: Dict[str, List[RuEvent]] = {"hockey": [], "basketball": []}
+    out: Dict[str, List[RuEvent]] = {"hockey": [], "basketball": [], "khl": []}
     mains: Dict[int, dict] = {}
     for e in data.get("events", []):
         if e.get("level") != 1 or e.get("place") != "line" or e["id"] in blocked:
             continue
         s = sports.get(e.get("sportId")) or {}
         root = s.get("parentId")
-        if root not in US_LEAGUE or not (s.get("name") or "").startswith(US_LEAGUE[root] + "."):
+        name = s.get("name") or ""
+        if root == HOCKEY and "КХЛ" in name and "Фонбет" not in name:
+            league = "khl"          # «Чемпионат КХЛ»; спецставки Фонбета — не матчи
+        elif root in US_LEAGUE and name.startswith(US_LEAGUE[root] + "."):
+            league = "hockey" if root == HOCKEY else "basketball"
+        else:
             continue
         if not e.get("team1") or not e.get("team2") or e.get("kind") != 1:
             continue
         odds = parse_us_factors(factors.get(e["id"], []), root)
         if odds:
-            odds["eid"] = e["id"]      # для росписи матча (инд. тоталы НХЛ)
+            odds["eid"] = e["id"]      # для росписи матча (инд. тоталы)
             mains[e["id"]] = odds
-            out["hockey" if root == HOCKEY else "basketball"].append(
+            out[league].append(
                 RuEvent(e["team1"], e["team2"],
                         datetime.fromtimestamp(e.get("startTime", 0), timezone.utc),
                         s.get("name", ""), odds))
@@ -362,7 +367,7 @@ class RuBooks:
                 out[book] = best.odds
                 if best.odds.get("eid"):
                     try:   # инд. тоталы есть только в росписи матча — один запрос
-                        if sport == "hockey":
+                        if sport in ("hockey", "khl"):
                             self._add_team_totals(book, best.odds)
                             self._add_period_team_totals(book, best.odds)
                         else:

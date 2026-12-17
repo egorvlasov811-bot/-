@@ -20,7 +20,8 @@ MIN_GAP_MIN = 15             # окно интервала между снимк
 MAX_GAP_MIN = 120
 
 TABLES = {"hockey": ("nhl_snapshots", "nhl_lines"),
-          "basketball": ("nba_snapshots", "nba_lines")}
+          "basketball": ("nba_snapshots", "nba_lines"),
+          "khl": ("khl_snapshots", "khl_lines")}
 
 
 def _pairs(rows):
@@ -39,7 +40,9 @@ def _dt_min(a: str, b: str) -> float:
     return (tb - ta).total_seconds() / 60
 
 
-def find(db_path: Optional[str] = None, sports=("hockey", "basketball")) -> List[dict]:
+def find(db_path: Optional[str] = None, sports=("hockey", "basketball", "khl"),
+         min_ev: float = MIN_EV, min_gap: float = MIN_GAP_MIN,
+         max_gap: float = MAX_GAP_MIN) -> List[dict]:
     from . import journal
     db = journal.connect(db_path or journal.DEFAULT_DB)
     out: List[dict] = []
@@ -62,7 +65,7 @@ def find(db_path: Optional[str] = None, sports=("hockey", "basketball")) -> List
                 if old["taken_at"] == new["taken_at"]:
                     continue
                 gap = _dt_min(old["taken_at"], new["taken_at"])
-                if not (MIN_GAP_MIN <= gap <= MAX_GAP_MIN):
+                if not (min_gap <= gap <= max_gap):
                     continue
                 odds0, odds1 = 1 / old["fair"], 1 / new["fair"]
                 shift = odds1 - odds0
@@ -71,9 +74,10 @@ def find(db_path: Optional[str] = None, sports=("hockey", "basketball")) -> List
                 if abs(new["ru"] - old["ru"]) > PRICE_EPS:
                     continue                     # Пари отреагировала — сигнала нет
                 ev = new["fair"] * new["ru"] - 1
-                if ev < MIN_EV:
+                if ev < min_ev:
                     continue
-                out.append({"sport": sport, "home": new["home"], "away": new["away"],
+                out.append({"sport": sport, "game_id": gid,
+                            "home": new["home"], "away": new["away"],
                             "start": new["start"], "market": market, "side": side,
                             "point": point, "fair0": old["fair"], "fair1": new["fair"],
                             "odds0": round(odds0, 3), "odds1": round(odds1, 3),

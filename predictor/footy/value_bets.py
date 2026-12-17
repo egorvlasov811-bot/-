@@ -29,7 +29,15 @@ STAKE_TIERS = ((0.04, 0.007), (0.03, 0.005), (0.0, 0.003))   # (порог EV, %
 STOP_AFTER_LOSSES = 2
 BANK = 20000.0            # база для расчёта % ставки: 0.5% = 100 — минимум контура
 SPORTS = {"NHL": ("nhl_lines", "nhl_snapshots"),
-          "NBA": ("nba_lines", "nba_snapshots")}
+          "NBA": ("nba_lines", "nba_snapshots"),
+          "KHL": ("khl_lines", "khl_snapshots")}   # КХЛ: каркас, линия появится с покрытием API
+
+# Фильтр рассылки — как у карточек дашборда: коридор цены ставки 1.2–1.8,
+# EV ≥ +1% после де-байаса верхнего бакета (шанс ≥80% → −3 п.п.),
+# стоп-лист: star_out, минусовые форы, всё от 2.00+.
+CORRIDOR_LO, CORRIDOR_HI = 1.2, 1.8
+FILTER_MIN_EV = 0.01
+DEBIAS_PROB, DEBIAS_PP = 0.80, 0.03
 
 
 def stake_pct(ev: float) -> float:
@@ -42,6 +50,50 @@ def stake_pct(ev: float) -> float:
 
 def stake_size(ev: float, bank: float = BANK) -> float:
     return round(bank * stake_pct(ev), 2)
+
+
+def debias(prob: float) -> float:
+    """Де-байас верхнего бакета: шанс ≥80% линия завышает — минус 3 п.п."""
+    return max(0.0, prob - DEBIAS_PP) if prob >= DEBIAS_PROB else prob
+
+
+def _star_out_blocked(db, r: dict) -> bool:
+    if r["league"] != "NHL":
+        return False
+    try:
+        from . import hockey_factors as hf
+        return bool(hf.star_out(db, r["home"]) or hf.star_out(db, r["away"]))
+    except Exception:
+        return False
+
+
+def apply_card_filter(db, rows: List[dict]) -> tuple:
+    """Фильтр «как у карточек»: коридор 1.2–1.8 по цене ставки (Пари, иначе
+    best), EV ≥ +1% после де-байаса, стоп-лист (star_out, минусовые форы,
+    кэф ≥2.00). Возвращает (валуи, лотереи): лотереи — вне коридора/от 2.00,
+    но с EV ≥3% — только для наблюдения, без ставки."""
+    passed: List[dict] = []
+    lottery: List[dict] = []
+    for r in rows:
+        if r["market"] in ("spreads", "regsp") and r["point"]:
+            try:
+                if float(r["point"]) < 0:
+                    continue                    # минусовые форы — стоп-лист
+            except ValueError:
+                pass
+        if _star_out_blocked(db, r):
+            continue
+        price = r.get("ru") or r["odds"]
+        if not (CORRIDOR_LO <= price <= CORRIDOR_HI):
+            if r["ev"] >= MIN_EV:
+                lottery.append({**r, "odds": price})
+            continue
+        p = debias(r["prob"])
+        ev = p * price - 1
+        if ev >= FILTER_MIN_EV:
+            passed.append({**r, "odds": price, "ru": price, "prob": p,
+                           "ev": ev, "stake_pct": stake_pct(ev)})
+    return passed, lottery[:5]
 
 
 def find(db, min_ev: float = MIN_EV, limit: int = 10,
@@ -57,7 +109,7 @@ def find(db, min_ev: float = MIN_EV, limit: int = 10,
         try:
             rows = db.execute(
                 f"SELECT DISTINCT s.start, s.home, s.away, l.market, l.side, l.point, "
-                f"l.fair, l.best FROM {l_t} l JOIN {s_t} s ON l.snapshot_id = s.id "
+                f"l.fair, l.best, l.ru FROM {l_t} l JOIN {s_t} s ON l.snapshot_id = s.id "
                 f"WHERE (l.fair * l.best - 1.0) >= ? AND l.best IS NOT NULL AND l.best > 1.0 "
                 f"AND s.start >= ? AND s.id IN (SELECT MAX(id) FROM {s_t} GROUP BY game_id) "
                 f"ORDER BY (l.fair * l.best - 1.0) DESC LIMIT ?",
@@ -69,7 +121,7 @@ def find(db, min_ev: float = MIN_EV, limit: int = 10,
             out.append({"league": league, "start": r["start"], "home": r["home"],
                         "away": r["away"], "market": r["market"], "side": r["side"],
                         "point": r["point"], "prob": r["fair"], "odds": r["best"],
-                        "ev": ev, "stake_pct": stake_pct(ev)})
+                        "ru": r["ru"], "ev": ev, "stake_pct": stake_pct(ev)})
     out.sort(key=lambda r: -r["ev"])
     return out
 
@@ -135,6 +187,8 @@ def place_today(db, rows: Optional[List[dict]] = None, bank: float = BANK,
         return 0
     placed = 0
     for r in (rows if rows is not None else find(db)):
+        if r["league"] == "KHL":
+            continue                # КХЛ: нет бесплатного источника итогов — не автоставим
         bet = bet_label(r)
         if db.execute("SELECT 1 FROM picks WHERE source='value' AND home=? AND away=? "
                       "AND bet=? AND substr(kickoff,1,10)=?",
@@ -184,6 +238,7 @@ def find_value_expresses(db, *, max_legs: int = 3, min_leg_ev: float = 0.04,
     """Двойники и тройники из топ-валуев ординаров (EV ноги ≥4%, общий EV ≥6%)."""
     from . import express as ex
     rows = find(db, min_ev=min_leg_ev, limit=max(limit, 30), sport=sport, now=now)
+    rows = [r for r in rows if r["league"] != "KHL"]   # КХЛ без итогов — не в экспрессах
     return ex.build_value_expresses(
         rows, max_legs=max_legs, min_leg_ev=min_leg_ev,
         min_combined_ev=min_combined_ev, now=now,

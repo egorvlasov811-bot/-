@@ -40,6 +40,18 @@ CREATE TABLE IF NOT EXISTS nhl_results (
   game_id INTEGER PRIMARY KEY, hg INTEGER, ag INTEGER, last_period TEXT,
   p1 INTEGER, p2 INTEGER, p3 INTEGER   -- голы по периодам (для ТБ 0.5 периодов)
 );
+-- КХЛ: каркас на будущее (The Odds API пока не покрывает КХЛ — снимки пустые;
+-- линия Пари/Фонбета есть, коды исходов те же, что у НХЛ). Итогов нет:
+-- бесплатного источника счёта КХЛ в проекте нет — КХЛ не автоставится.
+CREATE TABLE IF NOT EXISTS khl_snapshots (
+  id INTEGER PRIMARY KEY, taken_at TEXT, game_id INTEGER, home TEXT, away TEXT,
+  start TEXT, m_home REAL, f_home REAL, m_over55 REAL,
+  g_home TEXT, g_away TEXT, g_confirmed INTEGER
+);
+CREATE TABLE IF NOT EXISTS khl_lines (
+  snapshot_id INTEGER, game_id INTEGER, market TEXT, side TEXT, point TEXT,
+  fair REAL, best REAL, ru REAL
+);
 """
 
 
@@ -347,4 +359,84 @@ def snapshot_all(service, db: sqlite3.Connection, hours: float = 30.0,
                 n += 1
         except Exception as e:
             print(f"NHL {g.home} — {g.away}: {e}")
+    return n
+
+
+def snapshot_khl(provider, db: sqlite3.Connection, hours: float = 36.0,
+                 now: Optional[datetime] = None, rubooks=None) -> int:
+    """Снимок КХЛ: линия The Odds API (icehockey_khl, Shin по Pinnacle) +
+    цена Пари/Фонбета. Каркас: пока API не покрывает КХЛ — вежливый пропуск
+    без кредитов; модели/вратарей у КХЛ нет (m_home NULL)."""
+    import zlib
+    now = now or datetime.now(timezone.utc)
+    try:
+        evs = provider.events("icehockey_khl", markets="h2h,totals,spreads")
+    except Exception as e:
+        print(f"КХЛ: The Odds API не отдал линию ({type(e).__name__}) — снимок пропущен")
+        return 0
+    if not evs:
+        print("КХЛ: событий в The Odds API нет (покрытие не активно) — снимок пропущен")
+        return 0
+    from .data.rubk import RuBooks
+    from . import us_ru
+    from .value import remove_margin_shin
+    rb = rubooks if rubooks is not None else RuBooks(books=["pari", "fonbet"])
+
+    def ru_max(ru: dict, key: tuple):
+        xs = [us_ru._price(o, key) for o in ru.values()]
+        xs = [x for x in xs if x]
+        return max(xs) if xs else None
+
+    n = 0
+    for e in evs:
+        try:
+            st = _parse(e.commence)
+        except ValueError:
+            continue
+        if not now < st <= now + timedelta(hours=hours):
+            continue
+        pin = (getattr(e, "per_book", None) or {}).get("pinnacle") or {}
+        ru = rb.us_prices("khl", e.home, e.away, e.commence)
+        lines = []
+        ml = pin.get("ml") or {}
+        if ml.get("home") and ml.get("away"):
+            p = remove_margin_shin({"home": ml["home"], "away": ml["away"]})
+            for side in ("home", "away"):
+                lines.append(("ml", side, "", p[side],
+                              (e.odds.get("ml") or {}).get(side), ru_max(ru, ("ml", side))))
+        for ln, sd in (pin.get("totals") or {}).items():
+            if not (sd.get("over") and sd.get("under")):
+                continue
+            p = remove_margin_shin({"over": sd["over"], "under": sd["under"]})
+            for side in ("over", "under"):
+                lines.append(("totals", side, ln, p[side],
+                              ((e.odds.get("totals") or {}).get(ln) or {}).get(side),
+                              ru_max(ru, ("totals", side, ln))))
+        sp = pin.get("spreads") or {}
+        for side, pts in sp.items():
+            other = "away" if side == "home" else "home"
+            for pt, price in pts.items():
+                opp = (sp.get(other) or {}).get(f"{-float(pt):g}")
+                if not opp:
+                    continue
+                p = remove_margin_shin({"a": price, "b": opp})["a"]
+                lines.append(("spreads", side, pt, p,
+                              ((e.odds.get("spreads") or {}).get(side) or {}).get(pt),
+                              ru_max(ru, ("spreads", side, pt))))
+        if not lines:
+            continue
+        gid = zlib.crc32((e.event_id or f"{e.home}{e.away}{e.commence}").encode())
+        f_home = next((l[3] for l in lines if l[0] == "ml" and l[1] == "home"), None)
+        cur = db.execute(
+            "INSERT INTO khl_snapshots (taken_at, game_id, home, away, start, m_home, "
+            "f_home, m_over55, g_home, g_away, g_confirmed) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (now.isoformat(), gid, e.home, e.away, e.commence, None, f_home,
+             None, None, None, None))
+        sid = cur.lastrowid
+        for market, side, point, fair, best, price in lines:
+            db.execute("INSERT INTO khl_lines (snapshot_id, game_id, market, side, "
+                       "point, fair, best, ru) VALUES (?,?,?,?,?,?,?,?)",
+                       (sid, gid, market, side, str(point), fair, best, price))
+        db.commit()
+        n += 1
     return n

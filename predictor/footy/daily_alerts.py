@@ -20,7 +20,8 @@ from . import advice_journal, express as ex, journal, value_bets as vb
 MSK = timezone(timedelta(hours=3))
 LOG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                    "logs", "daily_alerts.log")
-EMOJI = {"NHL": "🏒", "NBA": "🏀"}
+EMOJI = {"NHL": "🏒", "NBA": "🏀", "KHL": "🏒"}
+LEAGUE_RU = {"NHL": "NHL", "NBA": "NBA", "KHL": "КХЛ"}
 
 logger = logging.getLogger("daily_alerts")
 
@@ -48,19 +49,21 @@ def _start_msk(start: str) -> str:
 
 def render(rows: List[dict], decayed: Optional[List[dict]] = None,
            expresses: Optional[List[ex.ValueExpress]] = None,
-           stopped: bool = False, journal_block: Optional[str] = None) -> str:
+           stopped: bool = False, journal_block: Optional[str] = None,
+           lottery: Optional[List[dict]] = None) -> str:
     """Сообщение по формату ТЗ: топ ординаров, рекомендуемые двойники/комбо,
     упавшие кэфы (⚠️), итоги журнала советов и правила риска. При stopped=True
-    (2 луза подряд) ставки не рекомендуются — показываются только для наблюдения."""
+    (2 луза подряд) ставки не рекомендуются — показываются только для наблюдения.
+    lottery — позиции вне коридора 1.2–1.8 / от 2.00: блок «лотереи», без ставки."""
     lines = ["🎯 *Топ валуи на сегодня*", ""]
     if stopped:
         lines += ["⛔ *СТОП на сегодня: 2 луза подряд.* Новые ординары и экспрессы "
                   "не открываем, список ниже — только для наблюдения.", ""]
-    for league in ("NHL", "NBA"):
+    for league in ("NHL", "NBA", "KHL"):
         ls = [r for r in rows if r["league"] == league]
         if not ls:
             continue
-        lines.append(f"{EMOJI[league]} *{league}*")
+        lines.append(f"{EMOJI[league]} *{LEAGUE_RU[league]}*")
         for i, r in enumerate(ls, 1):
             lines.append(f"{i}. {_esc(r['home'])} vs {_esc(r['away'])}")
             lines.append(f"   {vb.bet_label(r)} | Prob: {r['prob'] * 100:.1f}% | "
@@ -74,6 +77,14 @@ def render(rows: List[dict], decayed: Optional[List[dict]] = None,
         lines.append("")
     elif expresses and stopped:
         lines.append("💎 Экспрессы скрыты: действует СТОП после 2 лузов подряд.")
+        lines.append("")
+    if lottery:
+        lines.append("⚠️ *Лотереи (не для банка):* вне коридора 1.2–1.8 / от 2.00, "
+                     "только для наблюдения")
+        for r in lottery:
+            lines.append(f"   • {_esc(r['home'])} vs {_esc(r['away'])}: "
+                         f"{vb.bet_label(r)} | Кэф: {r['odds']:.2f} | "
+                         f"EV: {r['ev'] * 100:+.2f}%")
         lines.append("")
     if decayed:
         lines.append("⚠️ *Кэф упал, EV исчез (не брать):*")
@@ -129,12 +140,13 @@ def send_daily_picks(db=None, send: Optional[Callable[[int, str], None]] = None,
     db = db or journal.connect()
     now = now or datetime.now(timezone.utc)
     stopped = vb._stopped_today(db, now.date().isoformat())
-    rows = vb.find(db, limit=limit, now=now)
+    rows, lottery = vb.apply_card_filter(db, vb.find(db, limit=limit, now=now))
     decayed = vb.find_decayed(db)
     expresses = vb.find_value_expresses(db, limit=5, now=now)
     journal_block = _journal_block(db, now) if with_journal else None
     if rows or decayed or expresses:
-        text = render(rows, decayed, expresses, stopped=stopped, journal_block=journal_block)
+        text = render(rows, decayed, expresses, stopped=stopped,
+                      journal_block=journal_block, lottery=lottery)
     else:
         text = "🎯 *Топ валуи на сегодня*\n\nСегодня валуев нет 📭"
         if journal_block:
@@ -182,12 +194,13 @@ def main(argv=None) -> int:
     if args.dry_run or not ids:
         now = datetime.now(timezone.utc)
         stopped = vb._stopped_today(db, now.date().isoformat())
-        rows = vb.find(db)
+        rows, lottery = vb.apply_card_filter(db, vb.find(db))
         decayed = vb.find_decayed(db)
         expresses = vb.find_value_expresses(db, limit=5)
         journal_block = None if args.no_journal else _journal_block(db, now)
         if rows or decayed or expresses:
-            text = render(rows, decayed, expresses, stopped=stopped, journal_block=journal_block)
+            text = render(rows, decayed, expresses, stopped=stopped,
+                          journal_block=journal_block, lottery=lottery)
         else:
             text = "🎯 *Топ валуи на сегодня*\n\nСегодня валуев нет 📭"
             if journal_block:

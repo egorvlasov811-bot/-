@@ -426,13 +426,13 @@ def cmd_snapshot_all(args: argparse.Namespace) -> int:
     from .service import FootyService
     from . import journal
     sports = {s.strip() for s in args.sport.split(",")}
-    unknown = sports - {"all", "nhl", "nba", "football"}
+    unknown = sports - {"all", "nhl", "nba", "khl", "football"}
     if unknown:
         print(f"неизвестный вид спорта: {', '.join(sorted(unknown))} "
-              "(all | nhl | nba | football, можно список через запятую)")
+              "(all | nhl | nba | khl | football, можно список через запятую)")
         return 2
     if "all" in sports:
-        sports = {"nhl", "nba", "football"}
+        sports = {"nhl", "nba", "khl", "football"}
     msk = timezone(timedelta(hours=3))
     stamp = datetime.now(msk).strftime("%F %T МСК")
     fs = FootyService()
@@ -449,6 +449,10 @@ def cmd_snapshot_all(args: argparse.Namespace) -> int:
         svc = BasketballService()
         svc.odds_provider = fs.odds_provider
         counts["nba"] = bj.snapshot_all(svc, bj.connect(args.db), hours=args.window)
+    if "khl" in sports:
+        from . import hockey_journal as hj
+        counts["khl"] = hj.snapshot_khl(fs.odds_provider, hj.connect(args.db),
+                                        hours=args.window)
     if "football" in sports:
         db = journal.connect(args.db or journal.DEFAULT_DB)
         counts["football"] = journal.record(fs, db, journal.DEFAULT_COMPS,
@@ -1431,7 +1435,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="плановые снимки линий NHL/NBA/футбола "
                              "(фикс 19:00 МСК + динамик за 1–3 ч до матча)")
     sp.add_argument("--sport", default="all",
-                    help="all | nhl | nba | football; можно список: nhl,nba")
+                    help="all | nhl | nba | khl | football; можно список: nhl,nba")
     sp.add_argument("--window", type=float, default=36.0,
                     help="снимать матчи, начинающиеся в ближайшие N часов")
     sp.add_argument("--db", default=None)

@@ -81,6 +81,13 @@ def run(db_path: Optional[str] = None, now: Optional[datetime] = None) -> dict:
                            timeout=SUBPROCESS_TIMEOUT)
         tail = (p.stdout + "\n" + p.stderr).strip()[-600:]
         _log(f"snapshot-all: код {p.returncode}; {tail}")
+        if p.returncode == 0:
+            try:   # lag-уведомления подписчикам /subscribe — сбой не ломает снимок
+                from . import signal_notify
+                n = signal_notify.notify(db_path)
+                _log(f"lag-уведомлений отправлено: {n}")
+            except Exception as e:
+                _log(f"signal notify: {type(e).__name__}: {e}")
         return {"matches": matches, "ran": True, "code": p.returncode, "tail": tail}
     except Exception as e:              # таймаут/сбой API — лог, не падение
         _log(f"snapshot-all не выполнен: {type(e).__name__}: {e}")

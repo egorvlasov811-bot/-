@@ -342,6 +342,65 @@ def clv_metrics(db, now: Optional[datetime] = None) -> dict:
             "d30": clv_report(db, days=30, now=now)}
 
 
+SIGNIFICANT_N = 30
+
+
+def brief(db, now: Optional[datetime] = None) -> dict:
+    """Сводка real_bets за день/неделю: winrate, P&L, средний CLV + когорты
+    спорт × рынок × диапазон кэфа. Когорта «значима» только при n ≥ 30."""
+    db.executescript(SCHEMA)
+    now = now or datetime.now(timezone.utc)
+    out = {}
+    for days, key in ((1, "day"), (7, "week")):
+        since = (now - timedelta(days=days)).date().isoformat()
+        rows = [r for r in db.execute(
+            "SELECT * FROM real_bets WHERE actual_result != 'open' AND date >= ? "
+            "ORDER BY date, id", (since,)).fetchall()]
+        decided = [r for r in rows if r["actual_result"] in ("won", "lost")]
+        won = sum(1 for r in decided if r["actual_result"] == "won")
+        clvs = [r["clv"] for r in rows if r["clv"] is not None]
+        buckets: Dict[tuple, list] = {}
+        for r in decided:
+            buckets.setdefault((r["sport"], r["market"], odds_bucket(r["odds"])),
+                               []).append(r)
+        cohorts = []
+        for k, rs in sorted(buckets.items()):
+            w = sum(1 for r in rs if r["actual_result"] == "won")
+            cs = [r["clv"] for r in rs if r["clv"] is not None]
+            cohorts.append({"label": f"{k[0]} {k[1]} {k[2]}", "n": len(rs),
+                            "win_rate": w / len(rs),
+                            "clv": sum(cs) / len(cs) if cs else None,
+                            "significant": len(rs) >= SIGNIFICANT_N})
+        out[key] = {"n": len(decided), "won": won,
+                    "win_rate": won / len(decided) if decided else None,
+                    "pnl_pct": sum(r["pnl"] or 0.0 for r in rows),
+                    "clv": sum(clvs) / len(clvs) if clvs else None,
+                    "clv_n": len(clvs), "cohorts": cohorts}
+    return out
+
+
+def render_brief(db, now: Optional[datetime] = None) -> str:
+    """Текст /stats: real_bets за день/неделю + когорты (n ≥ 30 — значимо)."""
+    b = brief(db, now)
+    lines = ["📒 РЕАЛЬНЫЕ СТАВКИ (real_bets)"]
+    for key, title in (("day", "За день"), ("week", "За неделю")):
+        t = b[key]
+        if not t["n"]:
+            lines.append(f"{title}: рассчитанных ставок нет.")
+            continue
+        lines.append(f"{title}: {t['n']} ставок, winrate {t['win_rate'] * 100:.0f}%, "
+                     f"P&L {t['pnl_pct'] * 100:+.2f}% банка, "
+                     f"CLV {_signed_pct2(t['clv'])} (n={t['clv_n']})")
+        for c in t["cohorts"]:
+            mark = "значимо" if c["significant"] else "мало данных"
+            lines.append(f"  • {c['label']}: {c['n']} ставок, "
+                         f"winrate {c['win_rate'] * 100:.0f}%, "
+                         f"CLV {_signed_pct2(c['clv'])} — {mark}")
+    if not b["day"]["n"] and not b["week"]["n"]:
+        lines.append("Добавить: footy real-bet add; расчёт: footy real-bet settle.")
+    return "\n".join(lines)
+
+
 def _cohort(row, merge_points: bool) -> tuple:
     sp, mk = row["sport"], row["market"]
     sd = row["side"] or ""

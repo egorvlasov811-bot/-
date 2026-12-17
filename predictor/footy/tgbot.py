@@ -37,7 +37,11 @@ HELP = ("⚽ <b>footy</b> — статистический разбор матч
         "/express — экспрессы с максимальным шансом захода.\n"
         "/tips — прогнозы проверенных каперов (футбол, хоккей), "
         "сверенные с линией.\n"
-        "/stats — журнал: точность прогнозов и CLV на реальных матчах (футбол и NHL).\n"
+        "/stats — журнал: точность прогнозов и CLV на реальных матчах (футбол и NHL); "
+        "сверху — реальные ставки (real_bets) за день/неделю по когортам.\n"
+        "/signals — ⚡ последние lag-сигналы за день (Pinnacle сдвинулась, Пари ещё нет).\n"
+        "/subscribe [спорт] [мин. EV] — уведомления о lag-сигналах после снимков линии: "
+        "спорт nhl|nba|khl|all, EV 1|2|3|5 (пример: /subscribe nhl 2); /subscribe off — выкл.\n"
         "/coupon — калькулятор купона: пришли ставки строками "
         "(<code>Ливерпуль - Вильярреал: Ливерпуль не проиграет и обе забьют 1.90</code>) — "
         "посчитаю шанс, честный кэф и стоит ли брать (одинар, комбо, экспресс).\n"
@@ -404,10 +408,48 @@ class Bot:
                 self.send(chat, "Считаю купон… (первый раз до минуты)")
             self.send(chat, coupon.render(coupon.evaluate(self.service, body)))
             return
+        if low.startswith("/signals"):
+            from . import signal_notify as sn
+            sigs = sn.signals()
+            if not sigs:
+                self.send(chat, "⚡ Lag-сигналов за день нет (окно 60–180 мин, "
+                                "EV ≥2%, коридор 1.2–1.8).")
+            else:
+                self.send(chat, "\n".join(sn.render_signal(s) for s in sigs))
+            return
+        if low.startswith("/subscribe"):
+            from . import signal_notify as sn
+            arg = re.sub(r"^\s*/subscribe\w*(@\w+)?\s*", "", text, flags=re.I).strip().lower()
+            db = sn.connect()
+            if arg in ("off", "выкл", "stop"):
+                ok = sn.unsubscribe(db, chat)
+                self.send(chat, "🔕 Подписка на lag-сигналы выключена." if ok
+                          else "Подписки не было.")
+                return
+            parts = arg.split()
+            sport = parts[0] if parts else "all"
+            if sport not in sn.SUB_SPORTS:
+                self.send(chat, "Спорт: nhl | nba | khl | all. Пример: "
+                                "<code>/subscribe nhl 2</code>")
+                return
+            try:
+                min_ev = int(parts[1]) if len(parts) > 1 else 2
+            except ValueError:
+                min_ev = 0
+            if min_ev not in sn.MIN_EVS:
+                self.send(chat, "Минимальный EV: 1 | 2 | 3 | 5 (%). Пример: "
+                                "<code>/subscribe all 3</code>")
+                return
+            sn.subscribe(db, chat, sport, min_ev)
+            self.send(chat, f"🔔 Подписка: lag-сигналы {sport.upper()}, EV ≥{min_ev}%. "
+                            "Уведомления приходят после снимков линии (каждый час "
+                            "при матчах через 1–3 ч). Выключить: /subscribe off")
+            return
         if text.startswith("/stats"):
             from . import journal
             from . import hockey_journal as hj
             from . import basketball_journal as bj
+            from . import real_bets as rb
             db = journal.connect()
             hdb = hj.connect()
             bdb = bj.connect()
@@ -419,7 +461,13 @@ class Bot:
                 bj.update_results(bdb, self.basketball.data)
             except Exception as e:
                 print(f"nba results: {e}")
-            text = journal.render_report(journal.report(db)) + "\n\n" + \
+            try:
+                brief = rb.render_brief(rb.connect())
+            except Exception as e:
+                print(f"real_bets brief: {e}")
+                brief = ""
+            text = (brief + "\n\n" if brief else "") + \
+                journal.render_report(journal.report(db)) + "\n\n" + \
                 journal.render_picks_clv(journal.picks_clv(db)) + "\n\n" + \
                 journal.render_calibration(journal.calibration(db)) + "\n\n" + \
                 hj.render_report(hj.report(hdb)) + "\n\n" + \
