@@ -10,6 +10,11 @@ overconfidence модели (аудит 16.12: на 80–90% перебор −3
 Режимы: fixed (текущие тиры value_bets.stake_pct — поведение по умолчанию
 не меняется) | kelly. Переключение: settings stake_mode или CLI --stake-mode.
 Вероятности/EV не меняются — только размер ставки.
+
+Platt/isotonic-коррекция p в EV/стейк автоматически НЕ включается, пока CLV
+реальных ставок n<30 (calibration.py — отдельный слой с выключателем).
+Reliability-гейт/бейдж (model_audit.rules) — только отбор/отображение,
+не множитель p: защита от circular-калибровки.
 """
 from __future__ import annotations
 
@@ -55,8 +60,12 @@ def recommend(p: float, odds: float, bank: Optional[float] = None,
     """Рекомендованный стейк. fixed — тир как сейчас (без изменений);
     kelly — f·optimal с полом 0.5% и обрезкой по лимиту/экспозиции.
     В kelly-режиме p — СЫРАЯ вероятность: де-байас верхнего бакета
-    (≥80% → −3 п.п.) применяется внутри один раз (debias=False для joint)."""
+    (≥80% → −3 п.п.) применяется внутри один раз. debias=False — когда
+    p де-байасирован выше по стеку (combo.period_legs / vbank.stake_for),
+    чтобы не дублировать поправку."""
     from . import value_bets as vb
+    # калибровка: см. model_audit.reliability — бакет 80–90% почти честен
+    # (Δ≈−0.6 п.п., n=112); −3 п.п. здесь — защитный де-байас, не авто-калибровка
     p_used = vb.debias(p) if (mode == "kelly" and debias) else p
     ev = p_used * odds - 1
     opt = kelly_optimal(p_used, odds)

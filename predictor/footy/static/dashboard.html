@@ -114,6 +114,7 @@
 <details class="zone" open>
 <summary><h2>💠 Отобранные котировки · самый вероятный исход и тень <span class="desc">из последних снимков журналов: основной выбор — исход с максимальным шансом на матч; тень — value (лучший EV) и риск (EV при шансе ≤55%); &gt;180 мин без снимка — «ценовое наблюдение»</span></h2></summary>
 <div id="selections"></div>
+<div id="gated"></div>
 </details>
 
 <!-- ===================== ОТКРЫТЫЕ БИЛЕТЫ ===================== -->
@@ -137,7 +138,7 @@
 <details class="zone">
 <summary><h2>📚 Все время по рынкам и сторонам <span class="desc">закрытые виртуальные билеты (песочница + банк). Проход = выиграно / (выиграно + проиграно); возвраты и аннулированные отдельно; «Итог» — P&amp;L в вирт. ₽ (одинары — по stake ноги, экспрессы целиком)</span> <span class="pill g" id="mv-closed">— закрыто</span></h2></summary>
 <div class="card"><table id="markets"><tr><th>Рынок</th><th>+ / − / возврат / аннул</th><th>Проход</th><th>Ср. кф</th><th>Модель</th><th>Итог</th></tr></table></div>
-<h2 style="margin-top:22px">⚡ Lag-сигналы <span class="desc">Pinnacle сдвинулась на ≥0.02 кэфа за 15–180 мин между снимками (120–180 — стык фикс/динамик), цена Пари прежняя — временный перевес</span></h2>
+<h2 style="margin-top:22px">⚡ Lag-сигналы <span class="desc">Pinnacle сдвинулась на ≥0.02 кэфа за 15–120 мин между снимками (стык фикс 19:00 МСК → динамик — до 180), цена Пари прежняя — временный перевес</span></h2>
 <pre id="lag">—</pre>
 </details>
 
@@ -266,14 +267,16 @@ function selCard(s) {
     return `<div class="prob">победа ${(r.prob*100).toFixed(1).replace(".", ",")}%</div>
       <div class="muted">порог EV ${num(r.need)} · ${r.price ? "по кф " + num(r.price) + " · " + (r.by_price*100).toFixed(1).replace(".", ",") + "%" : "цены Пари нет"}</div>
       <div><span class="verdict ${ok ? "ok" : "no"}">${ok ? "✅ можно" : "❌ не ставь"}</span></div>
-      <div class="muted" style="max-width:300px">${r.why || ""}</div>`;
+      <div class="muted" style="max-width:300px">${r.why || ""}</div>
+      ${r.badge ? `<div class="muted" style="max-width:300px;margin-top:4px;color:#9ca3af">◽ ${r.badge}</div>` : ""}`;
   };
   const shadows = (s.shadows || []).map(r => {
     const tag = r.kind === "risk" ? "ТЕНЬ · РИСК" : "ТЕНЬ · VALUE";
     return `<div class="muted" style="margin-top:6px">тень: ${r.label} @ ${num(r.price)}
       · победа ${(r.prob*100).toFixed(1).replace(".", ",")}%
       · <span class="verdict ${r.verdict === "можно" ? "ok" : "no"}" style="font-weight:400">${r.verdict}</span>
-      <br>${r.why || ""}</div>
+      <br>${r.why || ""}
+      ${r.badge ? `<br><span style="color:#9ca3af">◽ ${r.badge}</span>` : ""}</div>
       <span class="badge shadow">${tag}</span>`;
   }).join("");
   const fav = s.fav ? `<div class="muted">Фаворит по последнему снимку: ${s.fav} · КФ ${num(s.fav_price)} · ${s.age_min} мин назад</div>` : "";
@@ -343,7 +346,7 @@ function renderBoard(pb) {
       <div class="win">
         <b class="nowrap">${sportIcon(w.sport)} ${w.home} 🏠 – ${w.away}</b>
         <div class="muted">${hhmm(w.start)} МСК · <span class="rel" data-open="${w.window_open}"></span></div>
-        ${(w.legs || []).map(l => `<div class="leg">▸ ${l.bet} – ${num(l.price)} · ${(l.prob*100).toFixed(0)}%${l.premium ? '<span class="badge prem">💎 премиум</span>' : ""}${l.stake_rec ? ` · 💰 стейк ${l.stake_rec.text}` : ""}</div>`).join("")}
+        ${(w.legs || []).map(l => `<div class="leg">▸ ${l.bet} – ${num(l.price)} · ${(l.prob*100).toFixed(0)}%${l.premium ? '<span class="badge prem">💎 премиум</span>' : ""}${l.stake_rec ? ` · 💰 стейк ${l.stake_rec.text}` : ""}${l.badge ? `<div class="muted" style="color:#9ca3af">◽ ${l.badge}</div>` : ""}</div>`).join("")}
         ${w.combo ? `<div class="combo">🔗 ${w.combo}</div>` : ""}
         ${((w.extra || {}).legs || []).length ? `<div class="muted" style="margin-top:6px">доп. рынки Pinnacle (ИТБ/периоды, коридор 1.2–1.8 · EV ≥ +1%):</div>` +
           w.extra.legs.map(x => `<div class="leg">${sportIcon(w.sport)} ${x.label} · честный ${num(x.fair_pinnacle)} · Пари ${bk(x.pari)} / Фонбет ${bk(x.fonbet)} / Марафон ${bk(x.marathon)} → лучш. ${num(x.best_price)} (${RU_BOOK[x.best_book] || "—"}) · <span class="${cls(x.ev)}">EV ${(x.ev*100).toFixed(1)}%</span></div>`).join("") : ""}
@@ -485,6 +488,13 @@ function render(d) {
   document.getElementById("selections").innerHTML = err(S) ||
     (S.length ? S.map(selCard).join("") :
       "<span class='muted'>нет данных — плановые снимки (19:00 МСК + за 1–3 ч до матча) создадут их</span>");
+  // гейт reliability: переоценённые бакеты — не в валуях, отдельный блок
+  const G = d.gated || [];
+  document.getElementById("gated").innerHTML = G.length ? `<div class="card">
+    <h3>⚠️ Переоценка модели (не для банка)</h3>
+    <div class="muted">гейт reliability: Δ≤−3 п.п. при n≥30, CLV real_bets в бакете не подтверждён</div>
+    ${G.map(r => `<div class="anti-item">⚠️ ${r.home} — ${r.away}: ${r.label || ""} @ ${num(r.odds)} · EV ${(r.ev*100).toFixed(1)}% — переоценка модели (бакет ${r.gate.bucket}, Δ${r.gate.delta_pp.toFixed(1)}, песочница n=${r.gate.n}) — не для банка</div>`).join("")}
+  </div>` : "";
   // открытые билеты
   const O = d.open_bets || [];
   document.getElementById("openbets").innerHTML = err(O) ||
@@ -587,7 +597,7 @@ function render(d) {
       `${s.sport === 'hockey' ? '🏒' : '🏀'} ${s.home} — ${s.away}: ${s.market} ${s.side} ${s.point} ` +
       `кэф ${num(s.odds0)}→${num(s.odds1)} (${s.shift >= 0 ? "+" : ""}${num(s.shift)}) за ${s.gap_min} мин, ` +
       `Пари ${s.price.toFixed(2)} EV ${(s.ev*100).toFixed(1)}%`).join("\n")
-     : "lag-сигналов нет — Пари успевает за Pinnacle (окно 15–180 мин)");
+     : "lag-сигналов нет — Пари успевает за Pinnacle (окно 15–120 мин, стык фикс/динамик до 180)");
   // статистика
   document.getElementById("journals").innerHTML =
     journalCard("⚽ Футбол", d.football) + journalCard("🏒 NHL", d.nhl) + journalCard("🏀 NBA", d.nba);

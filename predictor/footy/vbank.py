@@ -172,7 +172,8 @@ def state(db) -> dict:
 def stake_for(p: float, price: float, free: float, bank: float,
               cap: float = SINGLE_MAX_SHARE) -> float:
     from . import stake, value_bets as vb
-    # единый источник Kelly — stake.py; p — скорректированная (де-байас ≥80%)
+    # единый источник Kelly — stake.py; вызывается с СЫРЫМ p (padj/joint):
+    # де-байас ≥80% применяется здесь ровно один раз, вызывающие не дублируют
     k = stake.kelly_optimal(vb.debias(p), price)
     s = min(stake.KELLY_F * k * bank, cap * bank, MAX_SHARE * bank, free)
     return float(int(s // 10 * 10)) if s >= MIN_STAKE else 0.0
@@ -572,6 +573,11 @@ def premium_decide(db, now: Optional[datetime] = None) -> int:
     rows = [dict(r) for r in db.execute(
         "SELECT * FROM vbank_cands WHERE kickoff BETWEEN ? AND ? AND padj >= ? "
         "AND price IS NOT NULL", (lo, hi, PREMIUM_MIN_P)).fetchall()]
+    # гейт reliability: бакеты, где модель завышает p (Δ≤−3 п.п., n≥30) и CLV
+    # real_bets не подтверждён — ноги не для банка (только отображение в UI)
+    from . import model_audit as ma
+    rules = ma.rules(db)
+    rows = [c for c in rows if not ma.gate_for(rules, c["padj"])]
     best: Dict[tuple, dict] = {}
     for c in rows:
         if c["price"] < min_price(c["padj"]):     # без минуса против честной цены
@@ -594,6 +600,7 @@ def premium_decide(db, now: Optional[datetime] = None) -> int:
             price = round(legs[0]["price"] * legs[1]["price"], 3)
             if p * price - 1 >= 0:
                 from . import express as ex
+                # p де-байасирован выше по стеку (vbank.stake_for) — не дублируем
                 s = stake_for(p, price, st["free"], st["bank"], cap=ex.express_stake_cap(2))
                 if s:
                     _place(db, legs, s, "premium")

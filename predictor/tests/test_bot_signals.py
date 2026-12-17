@@ -34,7 +34,8 @@ def test_card_filter_corridor_debias_stoplist_lottery(tmp_path):
         _row(market="spreads", point="-1.5", ev=0.05),           # минусовая фора — стоп
         _row(ru=None, odds=1.6),                                 # без Пари — цена best
     ]
-    passed, lottery = vb.apply_card_filter(db, rows)
+    passed, lottery, gated = vb.apply_card_filter(db, rows)
+    assert gated == []                               # reliability-гейт не активен
     assert len(passed) == 3                          # 1, 2 (де-байас), 7
     assert passed[1]["prob"] == 0.82                 # 0.85 − 0.03
     assert abs(passed[1]["ev"] - (0.82 * 1.3 - 1)) < 1e-9
@@ -46,8 +47,8 @@ def test_card_filter_star_out_stop(tmp_path):
     from footy import hockey_factors as hf
     db = hf.connect(str(tmp_path / "f.db"))
     hf.add_injury(db, "H", "Star Player", status="out", star=True)
-    passed, lottery = vb.apply_card_filter(db, [_row()])
-    assert passed == [] and lottery == []
+    passed, lottery, gated = vb.apply_card_filter(db, [_row()])
+    assert passed == [] and lottery == [] and gated == []
 
 
 def test_khl_not_auto_staked(tmp_path):

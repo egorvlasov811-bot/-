@@ -50,11 +50,14 @@ def _start_msk(start: str) -> str:
 def render(rows: List[dict], decayed: Optional[List[dict]] = None,
            expresses: Optional[List[ex.ValueExpress]] = None,
            stopped: bool = False, journal_block: Optional[str] = None,
-           lottery: Optional[List[dict]] = None, stake_mode: str = "fixed") -> str:
+           lottery: Optional[List[dict]] = None, stake_mode: str = "fixed",
+           gated: Optional[List[dict]] = None) -> str:
     """Сообщение по формату ТЗ: топ ординаров, рекомендуемые двойники/комбо,
     упавшие кэфы (⚠️), итоги журнала советов и правила риска. При stopped=True
     (2 луза подряд) ставки не рекомендуются — показываются только для наблюдения.
-    lottery — позиции вне коридора 1.2–1.8 / от 2.00: блок «лотереи», без ставки."""
+    lottery — позиции вне коридора 1.2–1.8 / от 2.00: блок «лотереи», без ставки.
+    gated — ноги в гейт-бакете reliability: блок «переоценка модели», не для банка.
+    Бейдж недооценённого бакета — серая строка-подсказка, стейк не меняет."""
     lines = ["🎯 *Топ валуи на сегодня*", ""]
     if stopped:
         lines += ["⛔ *СТОП на сегодня: 2 луза подряд.* Новые ординары и экспрессы "
@@ -74,6 +77,8 @@ def render(rows: List[dict], decayed: Optional[List[dict]] = None,
                                 mode=stake_mode)["text"]
             lines.append(f"   💰 Рекомендация: {stake_s} | "
                          f"⏰ Старт: {_start_msk(r['start'])} МСК")
+            if r.get("badge"):
+                lines.append(f"   ◽ {r['badge']}")
         lines.append("")
     if expresses and not stopped:
         lines.append(ex.render_value_markdown(expresses))
@@ -88,6 +93,17 @@ def render(rows: List[dict], decayed: Optional[List[dict]] = None,
             lines.append(f"   • {_esc(r['home'])} vs {_esc(r['away'])}: "
                          f"{vb.bet_label(r)} | Кэф: {r['odds']:.2f} | "
                          f"EV: {r['ev'] * 100:+.2f}%")
+        lines.append("")
+    if gated:
+        lines.append("⚠️ *Переоценка модели (не для банка):* гейт reliability, "
+                     "CLV real_bets в бакете не подтверждён (n<30 или CLV≤0)")
+        for r in gated:
+            g = r["gate"]
+            lines.append(f"   • {_esc(r['home'])} vs {_esc(r['away'])}: "
+                         f"{vb.bet_label(r)} | Кэф: {r['odds']:.2f} | "
+                         f"EV: {r['ev'] * 100:+.2f}% — переоценка модели "
+                         f"(бакет {g['bucket']}, Δ{g['delta_pp']:+.1f}, "
+                         f"песочница n={g['n']}) — не для банка")
         lines.append("")
     if decayed:
         lines.append("⚠️ *Кэф упал, EV исчез (не брать):*")
@@ -144,14 +160,14 @@ def send_daily_picks(db=None, send: Optional[Callable[[int, str], None]] = None,
     db = db or journal.connect()
     now = now or datetime.now(timezone.utc)
     stopped = vb._stopped_today(db, now.date().isoformat())
-    rows, lottery = vb.apply_card_filter(db, vb.find(db, limit=limit, now=now))
+    rows, lottery, gated = vb.apply_card_filter(db, vb.find(db, limit=limit, now=now))
     decayed = vb.find_decayed(db)
     expresses = vb.find_value_expresses(db, limit=5, now=now)
     journal_block = _journal_block(db, now) if with_journal else None
-    if rows or decayed or expresses:
+    if rows or decayed or expresses or gated:
         text = render(rows, decayed, expresses, stopped=stopped,
                       journal_block=journal_block, lottery=lottery,
-                      stake_mode=stake_mode)
+                      stake_mode=stake_mode, gated=gated)
     else:
         text = "🎯 *Топ валуи на сегодня*\n\nСегодня валуев нет 📭"
         if journal_block:
@@ -202,14 +218,14 @@ def main(argv=None) -> int:
     if args.dry_run or not ids:
         now = datetime.now(timezone.utc)
         stopped = vb._stopped_today(db, now.date().isoformat())
-        rows, lottery = vb.apply_card_filter(db, vb.find(db))
+        rows, lottery, gated = vb.apply_card_filter(db, vb.find(db))
         decayed = vb.find_decayed(db)
         expresses = vb.find_value_expresses(db, limit=5)
         journal_block = None if args.no_journal else _journal_block(db, now)
-        if rows or decayed or expresses:
+        if rows or decayed or expresses or gated:
             text = render(rows, decayed, expresses, stopped=stopped,
                           journal_block=journal_block, lottery=lottery,
-                          stake_mode=args.stake_mode)
+                          stake_mode=args.stake_mode, gated=gated)
         else:
             text = "🎯 *Топ валуи на сегодня*\n\nСегодня валуев нет 📭"
             if journal_block:

@@ -101,6 +101,71 @@ def reliability(db) -> list:
     return out
 
 
+GATE_DELTA_PP = -3.0     # гейт: модель завышает p на ≥3 п.п. (значимо n≥30)
+BADGE_DELTA_PP = 5.0     # бейдж: модель занижает p на >5 п.п. (значимо n≥30)
+CLV_CONFIRM_N = 30       # гейт снимается только при подтверждённом CLV бакета
+
+
+def bucket_label(p: float) -> Optional[str]:
+    for lo, hi in BUCKETS:
+        if lo <= p < hi:
+            return f"{lo * 100:.0f}–{min(hi, 1.0) * 100:.0f}%"
+    return None
+
+
+def clv_by_bucket(db) -> dict:
+    """CLV real_bets по бакетам заявленной вероятности (fair_prob)."""
+    try:
+        rows = db.execute("SELECT fair_prob, clv FROM real_bets "
+                          "WHERE clv IS NOT NULL AND fair_prob IS NOT NULL").fetchall()
+    except sqlite3.OperationalError:
+        return {}
+    acc: dict = {}
+    for r in rows:
+        lab = bucket_label(r["fair_prob"])
+        if lab is None:
+            continue
+        a = acc.setdefault(lab, {"n": 0, "sum": 0.0})
+        a["n"] += 1
+        a["sum"] += r["clv"]
+    return {k: {"n": v["n"], "mean": v["sum"] / v["n"]} for k, v in acc.items()}
+
+
+def rules(db) -> list:
+    """Гейт/бейдж по бакетам reliability — только отбор/отображение, НЕ
+    множитель p в EV/стейке (защита от circular-калибровки, Platt/isotonic
+    автоматически не включаются пока CLV real_bets n<30).
+
+    gate: значимый бакет с Δ≤−3 п.п., ПОКА CLV real_bets в бакете не
+    подтверждён (n≥30 и средний CLV>0). badge: значимый бакет с Δ>+5 п.п. —
+    серая подсказка «кандидат на проверку реальными ставками», стейк не меняет."""
+    clv = clv_by_bucket(db)
+    out = []
+    for b in reliability(db):
+        c = clv.get(b["bucket"], {"n": 0, "mean": None})
+        confirmed = c["n"] >= CLV_CONFIRM_N and (c["mean"] or 0) > 0
+        gate = b["significant"] and b["delta_pp"] <= GATE_DELTA_PP and not confirmed
+        badge = None
+        if b["significant"] and b["delta_pp"] > BADGE_DELTA_PP:
+            badge = (f"модель занижает ~{b['delta_pp']:+.0f} п.п. "
+                     f"(песочница n={b['n']}) — кандидат на проверку "
+                     f"реальными ставками")
+        out.append({**b, "clv_n": c["n"], "clv_mean": c["mean"],
+                    "confirmed": confirmed, "gate": gate, "badge": badge})
+    return out
+
+
+def gate_for(rules: list, p: float) -> Optional[dict]:
+    lab = bucket_label(p)
+    return next((r for r in rules if r["bucket"] == lab and r["gate"]), None)
+
+
+def badge_for(rules: list, p: float) -> Optional[str]:
+    lab = bucket_label(p)
+    r = next((r for r in rules if r["bucket"] == lab), None)
+    return r["badge"] if r else None
+
+
 def audit(db, days: int = 30, now: Optional[datetime] = None) -> dict:
     from . import auto_audit, calibration, pattern_finder, real_bets as rb
     now = now or datetime.now(timezone.utc)
@@ -119,6 +184,7 @@ def audit(db, days: int = 30, now: Optional[datetime] = None) -> dict:
     except sqlite3.OperationalError:
         params = []
     return {"reliability": rel, "overconfident_buckets": over,
+            "rules": rules(db),
             "clv": clv, "auto_audit": aa, "patterns": patterns,
             "calibration_params": params,
             "calibrated": bool(params)}
@@ -156,6 +222,20 @@ def render(rep: dict, inp: dict) -> str:
     if rep["overconfident_buckets"]:
         lines.append("⚠️ Overconfident-бакеты (n≥30, Δ≤−3 п.п.): " +
                      ", ".join(b["bucket"] for b in rep["overconfident_buckets"]))
+    lines.append("Гейт/бейдж reliability (отбор/отображение, не коррекция p):")
+    gb = [r for r in rep.get("rules", []) if r["gate"] or r["badge"]]
+    if gb:
+        for r in gb:
+            if r["gate"]:
+                lines.append(f"  ⛔ {r['bucket']}: ГЕЙТ — не для банка, пока CLV "
+                             f"real_bets не подтверждён (clv n={r['clv_n']}, "
+                             f"Δ{r['delta_pp']:+.1f} п.п., песочница n={r['n']})")
+            if r["badge"]:
+                lines.append(f"  ◽ {r['bucket']}: {r['badge']}")
+    else:
+        lines.append("  нет значимых перекосов (n≥30) — гейт/бейдж не активны.")
+    lines.append("  p в EV/стейке не корректируется автоматически (Platt/isotonic "
+                 "выключены, пока CLV реальных ставок n<30).")
     t = rep["clv"]["total"]
     lines.append(f"CLV real_bets: n={t['n']} · средний "
                  f"{(t['mean'] or 0) * 100:+.2f}% · положительных "

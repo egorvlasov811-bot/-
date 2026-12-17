@@ -120,12 +120,15 @@ def _sel_label(market: str, side: str, point: str, home: str, away: str) -> str:
     return reg_label(key[market], home, away)
 
 
-def _selections(db) -> List[dict]:
+def _selections(db, rules=()) -> List[dict]:
     """Отобранные котировки: из последнего снимка каждого предстоящего матча
     основной выбор — самый вероятный исход (максимальный честный шанс);
-    тень: value (лучший EV) и риск (лучший EV при шансе ≤55%)."""
+    тень: value (лучший EV) и риск (лучший EV при шансе ≤55%).
+    rules (model_audit.rules): гейт-ноги не показываются как value/риск,
+    бейдж недооценённого бакета — серая строка, стейк не меняет."""
     from datetime import datetime, timezone
     now = datetime.now(timezone.utc)
+    from . import model_audit as ma
     from .value import min_price
     out: List[dict] = []
     for sport, (s_t, l_t) in (("hockey", ("nhl_snapshots", "nhl_lines")),
@@ -177,12 +180,15 @@ def _selections(db) -> List[dict]:
                         "by_price": round(1 / price, 3) if price else None,
                         "need": need, "ev": r["ev"],
                         "verdict": "можно" if ok else "не ставь",
-                        "why": why, "shadow": shadow}
+                        "why": why, "shadow": shadow,
+                        "badge": ma.badge_for(rules, r["fair"])}
 
             # тень: value (лучший EV) и риск (лучший EV при шансе ≤ 55%) —
             # обе не совпадают с основным выбором
             shadows = []
-            rest = [r for r in live if r is not main]
+            # гейт reliability: переоценённые бакеты не показываем как value/риск
+            rest = [r for r in live if r is not main
+                    and not ma.gate_for(rules, r["fair"])]
             by_ev = sorted(rest, key=lambda r: -r["ev"])
             if by_ev:
                 shadows.append({**pack(by_ev[0]), "kind": "value"})
@@ -200,14 +206,14 @@ def _selections(db) -> List[dict]:
     return out
 
 
-def _premium_board(db) -> dict:
+def _premium_board(db, rules=()) -> dict:
     """Три колонки дашборда: премиум-кандидат, превью ближайших окон, антилист.
     Только отображение: зеркалит фильтры premium_decide по vbank_cands
     (padj ≥ 80%, цена не ниже честного порога, вратари подтверждены),
-    ничего не ставит и не меняет контуры."""
+    ничего не ставит и не меняет контуры. rules — бейдж/гейт reliability."""
     import json
     from datetime import datetime, timedelta, timezone
-    from . import roles, vbank
+    from . import model_audit as ma, roles, vbank
     from .value import min_price
     now = datetime.now(timezone.utc)
     empty = {"candidate": None, "windows": [], "anti": [], "sgp": []}
@@ -268,11 +274,17 @@ def _premium_board(db) -> dict:
         need = min_price(p)
         ref = json.loads(r["ref"] or "{}")
         gk_ok = r["sport"] != "hockey" or bool(ref.get("conf"))
-        premium = p >= vbank.PREMIUM_MIN_P and price >= need and gk_ok
+        gate = ma.gate_for(rules, p)
+        premium = p >= vbank.PREMIUM_MIN_P and price >= need and gk_ok and not gate
         m["legs"].append({"bet": r["bet"], "price": price, "prob": p, "grp": r["grp"],
-                          "premium": premium, "need": need})
+                          "premium": premium, "need": need,
+                          "badge": ma.badge_for(rules, p)})
         mm = f"{r['home']}–{r['away']}"
-        if p < vbank.PREMIUM_MIN_P:
+        if gate:
+            m["anti"].append(f"{mm}: переоценка модели (бакет {gate['bucket']}, "
+                             f"Δ{gate['delta_pp']:+.1f}, песочница n={gate['n']}) "
+                             f"— не для банка ({r['bet']})")
+        elif p < vbank.PREMIUM_MIN_P:
             m["anti"].append(f"{mm}: модель {p * 100:.0f}% вне коридора "
                              f"{vbank.PREMIUM_MIN_P * 100:.0f}–{vbank.P_HI * 100:.0f}% ({r['bet']})")
         elif price < need:
@@ -581,9 +593,18 @@ def collect(db_path: Optional[str] = None) -> dict:
     from . import model_audit
     out["inputs"] = _safe(lambda: model_audit.inputs(db))
     out["model_audit"] = _safe(lambda: model_audit.audit(db))
+    rules = _safe(lambda: model_audit.rules(db)) or []
+    out["reliability_rules"] = rules
     out["open_bets"] = _safe(lambda: open_bets(db))
-    out["selections"] = _safe(lambda: _selections(db))
-    out["premium_board"] = _safe(lambda: _premium_board(db))
+    out["selections"] = _safe(lambda: _selections(db, rules))
+    out["premium_board"] = _safe(lambda: _premium_board(db, rules))
+
+    def _gated_values():
+        from . import value_bets as vb
+        gated = vb.apply_card_filter(db, vb.find(db, limit=10))[2]
+        return [{**r, "label": _sel_label(r["market"], r["side"], r["point"],
+                                         r["home"], r["away"])} for r in gated]
+    out["gated"] = _safe(_gated_values)
     from . import real_bets
     out["clv"] = _safe(lambda: real_bets.clv_metrics(db))
     from . import settle_loop

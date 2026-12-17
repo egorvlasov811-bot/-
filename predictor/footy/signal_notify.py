@@ -2,8 +2,8 @@
 
 Подписка /subscribe [sport] [min_ev] (sport nhl|nba|khl|all, min_ev 1/2/3/5)
 хранится в bot_subscriptions. После успешного динамического снимка
-(snapshot_scheduler) ищутся lag-сигналы (окно 60–180 мин, EV ≥2%, коридор
-1.2–1.8) и шлются ТОЛЬКО подписчикам под фильтр. Один сигнал = одно
+(snapshot_scheduler) ищутся lag-сигналы (окно 60–120 мин, стык фикс/динамик
+до 180, EV ≥2%, коридор 1.2–1.8) и шлются ТОЛЬКО подписчикам под фильтр. Один сигнал = одно
 уведомление: дедуп по (game_id, market, side, point, day) в signal_sent.
 Сбой отправки логируется, прогон снимка не ломает.
 """
@@ -16,7 +16,7 @@ from typing import Callable, List, Optional
 MSK = timezone(timedelta(hours=3))
 MIN_EV = 0.02
 PRICE_LO, PRICE_HI = 1.2, 1.8
-GAP_LO, GAP_HI = 60, 180
+GAP_LO = 60                  # верх окна — pari_lag.MAX_GAP_MIN (стык до 180)
 TOP = 10
 SPORT_TAG = {"hockey": "NHL", "basketball": "NBA", "khl": "КХЛ"}
 SUB_SPORTS = {"nhl": "hockey", "nba": "basketball", "khl": "khl", "all": "all"}
@@ -58,12 +58,13 @@ def unsubscribe(db, chat_id: int) -> bool:
 
 def signals(db_path: Optional[str] = None, now: Optional[datetime] = None) -> List[dict]:
     """Lag-сигналы за день под фильтр уведомлений: EV ≥2%, коридор 1.2–1.8,
-    окно 60–180 мин; топ-10 по EV."""
+    окно 60–120 мин (стык фикс/динамик pari_lag расширяет до 180); топ-10 по EV."""
     from . import pari_lag
     now = now or datetime.now(timezone.utc)
     day = now.astimezone(MSK).date().isoformat()
     out = []
-    for s in pari_lag.find(db_path, min_ev=MIN_EV, min_gap=GAP_LO, max_gap=GAP_HI):
+    for s in pari_lag.find(db_path, min_ev=MIN_EV, min_gap=GAP_LO,
+                           max_gap=pari_lag.MAX_GAP_MIN):
         if not (PRICE_LO <= s["price"] <= PRICE_HI):
             continue
         try:

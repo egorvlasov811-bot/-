@@ -419,8 +419,8 @@ class Bot:
             from . import signal_notify as sn
             sigs = sn.signals()
             if not sigs:
-                self.send(chat, "⚡ Lag-сигналов за день нет (окно 60–180 мин, "
-                                "EV ≥2%, коридор 1.2–1.8).")
+                self.send(chat, "⚡ Lag-сигналов за день нет (окно 60–120 мин, "
+                                "стык фикс/динамик до 180, EV ≥2%, коридор 1.2–1.8).")
             else:
                 self.send(chat, "\n".join(sn.render_signal(s) for s in sigs))
             return

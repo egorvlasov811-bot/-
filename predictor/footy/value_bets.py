@@ -70,8 +70,11 @@ def _star_out_blocked(db, r: dict) -> bool:
 def apply_card_filter(db, rows: List[dict]) -> tuple:
     """Фильтр «как у карточек»: коридор 1.2–1.8 по цене ставки (Пари, иначе
     best), EV ≥ +1% после де-байаса, стоп-лист (star_out, минусовые форы,
-    кэф ≥2.00). Возвращает (валуи, лотереи): лотереи — вне коридора/от 2.00,
-    но с EV ≥3% — только для наблюдения, без ставки."""
+    кэф ≥2.00). Возвращает (валуи, лотереи, переоценка): лотереи — вне
+    коридора/от 2.00, но с EV ≥3%; переоценка — ноги в гейт-бакете
+    reliability (Δ≤−3 п.п., CLV real_bets не подтверждён) — не для банка.
+    Бейдж недооценённого бакета (Δ>+5 п.п.) — только отображение, стейк не
+    меняет (model_audit.rules)."""
     passed: List[dict] = []
     lottery: List[dict] = []
     for r in rows:
@@ -94,7 +97,18 @@ def apply_card_filter(db, rows: List[dict]) -> tuple:
             passed.append({**r, "odds": price, "ru": price, "prob": p,
                            "prob_raw": r["prob"], "ev": ev,
                            "stake_pct": stake_pct(ev)})
-    return passed, lottery[:5]
+    from . import model_audit as ma
+    rules = ma.rules(db)
+    kept: List[dict] = []
+    gated: List[dict] = []
+    for r in passed:
+        g = ma.gate_for(rules, r["prob_raw"])
+        if g:
+            gated.append({**r, "gate": g})
+            continue
+        badge = ma.badge_for(rules, r["prob_raw"])
+        kept.append({**r, "badge": badge} if badge else r)
+    return kept, lottery[:5], gated
 
 
 def find(db, min_ev: float = MIN_EV, limit: int = 10,
@@ -237,9 +251,11 @@ def find_value_expresses(db, *, max_legs: int = 3, min_leg_ev: float = 0.04,
                          min_combined_ev: float = 0.06, sport: Optional[str] = None,
                          limit: int = 20, now: Optional[datetime] = None):
     """Двойники и тройники из топ-валуев ординаров (EV ноги ≥4%, общий EV ≥6%)."""
-    from . import express as ex
+    from . import express as ex, model_audit as ma
     rows = find(db, min_ev=min_leg_ev, limit=max(limit, 30), sport=sport, now=now)
     rows = [r for r in rows if r["league"] != "KHL"]   # КХЛ без итогов — не в экспрессах
+    rules = ma.rules(db)                               # гейт reliability по сырому p
+    rows = [r for r in rows if not ma.gate_for(rules, r["prob"])]
     return ex.build_value_expresses(
         rows, max_legs=max_legs, min_leg_ev=min_leg_ev,
         min_combined_ev=min_combined_ev, now=now,

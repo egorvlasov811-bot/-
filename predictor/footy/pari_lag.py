@@ -1,8 +1,8 @@
 """Lag-сигналы: Pinnacle сдвинулась, Пари/Фонбет ещё нет.
 
-Сравниваем соседние снимки одного исхода с интервалом 15–180 минут
-(120–180 — расширенное окно стыка фикс 19:00 МСК → почасовой динамик,
-срабатывания логируются в logs/pari_lag.log).
+Сравниваем соседние снимки одного исхода с интервалом 15–120 минут;
+на стыке фикс 19:00 МСК → почасовой динамик окно расширено до 180 минут
+(срабатывания расширенного окна логируются в logs/pari_lag.log).
 Сдвиг измеряется по честному кэфу Pinnacle (1/fair после vig-removal —
 сырые кэфы Pinnacle в снимках не хранятся, честный кэф повторяет её линию
 без маржи). Сигнал: |Δкэф| ≥ MIN_ODDS_SHIFT (0.02), цена Пари прежняя
@@ -14,15 +14,18 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
 MIN_ODDS_SHIFT = 0.02        # кэф Pinnacle (честный, 1/fair)
 MIN_EV = 0.005
 PRICE_EPS = 0.005
 MIN_GAP_MIN = 15             # окно интервала между снимками
-MAX_GAP_MIN = 180            # 120–180 — стык фикс/динамик (логируется)
-JUNCTION_GAP_MIN = 120
+MAX_GAP_MIN = 120            # обычное окно (динамик-динамик)
+JUNCTION_MAX_GAP_MIN = 180   # стык фикс 19:00 МСК → динамик (логируется)
+FIXED_MSK_HOUR = 19          # плановый фикс-снимок (ai.footy.line-snapshot-fixed)
+FIXED_TOL_MIN = 30           # «близко к 19:00 МСК»
+MSK = timezone(timedelta(hours=3))
 
 LOG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                    "logs", "pari_lag.log")
@@ -58,6 +61,16 @@ def _dt_min(a: str, b: str) -> float:
     return (tb - ta).total_seconds() / 60
 
 
+def _is_fixed(ts: str) -> bool:
+    """Снимок фикс-агента: taken_at близок к 19:00 МСК (±45 мин).
+    Колонки-маркера в снимках нет — детекция по времени запуска."""
+    try:
+        t = datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(MSK)
+    except (ValueError, AttributeError):
+        return False
+    return abs(t.hour * 60 + t.minute - FIXED_MSK_HOUR * 60) <= FIXED_TOL_MIN
+
+
 def find(db_path: Optional[str] = None, sports=("hockey", "basketball", "khl"),
          min_ev: float = MIN_EV, min_gap: float = MIN_GAP_MIN,
          max_gap: float = MAX_GAP_MIN) -> List[dict]:
@@ -83,7 +96,11 @@ def find(db_path: Optional[str] = None, sports=("hockey", "basketball", "khl"),
                 if old["taken_at"] == new["taken_at"]:
                     continue
                 gap = _dt_min(old["taken_at"], new["taken_at"])
-                if not (min_gap <= gap <= max_gap):
+                # стык фикс→динамик (один снимок у 19:00 МСК, второй нет):
+                # окно до 180 мин; обычные пары динамик-динамик — до max_gap
+                junction = _is_fixed(old["taken_at"]) != _is_fixed(new["taken_at"])
+                hi = max(max_gap, JUNCTION_MAX_GAP_MIN) if junction else max_gap
+                if not (min_gap <= gap <= hi):
                     continue
                 odds0, odds1 = 1 / old["fair"], 1 / new["fair"]
                 shift = odds1 - odds0
@@ -101,7 +118,7 @@ def find(db_path: Optional[str] = None, sports=("hockey", "basketball", "khl"),
                             "odds0": round(odds0, 3), "odds1": round(odds1, 3),
                             "shift": round(shift, 3), "gap_min": round(gap),
                             "price": new["ru"], "ev": ev, "taken_at": new["taken_at"]})
-                if gap > JUNCTION_GAP_MIN:
+                if junction and gap > MAX_GAP_MIN:
                     _log()
                     logger.info("lag signal с gap %s мин (стык фикс/динамик): "
                                 "%s — %s [%s] %s %s %s", round(gap), new["home"],
@@ -112,7 +129,8 @@ def find(db_path: Optional[str] = None, sports=("hockey", "basketball", "khl"),
 
 def render(signals: List[dict]) -> str:
     if not signals:
-        return "Lag-сигналов нет — Пари успевает за Pinnacle (окно 15–180 мин)."
+        return ("Lag-сигналов нет — Пари успевает за Pinnacle "
+                "(окно 15–120 мин, стык фикс/динамик до 180).")
     lines = ["⚡ Lag-сигналы (Pinnacle сдвинулась ≥0.02 кэфа, Пари ещё нет):"]
     for s in signals[:10]:
         lines.append(f"  {s['home']} — {s['away']} [{s['sport']}]: {s['market']} {s['side']} {s['point']} "
