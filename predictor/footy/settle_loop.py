@@ -135,12 +135,20 @@ def evening_settle(db, date: Optional[str] = None,
     db.commit()
 
     aj.daily_pnl(db, days=7, now=now)      # дневной реестр → daily_risk_log
+    recalibrated = []
+    try:   # накопилось ≥50 новых рассчитанных ставок → перекалибровка модели
+        from . import calibration
+        recalibrated = [r["sport"] for r in calibration.maybe_recalibrate(db, now=now)
+                        if r["fitted"]]
+    except Exception as e:
+        logger.error("calibration: %s", e)
     still_open = db.execute("SELECT COUNT(*) FROM betting_journal WHERE kind='tip' "
                             "AND result IS NULL").fetchone()[0]
     out = {"date": day, "graded": graded, "real_settled": settled_real,
-           "needs_manual": manual, "still_open": still_open}
-    logger.info("%s: grade=%s, real=%s, needs_manual=%s, open=%s", day, graded,
-                len(settled_real), len(manual), still_open)
+           "needs_manual": manual, "still_open": still_open,
+           "recalibrated": recalibrated}
+    logger.info("%s: grade=%s, real=%s, needs_manual=%s, open=%s, recalibrated=%s",
+                day, graded, len(settled_real), len(manual), still_open, recalibrated)
     return out
 
 

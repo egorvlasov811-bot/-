@@ -35,3 +35,4 @@ def _no_ru_books(monkeypatch):
     monkeypatch.setenv("FOOTY_HIST_ADJ", "")
     monkeypatch.setenv("FOOTY_LEAGUE_PARAMS", "")
     monkeypatch.setenv("FOOTY_HOCKEY_FACTORS", "0")   # star_out/goalie/b2b — в спец.тестах
+    monkeypatch.setenv("FOOTY_ADAPTIVE_CALIBRATION", "0")   # калибровка — в спец.тестах

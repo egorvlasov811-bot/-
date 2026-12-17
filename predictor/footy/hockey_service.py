@@ -313,6 +313,11 @@ class HockeyService:
             hockey_factors.apply(v)
         except Exception as e:
             print(f"factors: {e}")
+        try:   # адаптивная калибровка: поправка мнения модели по CLV real_bets
+            from . import calibration
+            calibration.apply_hockey(v)
+        except Exception as e:
+            print(f"calibration: {e}")
         try:
             from . import context
             v.context_lines = context.game_context(self.data.history(seasons_back=3),

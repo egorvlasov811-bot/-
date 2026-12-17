@@ -290,6 +290,11 @@ class BasketballService:
             m["pts_away"] -= red_a
             m["total"] -= red_a
         m["p_home"] = bb._phi(m["margin"] / m["sigma"])
+        try:   # адаптивная калибровка: поправка мнения модели по CLV real_bets
+            from . import calibration
+            calibration.apply_basketball(m)
+        except Exception as e:
+            print(f"calibration: {e}")
         v = BView(g, m, absent=(ah, aa), b2b=(bh, ba), rest_adv=rest_adv,
                   star_out=(red_h, red_a), dense=(dense_h, dense_a))
         try:

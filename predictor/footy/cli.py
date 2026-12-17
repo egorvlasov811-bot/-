@@ -474,6 +474,55 @@ def cmd_snapshot_scheduler(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_auto_audit(args: argparse.Namespace) -> int:
+    """Аудит модели по CLV real_bets + рекомендации (без авто-ставок)."""
+    _load_dotenv()
+    from . import auto_audit, real_bets as rb
+    db = rb.connect(args.db)
+    rep = auto_audit.audit(db, days=args.days)
+    if args.json:
+        print(json.dumps(rep, ensure_ascii=False, indent=2, default=str))
+    else:
+        print(auto_audit.render(rep))
+    if args.send:
+        ids = [int(x) for x in os.environ.get("TELEGRAM_ALLOWED_IDS", "")
+               .replace(" ", "").split(",") if x]
+        token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+        if not ids or not token:
+            print("(TELEGRAM_ALLOWED_IDS/TELEGRAM_BOT_TOKEN не заданы — отправка пропущена)")
+            return 0
+        from .tgbot import _http_api
+        api = _http_api(token)
+        text = auto_audit.render(rep)
+        for chat in ids:
+            api("sendMessage", {"chat_id": chat, "text": text,
+                                "disable_web_page_preview": True})
+        print(f"аудит отправлен: {len(ids)} получателей")
+    return 0
+
+
+def cmd_recalibrate(args: argparse.Namespace) -> int:
+    """Ручная калибровка модельных вероятностей по real_bets (Platt)."""
+    _load_dotenv()
+    from . import calibration
+    db = calibration.connect(args.db)
+    reps = calibration.recalibrate(db, sport=args.sport)
+    print(json.dumps(reps, ensure_ascii=False, indent=2, default=str) if args.json
+          else calibration.render_recalibration(reps))
+    return 0
+
+
+def cmd_find_patterns(args: argparse.Namespace) -> int:
+    """Residuals факт−модель по когортам real_bets (значимо при n≥30)."""
+    _load_dotenv()
+    from . import pattern_finder, real_bets as rb
+    db = rb.connect(args.db)
+    patterns = pattern_finder.find(db, days=args.days)
+    print(json.dumps(patterns, ensure_ascii=False, indent=2, default=str) if args.json
+          else pattern_finder.render(patterns))
+    return 0
+
+
 def cmd_evening_settle(args: argparse.Namespace) -> int:
     """Вечерний settle-прогон: grade советов + расчёт real_bets + needs_manual."""
     _load_dotenv()
@@ -1446,6 +1495,27 @@ def build_parser() -> argparse.ArgumentParser:
                              "--window 3, только если есть матчи через 1–3 ч")
     sp.add_argument("--db", default=None)
     sp.set_defaults(func=cmd_snapshot_scheduler)
+
+    sp = sub.add_parser("auto-audit", parents=[common],
+                        help="аудит модели по CLV real_bets + рекомендации "
+                             "(без авто-ставок); --send — в Telegram")
+    sp.add_argument("--days", type=int, default=30)
+    sp.add_argument("--send", action="store_true", help="отправить в Telegram")
+    sp.add_argument("--db", default=None)
+    sp.set_defaults(func=cmd_auto_audit)
+
+    sp = sub.add_parser("recalibrate", parents=[common],
+                        help="калибровка модельных вероятностей по real_bets "
+                             "(Platt, защиты от малой выборки)")
+    sp.add_argument("--sport", default=None, choices=["nhl", "nba", "khl"])
+    sp.add_argument("--db", default=None)
+    sp.set_defaults(func=cmd_recalibrate)
+
+    sp = sub.add_parser("find-patterns", parents=[common],
+                        help="паттерны real_bets: факт−модель по когортам (n≥30)")
+    sp.add_argument("--days", type=int, default=90)
+    sp.add_argument("--db", default=None)
+    sp.set_defaults(func=cmd_find_patterns)
 
     sp = sub.add_parser("evening-settle", parents=[common],
                         help="вечерний settle-прогон: grade советов, расчёт "
