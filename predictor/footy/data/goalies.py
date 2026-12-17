@@ -128,3 +128,28 @@ class GoalieSource:
 def played_on(games: List, team: str) -> bool:
     """Играла ли команда в этом списке матчей (для back-to-back)."""
     return any(team in (g.home, g.away) for g in games)
+
+
+def mp_starter(puck, team_abbr: str, season: int) -> Optional[str]:
+    """Прокси «стартер MoneyPuck»: вратарь команды с наибольшим gp сезона.
+    MoneyPuck отдаёт только сезонные агрегаты (дневных стартов у него нет),
+    поэтому лидер по матчам — ближайшая честная замена «день-стартового»."""
+    try:
+        rows = [v for v in puck.season(season).values()
+                if v.get("team") == team_abbr]
+    except Exception:
+        return None
+    if not rows:
+        return None
+    return max(rows, key=lambda v: v.get("gp") or 0).get("name")
+
+
+def disagree(df_name: Optional[str], mp_name: Optional[str]) -> Optional[str]:
+    """Страховка на расхождение источников: разные вратари на одну команду.
+    Только предупреждение для карточки — подмены имён и правки EV нет."""
+    if not df_name or not mp_name:
+        return None
+    from .moneypuck import _norm
+    if _norm(df_name) == _norm(mp_name):
+        return None
+    return f"DailyFaceoff: {df_name} / MoneyPuck: {mp_name}"

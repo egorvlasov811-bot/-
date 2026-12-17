@@ -682,13 +682,17 @@ function prelimFactors(f) {
   };
   const f3 = x => x == null ? "нет данных" : x.toFixed(3);
   const f1 = x => x == null ? "нет данных" : x.toFixed(1);
-  return [["🏥 Травмы", inj.join(", ") || "—"], ["🥅 Вратари", g],
+  const gd = f.goalie_disagree || {};
+  const gdt = ["home", "away"].filter(s => gd[s]).map(s => gd[s]).join("; ");
+  const out = [["🏥 Травмы", inj.join(", ") || "—"], ["🥅 Вратари", g],
           ["📈 GSAx", sides(f.gsax, d => `${d.team}: ${d.goalie || "—"} GSAx/60 ${d.gsax60 >= 0 ? "+" : ""}${d.gsax60.toFixed(2)}`)],
           ["🔄 B2B", b2b],
           ["📊 PDO", sides(f.pdo, d => `${d.team}: сезон ${d.season.toFixed(3)} → последние 10 ${f3(d.last10)}`)],
           ["🏒 Броски", sides(f.shots, d => `${d.team}: сезон ${d.season.toFixed(1)}/матч, последние 5 ${f1(d.last5)}`)],
           ["✈️ Перелёты", sides(f.travel, d => `${d.team}: ${Math.round(d.km)} км`)],
           ["⚖️ Судьи", nd(f.referees)]];
+  if (gdt) out.push(["⚠️ Расхождение вратарей", gdt]);
+  return out;
 }
 function renderPrelim() {
   const rows = prelimData.filter(p => (prelimFilter === "all" || p.sport === prelimFilter)
@@ -696,12 +700,14 @@ function renderPrelim() {
   document.getElementById("prelim").innerHTML = rows.length ? rows.map(p => {
     const icon = p.sport === "nhl" ? "🏒" : "🏀";
     const ko = new Date(p.start).toLocaleString("ru-RU", MSK);
+    const gd = p.features.goalie_disagree || {};
     return `<div class="sel"><div class="sel-top"><span class="lg">${icon} ${p.sport.toUpperCase()} · ${p.source === "rolling" ? "rolling-оценка" : "модель снимка"}</span><span>${ko} МСК</span></div>
       <div class="sel-body"><div>
         <div class="sel-match">${p.home} — ${p.away}</div>
         <div class="sel-bet">▸ ${p.label}</div>
         <div class="prob">${(p.prob * 100).toFixed(0)}% → ${(p.prob_adj * 100).toFixed(0)}% (де-байас) · <span class="${cls(p.ev)}">EV ${(p.ev * 100).toFixed(1)}%</span></div>
         ${p.is_value ? `<span class="badge prem">💎 валуй EV ${(p.ev * 100).toFixed(1)}%</span>` : `<span class="badge shadow">только вероятная (${p.ev <= 0 ? "EV≤0" : "EV<+1%"}) — не для банка</span>`}
+        ${gd.home || gd.away ? `<span class="badge">⚠️ вратари расходятся в источниках</span>` : ""}
         <div class="muted">кэф ${num(p.price)}${p.after_fixed ? "" : " · снимок до фикс 19:00"}</div>
       </div><div class="sel-side">
         ${prelimFactors(p.features).map(([k, v]) => `<div class="muted">${k}: ${v}</div>`).join("")}

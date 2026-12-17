@@ -29,6 +29,11 @@ class _FakePuck:
     def goalie(self, name):
         return {"gsax60": 0.35} if name == "Goalie H" else None
 
+    def season(self, season):
+        return {"connor hellebuyck": {"name": "Connor Hellebuyck", "team": "NJD", "gp": 18},
+                "jake allen": {"name": "Jake Allen", "team": "NJD", "gp": 13},
+                "anthony stolarz": {"name": "Anthony Stolarz", "team": "TOR", "gp": 17}}
+
 
 def _games():
     return [
@@ -95,6 +100,43 @@ def test_features_shown_and_ev_unchanged(tmp_path):
     assert "сезон 30.0/матч, последние 5 30.0" in text
     assert "GSAx/60 +0.35" in text
     assert "Перелёты: нет данных" in text and "Судьи: нет данных" in text
+
+
+def test_goalie_disagree_badge_only_warning(tmp_path):
+    """Расхождение DailyFaceoff × MoneyPuck → жёлтый бейдж, EV не тронут;
+    совпадение источников → бейджа нет."""
+    db = _db(tmp_path)
+    entry = {"home": HOME, "away": AWAY, "start": START,
+             "g_home": "Jake Allen", "g_away": "Anthony Stolarz"}
+    team_form.fill(db, [entry], now=NOW, nhl=_FakeNhl(_games()), moneypuck=_FakePuck())
+    p = pp.collect_picks(db, now=NOW)[0]
+    gd = p["features"]["goalie_disagree"]
+    assert gd["home"] == "DailyFaceoff: Jake Allen / MoneyPuck: Connor Hellebuyck"
+    assert gd["away"] is None                      # Stolarz = лидер TOR, совпал
+    assert p["ev"] == 0.72 * 1.5 - 1               # предупреждение, не правка EV
+    assert "⚠️ вратари расходятся в источниках" in pp.render([p])
+    # совпадение источников → бейджа нет
+    team_form.fill(db, [{**entry, "g_home": "Connor Hellebuyck"}], now=NOW,
+                   nhl=_FakeNhl(_games()), moneypuck=_FakePuck())
+    p2 = pp.collect_picks(db, now=NOW)[0]
+    assert p2["features"]["goalie_disagree"] is None
+    assert "⚠️ вратари расходятся" not in pp.render([p2])
+
+
+def test_default_sources_crosscheck(tmp_path, monkeypatch):
+    """Сверка работает и когда источники не переданы явно (дефолт fill):
+    регрессия на порядок инициализации moneypuck/mp_season."""
+    import footy.data.moneypuck as mp_mod
+    import footy.data.nhl as nhl_mod
+    monkeypatch.setenv("FOOTY_MONEYPUCK", "1")
+    monkeypatch.setattr(nhl_mod, "NhlData", lambda *a, **k: _FakeNhl(_games()))
+    monkeypatch.setattr(mp_mod, "MoneyPuck", lambda *a, **k: _FakePuck())
+    db = _db(tmp_path)
+    team_form.fill(db, [{"home": HOME, "away": AWAY, "start": START,
+                         "g_home": "Jake Allen", "g_away": "Anthony Stolarz"}], now=NOW)
+    row = team_form.latest(db, HOME, NOW)
+    assert row["mp_goalie"] == "Connor Hellebuyck"
+    assert row["goalie_disagree"] == "DailyFaceoff: Jake Allen / MoneyPuck: Connor Hellebuyck"
 
 
 def test_snapshot_hook_fills_form(tmp_path, monkeypatch):

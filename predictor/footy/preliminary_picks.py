@@ -131,11 +131,14 @@ def _features(db, sport: str, s_t: str, snap: dict, now: datetime) -> dict:
         h, a = _form_side(fh, home, mapping), _form_side(fa, away, mapping)
         return {"home": h, "away": a} if (h or a) else None
 
+    gd_h = (fh or {}).get("goalie_disagree")
+    gd_a = (fa or {}).get("goalie_disagree")
     return {
         "injuries": {"home": _injuries(db, home) if sport == "nhl" else [],
                      "away": _injuries(db, away) if sport == "nhl" else []},
         "goalies": _goalies(db, snap) if sport == "nhl" else None,
         "gsax": pair({"gsax60": "gsax60", "goalie": "goalie"}),
+        "goalie_disagree": {"home": gd_h, "away": gd_a} if (gd_h or gd_a) else None,
         "b2b": {"home": _b2b(db, s_t, home, start),
                 "away": _b2b(db, s_t, away, start)},
         "pdo": pair({"season": "pdo", "last10": "last10_pdo"}),
@@ -322,6 +325,11 @@ def render(picks: List[dict], min_ev: Optional[float] = None) -> str:
         lines.append(f"🏥 Травмы: {_f_line(f, 'injuries')}")
         lines.append(f"🥅 Вратари: {_f_line(f, 'goalies')}")
         lines.append(f"📈 GSAx: {_f_line(f, 'gsax')}")
+        gd = f.get("goalie_disagree") or {}
+        for side, team in (("home", p["home"]), ("away", p["away"])):
+            if gd.get(side):
+                lines.append(f"⚠️ вратари расходятся в источниках "
+                             f"({_abbr(team)}): {gd[side]}")
         lines.append(f"🔄 B2B: {_f_line(f, 'b2b')}")
         lines.append(f"📊 PDO: {_f_line(f, 'pdo')}")
         lines.append(f"🏒 Броски: {_f_line(f, 'shots')}")

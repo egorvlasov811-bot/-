@@ -29,9 +29,18 @@ CREATE TABLE IF NOT EXISTS nhl_team_form (
   pdo REAL, last5_shots REAL, last5_pdo REAL, last10_pdo REAL,
   b2b_flag INTEGER, travel_km REAL,
   gsax60 REAL, goalie TEXT,
+  mp_goalie TEXT, goalie_disagree TEXT,
   PRIMARY KEY (team, taken_at)
 );
 """
+
+
+def _ensure_columns(db: sqlite3.Connection) -> None:
+    """Миграция уже созданной таблицы: новые shadow-колонки добавляются ALTER."""
+    have = {r[1] for r in db.execute("PRAGMA table_info(nhl_team_form)")}
+    for col in ("mp_goalie", "goalie_disagree"):
+        if col not in have:
+            db.execute(f"ALTER TABLE nhl_team_form ADD COLUMN {col} TEXT")
 
 
 def _season_start(d: date) -> date:
@@ -69,16 +78,22 @@ def fill(db: sqlite3.Connection, entries: List[dict],
          now: Optional[datetime] = None, nhl=None, moneypuck=None) -> int:
     """Дозаполняет nhl_team_form для команд матчей снимка. entries:
     {home, away, start, g_home, g_away}. Возвращает число записанных строк."""
-    from .data.nhl import NhlData
+    from .data.nhl import NhlData, NHL_TEAMS
     now = now or datetime.now(timezone.utc)
     db.executescript(SCHEMA)
+    _ensure_columns(db)
     if not entries:
         return 0
+    abbr = {name: ab for ab, name in NHL_TEAMS.items()}
     if nhl is None:
         nhl = NhlData()
     if moneypuck is None:
         from .data.moneypuck import MoneyPuck
         moneypuck = MoneyPuck() if os.environ.get("FOOTY_MONEYPUCK", "1") else False
+    mp_season = None
+    if moneypuck:
+        from .data.moneypuck import season_of
+        mp_season = season_of(now.date())
     starts = [e["start"] for e in entries]
     d0 = min(_season_start(datetime.fromisoformat(s.replace("Z", "+00:00")).date())
              for s in starts)
@@ -103,13 +118,20 @@ def fill(db: sqlite3.Connection, entries: List[dict],
                     gsax60 = x.get("gsax60") if x else None
                 except Exception:
                     gsax60 = None
+            # страховка DailyFaceoff × MoneyPuck: только предупреждение, не подмена
+            mp_goalie = dis = None
+            if moneypuck and mp_season is not None and abbr.get(team):
+                from .data.goalies import disagree, mp_starter
+                mp_goalie = mp_starter(moneypuck, abbr[team], mp_season)
+                dis = disagree(goalie, mp_goalie)
             db.execute(
                 "INSERT OR REPLACE INTO nhl_team_form (team, taken_at, shots_for, "
                 "shots_against, xg, xga, pdo, last5_shots, last5_pdo, last10_pdo, "
-                "b2b_flag, travel_km, gsax60, goalie) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "b2b_flag, travel_km, gsax60, goalie, mp_goalie, goalie_disagree) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (team, now.isoformat(), season["shots_for"], season["shots_against"],
                  None, None, season["pdo"], last5["shots_for"], last5["pdo"],
-                 last10["pdo"], b2b, None, gsax60, goalie))
+                 last10["pdo"], b2b, None, gsax60, goalie, mp_goalie, dis))
             n += 1
     db.commit()
     return n
