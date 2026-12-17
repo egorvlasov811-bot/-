@@ -69,6 +69,44 @@ def test_vbank_cohorts(tmp_path):
     assert abs(cs[0]["winrate"] - 4 / 6) < 1e-9
 
 
+def test_beta_bootstrap_interval():
+    """winrate прогона — из Beta(wins+1, losses+1): P(разорение) — интервал,
+    малая выборка → шире, большая → уже."""
+    small = mc.simulate(0.6, 1.9, 0.01, 20000, 200, runs=2000, seed=1,
+                        wins=3, losses=2)
+    big = mc.simulate(0.6, 1.9, 0.01, 20000, 200, runs=2000, seed=1,
+                      wins=300, losses=200)
+    assert small["ruin_p10"] <= small["ruin"] <= small["ruin_p90"]
+    assert big["ruin_p10"] <= big["ruin"] <= big["ruin_p90"]
+    assert (small["ruin_p90"] - small["ruin_p10"]) > (big["ruin_p90"] - big["ruin_p10"])
+    lose = mc.simulate(0.5, 1.9, 0.01, 20000, 200, runs=500, seed=1, wins=0, losses=50)
+    assert lose["ruin_p10"] > 0.9
+    win = mc.simulate(0.5, 1.9, 0.01, 20000, 200, runs=500, seed=1, wins=50, losses=0)
+    assert win["ruin_p90"] < 0.1
+    # точечный режим (без wins/losses) сохранён
+    const = mc.simulate(1.0, 1.9, 0.01, 20000, 100, runs=50, seed=1)
+    assert const["ruin"] == 0 and const["ruin_p10"] == const["ruin_p90"] == 0
+
+
+def test_render_source_note_and_low_n(tmp_path, monkeypatch):
+    monkeypatch.setattr(mc, "_CACHE", {"ts": 0.0, "data": None})
+    db = rb.connect(str(tmp_path / "n.db"))
+    _settled(db, n=12, wins=7)
+    rows = mc.run(db, bank=20000, days=10, runs=300, seed=42, now=NOW)
+    text = mc.render(rows, 20000, real_n=10, source="vbank")
+    assert "ПЕСОЧНИЦА (модельные ставки)" in text and "реальных ставок N=10" in text
+    assert "иллюстрируют дисперсию" in text
+    assert "[p10..p90]" in text or "[" in text
+    assert "мало данных — не для решений, только наблюдение" in text   # n=12<100
+    assert "Beta(8,6)" in text                                          # wins+1, losses+1
+    s = mc.summary(db, runs=200, now=NOW)
+    assert s["real_n"] == 12 and "ПЕСОЧНИЦА" in s["source_note"]
+    from footy import web
+    html = open(web.DASHBOARD, encoding="utf-8").read()
+    assert 'id="mc-note"' in html and "мало данных — не для решений" in html
+    assert "r.ruin_p10" in html and "<th>n</th>" in html
+
+
 def test_cli_and_dashboard(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(mc, "_CACHE", {"ts": 0.0, "data": None})
     path = str(tmp_path / "c.db")

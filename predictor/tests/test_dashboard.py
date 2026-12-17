@@ -143,7 +143,8 @@ def test_markets_table_ru_display_only():
                     ("goals", "Тоталы (общие)"), ("btts", "Обе забьют"),
                     ("outcome", "Исход (П1/П2/ML)"), ("экспресс", "Экспрессы")):
         assert f'{key}: "{ru}"' in html or f'"{key}": "{ru}"' in html
-    assert '<td title="${marketHint(m.grp)}"><b>${marketRu(m.grp)}</b></td>' in html
+    assert '<td title="${marketHint(m.grp)}"><b>${marketRu(m.grp)}</b>' in html
+    assert "мало данных — не для решений, только наблюдение" in html
     assert "Индивидуальные тоталы команд" in html
     assert "Только футбол: обе команды забьют" in html
 

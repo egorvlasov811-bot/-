@@ -541,8 +541,12 @@ def cmd_mc(args: argparse.Namespace) -> int:
     db = rb.connect(args.db)
     rows = mc_sim.run(db, bank=args.bank, days=args.days, source=args.source,
                       cohort=args.cohort, runs=args.runs, daily_stop=args.daily_stop)
+    try:
+        real_n = db.execute("SELECT COUNT(*) FROM real_bets").fetchone()[0]
+    except Exception:
+        real_n = 0
     print(json.dumps(rows, ensure_ascii=False, indent=2, default=str) if args.json
-          else mc_sim.render(rows, args.bank))
+          else mc_sim.render(rows, args.bank, real_n=real_n, source=args.source))
     return 0
 
 

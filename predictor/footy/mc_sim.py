@@ -24,31 +24,40 @@ CACHE_TTL = 3600
 
 def simulate(winrate: float, odds: float, stake_pct: float, bank: float,
              n_bets: int, runs: int = RUNS, daily_stop: bool = False,
-             bets_per_day: int = BETS_PER_DAY, seed: Optional[int] = None) -> dict:
+             bets_per_day: int = BETS_PER_DAY, seed: Optional[int] = None,
+             wins: Optional[int] = None, losses: Optional[int] = None) -> dict:
+    """Если заданы wins/losses когорты — winrate КАЖДОГО прогона берётся из
+    Beta-апостериора Beta(wins+1, losses+1) (бутстрап неопределённости),
+    а не константа; P(разорение) возвращается точкой и диапазоном [p10..p90]
+    по батчам прогонов. Без wins/losses — точечный winrate (legacy)."""
     rng = random.Random(seed)
     stake = bank * stake_pct
-    finals, dds = [], []
-    ruined = plus = 0
+    bootstrap = wins is not None and losses is not None
+    ba, bb = (wins + 1, losses + 1) if bootstrap else (1, 1)
+    finals, dds, ruin_flags = [], [], []
+    plus = 0
     for _ in range(runs):
+        p = rng.betavariate(ba, bb) if bootstrap else winrate
         b = peak = bank
         dd_max = 0.0
-        losses = 0
+        cons_losses = 0
         stopped = False
+        ruined_run = False
         for i in range(n_bets):
             if daily_stop and i % bets_per_day == 0:
-                losses, stopped = 0, False      # новый день
+                cons_losses, stopped = 0, False      # новый день
             if stopped:
                 continue
             if b < max(MIN_STAKE, stake):
-                ruined += 1
+                ruined_run = True
                 break
-            if rng.random() < winrate:
+            if rng.random() < p:
                 b += stake * (odds - 1)
-                losses = 0
+                cons_losses = 0
             else:
                 b -= stake
-                losses += 1
-                if daily_stop and losses >= 2:
+                cons_losses += 1
+                if daily_stop and cons_losses >= 2:
                     stopped = True
             if b > peak:
                 peak = b
@@ -57,14 +66,20 @@ def simulate(winrate: float, odds: float, stake_pct: float, bank: float,
                 dd_max = dd
         else:
             if b < max(MIN_STAKE, stake):
-                ruined += 1
+                ruined_run = True
         finals.append(b)
         dds.append(dd_max)
+        ruin_flags.append(1 if ruined_run else 0)
         if b > bank:
             plus += 1
     finals.sort()
     pct = lambda q: finals[min(len(finals) - 1, int(q * len(finals)))]
-    return {"runs": runs, "n_bets": n_bets, "ruin": ruined / runs,
+    size = max(1, runs // 20)                 # батчи → интервал P(разорения)
+    rates = sorted(sum(ruin_flags[i:i + size]) / len(ruin_flags[i:i + size])
+                   for i in range(0, runs, size))
+    bp = lambda q: rates[min(len(rates) - 1, int(q * len(rates)))]
+    return {"runs": runs, "n_bets": n_bets, "ruin": sum(ruin_flags) / runs,
+            "ruin_p10": bp(0.1), "ruin_p90": bp(0.9),
             "median": pct(0.5), "p5": pct(0.05), "p95": pct(0.95),
             "avg_dd": sum(dds) / runs, "max_dd": max(dds),
             "plus": plus / runs}
@@ -84,15 +99,19 @@ def cohorts(db, source: str = "real", days: int = 0,
             "AND p.price IS NOT NULL").fetchall()
         buckets: dict = {}
         for r in rows:
-            g = buckets.setdefault(r["grp"] or "?", {"n": 0, "w": 0.0,
+            g = buckets.setdefault(r["grp"] or "?", {"n": 0, "w": 0.0, "wins": 0,
+                                                    "losses": 0,
                                                     "prices": [], "stakes": []})
             g["n"] += 1
             g["w"] += 1.0 if r["result"] == 1 else 0.5 if r["result"] == 0.5 else 0.0
+            g["wins"] += 1 if r["result"] == 1 else 0
+            g["losses"] += 1 if r["result"] == 0 else 0
             g["prices"].append(r["price"])
             g["stakes"].append((r["stake"] or 0) / bank)
         for label, g in sorted(buckets.items()):
             dec = g["n"]
             out.append({"label": f"vbank {label}", "n": dec,
+                        "wins": g["wins"], "losses": g["losses"],
                         "winrate": g["w"] / dec,
                         "odds": sum(g["prices"]) / len(g["prices"]),
                         "stake_pct": sum(g["stakes"]) / len(g["stakes"])})
@@ -102,7 +121,9 @@ def cohorts(db, source: str = "real", days: int = 0,
     for c in rep["cohorts"]:
         if not c["n"] or c["win_rate"] is None or not c["avg_odds"]:
             continue
-        out.append({"label": c["label"], "n": c["n"], "winrate": c["win_rate"],
+        out.append({"label": c["label"], "n": c["n"],
+                    "wins": c["won"], "losses": c["n"] - c["won"],
+                    "winrate": c["win_rate"],
                     "odds": c["avg_odds"],
                     "stake_pct": (c["staked_pct"] / c["n"]) if c["n"] else 0.0})
     return out
@@ -119,27 +140,45 @@ def run(db, bank: float = 20000.0, days: int = 200, source: str = "real",
         if c["stake_pct"] <= 0:
             continue
         sim = simulate(c["winrate"], c["odds"], c["stake_pct"], bank, n_bets,
-                       runs=runs, daily_stop=daily_stop, seed=seed)
+                       runs=runs, daily_stop=daily_stop, seed=seed,
+                       wins=c.get("wins"), losses=c.get("losses"))
         rows.append({**c, "bank": bank, "days": days, "daily_stop": daily_stop, **sim})
     return rows
 
 
-def render(rows: List[dict], bank: float) -> str:
+LOW_N = 100
+SOURCE_NOTE = ("источник winrate — ПЕСОЧНИЦА (модельные ставки), не реальные деньги; "
+               "реальных ставок N={real_n}. Цифры иллюстрируют дисперсию, "
+               "а не доказывают edge")
+
+
+def render(rows: List[dict], bank: float, real_n: Optional[int] = None,
+           source: str = "real") -> str:
     if not rows:
         return "🎲 Монте-Карло: когорт с рассчитанными ставками пока нет."
+    src = "ПЕСОЧНИЦА (модельные ставки)" if source != "real" else "real_bets"
     lines = [f"🎲 МОНТЕ-КАРЛО БАНКА (старт {bank:,.0f}₽, "
              f"{rows[0]['days']} дн. × {BETS_PER_DAY} ставок, "
              f"{rows[0]['runs']} прогонов{', дневной стоп' if rows[0]['daily_stop'] else ''})",
-             f"{'когорта':32} | P(разорение) | медиана банка | макс.просадка | % в плюсе"]
+             f"⚠️ {SOURCE_NOTE.format(real_n=real_n if real_n is not None else '—')} "
+             f"(источник когорт: {src})",
+             f"{'когорта':28} | {'n':>4} | P(разорение) [p10..p90] | медиана банка | "
+             f"макс.просадка | % в плюсе"]
     for r in rows:
-        lines.append(f"{r['label'][:32]:32} | {r['ruin'] * 100:11.2f}% | "
-                     f"{r['median']:13,.0f}₽ | {r['max_dd'] * 100:12.1f}% | "
-                     f"{r['plus'] * 100:8.1f}%")
-        lines.append(f"{'':32}   5/95 перцентили: {r['p5']:,.0f} / {r['p95']:,.0f}₽ · "
+        lines.append(f"{r['label'][:28]:28} | {r['n']:4} | "
+                     f"{r['ruin'] * 100:5.1f}% [{r['ruin_p10'] * 100:.1f}.."
+                     f"{r['ruin_p90'] * 100:.1f}] | "
+                     f"{r['median']:11,.0f}₽ | {r['max_dd'] * 100:11.1f}% | "
+                     f"{r['plus'] * 100:7.1f}%")
+        if r["n"] < LOW_N:
+            lines.append(f"{'':28}   ⚠️ мало данных — не для решений, только наблюдение")
+        lines.append(f"{'':28}   5/95 перцентили: {r['p5']:,.0f} / {r['p95']:,.0f}₽ · "
                      f"средняя просадка {r['avg_dd'] * 100:.1f}% · "
-                     f"winrate {r['winrate'] * 100:.1f}% @ {r['odds']:.2f} · n={r['n']}")
+                     f"winrate {r['winrate'] * 100:.1f}% @ {r['odds']:.2f} · "
+                     f"Beta({r.get('wins', 0) + 1},{r.get('losses', 0) + 1})")
     lines.append("Разорение = банк ниже мин. ставки 100₽. Ставка флэт от стартового "
-                 "банка. Это симуляция по прошлым когортам, не гарантия и не автоставка.")
+                 "банка. winrate каждого прогона — из Beta-апостериора когорты "
+                 "(бутстрап неопределённости). Не гарантия и не автоставка.")
     return "\n".join(lines)
 
 
@@ -154,6 +193,12 @@ def summary(db, bank: float = 20000.0, days: int = 90, runs: int = 2000,
     if not rows:
         source = "vbank"
         rows = run(db, bank=bank, days=days, source="vbank", runs=runs, seed=42, now=now)
-    data = {"bank": bank, "days": days, "runs": runs, "source": source, "rows": rows}
+    try:
+        real_n = db.execute("SELECT COUNT(*) FROM real_bets").fetchone()[0]
+    except Exception:
+        real_n = 0
+    data = {"bank": bank, "days": days, "runs": runs, "source": source,
+            "real_n": real_n,
+            "source_note": SOURCE_NOTE.format(real_n=real_n), "rows": rows}
     _CACHE.update(ts=time.time(), data=data)
     return data
