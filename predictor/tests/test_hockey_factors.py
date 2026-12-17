@@ -60,8 +60,11 @@ def test_top_scorer_fetch_and_cache(tmp_path, monkeypatch):
         def __exit__(self, *a):
             return False
 
-    def fake_urlopen(url, timeout=None):
+    def fake_urlopen(req, timeout=None):
+        url = req.full_url if hasattr(req, "full_url") else req
         calls.append(url)
+        # NHL отдаёт 403 на дефолтный UA urllib — требуем браузерный
+        assert any(str(v).startswith("Mozilla") for v in req.headers.values())
         return _Resp(json.dumps({"skaters": [
             {"skaterFullName": "A", "goals": 10},
             {"skaterFullName": "David Pastrnak", "goals": 25}]}).encode())

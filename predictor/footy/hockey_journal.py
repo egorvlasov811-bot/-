@@ -419,6 +419,7 @@ def snapshot_all(service, db: sqlite3.Connection, hours: float = 30.0,
                 n += 1
                 gh, ga = v.goalies or (None, None)
                 entries.append({"home": g.home, "away": g.away, "start": g.start,
+                                "game_id": g.id,
                                 "g_home": gh.name if gh else None,
                                 "g_away": ga.name if ga else None,
                                 "confirmed": int(bool(gh and ga and
@@ -432,6 +433,11 @@ def snapshot_all(service, db: sqlite3.Connection, hours: float = 30.0,
             team_form.fill(db, entries, now=now)
         except Exception as e:
             print(f"nhl_team_form: {type(e).__name__}: {e}")
+        try:
+            from . import injury_report
+            injury_report.fill(db, entries, now=now)
+        except Exception as e:
+            print(f"injury_report: {type(e).__name__}: {e}")
     return n
 
 

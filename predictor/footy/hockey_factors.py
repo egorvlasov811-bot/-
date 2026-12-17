@@ -44,6 +44,11 @@ def connect(db=None):
     if db is None or isinstance(db, str):
         db = vbank.connect(db)
     db.executescript(SCHEMA)
+    # миграция: колонки автопарсера (injury_report.fill) для уже созданных БД
+    have = {r[1] for r in db.execute("PRAGMA table_info(nhl_injuries)")}
+    for col, decl in (("game_id", "INTEGER"), ("source", "TEXT"), ("taken_at", "TEXT")):
+        if col not in have:
+            db.execute(f"ALTER TABLE nhl_injuries ADD COLUMN {col} {decl}")
     return db
 
 
@@ -58,10 +63,11 @@ def _season(now: datetime) -> str:
 
 def add_injury(db, team: str, player: str, status: str = "out",
                star: bool = False, now: Optional[datetime] = None) -> None:
-    db.executescript(SCHEMA)
+    db = connect(db)
     db.execute("INSERT OR REPLACE INTO nhl_injuries (team, player, status, is_star, "
-               "updated_at) VALUES (?,?,?,?,?)",
-               (team, player, status, int(star), _now(now).isoformat(timespec="seconds")))
+               "updated_at, source) VALUES (?,?,?,?,?,?)",
+               (team, player, status, int(star), _now(now).isoformat(timespec="seconds"),
+                "manual"))
     db.commit()
 
 
@@ -84,7 +90,9 @@ def top_scorer(db, team: str, abbr: Optional[str] = None,
         return row["player"] if row else None
     try:
         url = f"https://api-web.nhle.com/v1/club-stats/{abbr}/{_season(now)}/2"
-        with urllib.request.urlopen(url, timeout=15) as r:
+        # NHL отдаёт 403 на дефолтный User-Agent urllib — нужен браузерный
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 footy"})
+        with urllib.request.urlopen(req, timeout=15) as r:
             data = json.load(r)
         best, goals = None, -1
         for s in data.get("skaters", []):
@@ -107,10 +115,12 @@ def top_scorer(db, team: str, abbr: Optional[str] = None,
 def star_out(db, team: str, abbr: Optional[str] = None,
              now: Optional[datetime] = None) -> Optional[str]:
     """Имя выбывшего топ-бомбардира (ручной флаг --star или совпадение с
-    топ-1 по голам), иначе None."""
-    db.executescript(SCHEMA)
+    топ-1 по голам), иначе None. Авто-строки (source='auto') игнорируются:
+    shadow до валидации CLV — в модель не входят, только гейт-пометка и UI."""
+    db = connect(db)
     rows = db.execute("SELECT player, is_star FROM nhl_injuries WHERE team=? "
-                      "AND status IN ('out','ir')", (team,)).fetchall()
+                      "AND status IN ('out','ir') "
+                      "AND (source IS NULL OR source='manual')", (team,)).fetchall()
     for r in rows:
         if r["is_star"]:
             return r["player"]

@@ -8,8 +8,11 @@ rolling-слоем (rolling_form.leg_estimate) по extra_lines. Только ч
 
 Порог 0.68 — ДО де-байаса верхнего бакета (≥80% → −3 п.п.); в карточке
 показывается «сырая → скорректированная», EV считается по скорректированной.
-Факторы модели собираются из БД: травмы (nhl_injuries), вратари
-(g_home/g_away/g_confirmed снимка), B2B (расписание снимков). PDO, броски и
+Факторы модели собираются из БД: травмы (nhl_injuries: ручные флаги +
+автопарсер injury_report из ESPN, source='auto'), вратари
+(g_home/g_away/g_confirmed снимка), B2B (расписание снимков). OUT/IR-звезда
+даёт пометку «⛔ травма звезды — не для банка», GDT/day-to-day-звезда —
+«⚠️ звезда под вопросом»; в p/EV авто-травмы не входят (shadow до CLV). PDO, броски и
 GSAx — shadow-строки nhl_team_form (team_form.fill при снимке): отображение,
 не расчёт, до валидации CLV. Перелёты и судьи не собираются — «нет данных».
 
@@ -72,7 +75,8 @@ def _latest_games(db, s_t: str, now: datetime) -> List[dict]:
 def _injuries(db, team: str) -> List[dict]:
     try:
         rows = db.execute("SELECT player, status, is_star FROM nhl_injuries "
-                          "WHERE team=? AND status IN ('out','ir')", (team,)).fetchall()
+                          "WHERE team=? AND status IN ('out','ir','gdt','dtd')",
+                          (team,)).fetchall()
     except sqlite3.OperationalError:
         return []
     out = []
@@ -120,8 +124,23 @@ def _form_side(row: Optional[dict], team: str, mapping: dict) -> Optional[dict]:
     return {"team": _abbr(team), **{k: row.get(c) for k, c in mapping.items()}}
 
 
+def _inj_gate(lst: List[dict]) -> Optional[dict]:
+    """OUT/IR звезда → ⛔ гейт-пометка; GDT/day-to-day звезда → вопрос.
+    shadow: до валидации CLV — только пометка и UI, не p/EV."""
+    for i in lst:
+        if i["star"] and i["status"] in ("out", "ir"):
+            return {"kind": "out", "player": i["player"]}
+    for i in lst:
+        if i["star"] and i["status"] in ("gdt", "dtd"):
+            return {"kind": "gdt", "player": i["player"]}
+    return None
+
+
 def _features(db, sport: str, s_t: str, snap: dict, now: datetime) -> dict:
     home, away, start = snap["home"], snap["away"], snap["start"]
+    inj_h = _injuries(db, home) if sport == "nhl" else []
+    inj_a = _injuries(db, away) if sport == "nhl" else []
+    gate_h, gate_a = _inj_gate(inj_h), _inj_gate(inj_a)
     # shadow-фичи: отображение, не расчёт, до валидации CLV (nhl_team_form)
     from . import team_form
     fh = team_form.latest(db, home, now) if sport == "nhl" else None
@@ -134,8 +153,8 @@ def _features(db, sport: str, s_t: str, snap: dict, now: datetime) -> dict:
     gd_h = (fh or {}).get("goalie_disagree")
     gd_a = (fa or {}).get("goalie_disagree")
     return {
-        "injuries": {"home": _injuries(db, home) if sport == "nhl" else [],
-                     "away": _injuries(db, away) if sport == "nhl" else []},
+        "injuries": {"home": inj_h, "away": inj_a},
+        "injury_gate": {"home": gate_h, "away": gate_a} if (gate_h or gate_a) else None,
         "goalies": _goalies(db, snap) if sport == "nhl" else None,
         "gsax": pair({"gsax60": "gsax60", "goalie": "goalie"}),
         "goalie_disagree": {"home": gd_h, "away": gd_a} if (gd_h or gd_a) else None,
@@ -323,6 +342,16 @@ def render(picks: List[dict], min_ev: Optional[float] = None) -> str:
                   "Факторы:"]
         f = p["features"]
         lines.append(f"🏥 Травмы: {_f_line(f, 'injuries')}")
+        ig = f.get("injury_gate") or {}
+        for side, team in (("home", p["home"]), ("away", p["away"])):
+            g = ig.get(side)
+            if not g:
+                continue
+            if g["kind"] == "out":
+                lines.append(f"⛔ травма звезды — не для банка "
+                             f"({_abbr(team)}: {g['player']})")
+            else:
+                lines.append(f"⚠️ звезда под вопросом ({_abbr(team)}: {g['player']})")
         lines.append(f"🥅 Вратари: {_f_line(f, 'goalies')}")
         lines.append(f"📈 GSAx: {_f_line(f, 'gsax')}")
         gd = f.get("goalie_disagree") or {}

@@ -906,9 +906,18 @@ CLI `python -m footy preliminary [--sport nhl|nba] [--min-prob 0.68]
   последние доступные — помечаются «снимок до фикс 19:00»);
   `--hours-before 2` / кнопка «Обновить за 1–2 ч до матча» — только матчи со
   стартом через 1–2 часа (вратари подтверждены, свежие снимки).
-- **Факторы модели** из БД: травмы (`nhl_injuries`, звезда — таблица
-  наполняется только ручными флагами `nhl-injury add`, автопарсера травм нет),
-  вратари (`g_home/g_away/g_confirmed` снимка), B2B (расписание снимков).
+- **Факторы модели** из БД: травмы (`nhl_injuries`: ручные флаги
+  `nhl-injury add` + автопарсер `footy/injury_report.py` при снимке), вратари
+  (`g_home/g_away/g_confirmed` снимка), B2B (расписание снимков).
+- **Авто-травмы NHL**: официальный `api.nhle.com/stats/rest/en/injury-report`
+  проверен 2026-12-17 — 404; рабочий бесплатный аналог — ESPN
+  `site.api.espn.com/.../nhl/injuries` (Out / Injured Reserve / Day-To-Day).
+  Строки `source='auto'` с `game_id`, дедуп по (game_id, player), ручные флаги
+  приоритетнее. **shadow: до валидации CLV** — в `hockey_service.analyze()`/
+  `value.py`/p/EV не входят (`hockey_factors.star_out` авто-строки игнорирует);
+  OUT/IR-звезда → пометка ноги «⛔ травма звезды — не для банка»,
+  GDT/day-to-day-звезда → жёлтый бейдж «⚠️ звезда под вопросом» (бот+дашборд).
+  Сбой источника логируется и не ломает снимок.
 - **Shadow-фичи** (`footy/team_form.py`, таблица `nhl_team_form`): броски
   сезон/последние 5, PDO сезон/последние 10, B2B-флаг и GSAx вратаря
   (MoneyPuck) пишутся при снимке (`hockey_journal.snapshot_all`) из бесплатных
