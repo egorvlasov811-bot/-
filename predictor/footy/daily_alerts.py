@@ -70,7 +70,8 @@ def render(rows: List[dict], decayed: Optional[List[dict]] = None,
                          f"Кэф: {r['odds']:.2f} | EV: {r['ev'] * 100:+.2f}%")
             from . import stake
             stake_s = "0% (СТОП)" if stopped else \
-                stake.recommend(r["prob"], r["odds"], mode=stake_mode)["text"]
+                stake.recommend(r.get("prob_raw", r["prob"]), r["odds"],
+                                mode=stake_mode)["text"]
             lines.append(f"   💰 Рекомендация: {stake_s} | "
                          f"⏰ Старт: {_start_msk(r['start'])} МСК")
         lines.append("")

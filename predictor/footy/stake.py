@@ -31,21 +31,35 @@ def mode(db=None) -> str:
         return "fixed"
 
 
-def kelly_optimal(p: float, odds: float) -> float:
+def kelly_optimal(p: float, odds: float, lose: Optional[float] = None) -> float:
+    """ЕДИНЫЙ источник формулы Kelly: (p·b − q)/b, b = кэф−1, q = 1−p
+    (lose — доля проигрыша для рынков с возвратом). Все остальные модули
+    (vbank, value, theory, express, карточки) вызывают её, не дублируют."""
     b = odds - 1
     if b <= 0:
         return 0.0
-    return max(0.0, (p * b - (1 - p)) / b)
+    q = (1 - p) if lose is None else lose
+    return max(0.0, (p * b - q) / b)
+
+
+def kelly_fraction(p: float, odds: float, fraction: float = KELLY_F,
+                   cap: Optional[float] = None, lose: Optional[float] = None) -> float:
+    """Дробный Kelly с потолком (единый источник для value/express/sgp)."""
+    f = kelly_optimal(p, odds, lose=lose) * fraction
+    return min(f, cap) if cap is not None else f
 
 
 def recommend(p: float, odds: float, bank: Optional[float] = None,
               mode: str = "fixed", f: float = KELLY_F, db=None,
-              now: Optional[datetime] = None) -> dict:
+              now: Optional[datetime] = None, debias: bool = True) -> dict:
     """Рекомендованный стейк. fixed — тир как сейчас (без изменений);
-    kelly — f·optimal с полом 0.5% и обрезкой по лимиту/экспозиции."""
+    kelly — f·optimal с полом 0.5% и обрезкой по лимиту/экспозиции.
+    В kelly-режиме p — СЫРАЯ вероятность: де-байас верхнего бакета
+    (≥80% → −3 п.п.) применяется внутри один раз (debias=False для joint)."""
     from . import value_bets as vb
-    ev = p * odds - 1
-    opt = kelly_optimal(p, odds)
+    p_used = vb.debias(p) if (mode == "kelly" and debias) else p
+    ev = p_used * odds - 1
+    opt = kelly_optimal(p_used, odds)
     if mode == "kelly":
         raw = f * opt
         base = f"Kelly {opt * 100:.1f}% × {f:g}"
@@ -63,6 +77,11 @@ def recommend(p: float, odds: float, bank: Optional[float] = None,
                 left = max(0.0, r["limit"] - r["risk"]) / bank
                 if pct > left:
                     pct, capped = left, "дневной лимит"
+            # Источник экспозиции — exposure.report: ЭФФЕКТИВНАЯ экспозиция
+            # с корреляцией открытых ног (rho 0.5/0.2/0), НЕ простая сумма.
+            # Ограничение: остаток лимита считается без новой ставки (она не
+            # включена в eff) — после добавления ноги экспозицию пересчитает
+            # следующий прогон.
             rep = exposure.report(db, now=now)
             head = max(0.0, rep["limit_pct"] - rep["eff_pct"])
             if pct > head:
@@ -72,6 +91,6 @@ def recommend(p: float, odds: float, bank: Optional[float] = None,
     text = f"{pct * 100:.1f}% банка" + (f" ({base})" if base else "")
     if capped:
         text += f" ⚠️ обрезано: {capped}"
-    return {"pct": pct, "optimal": opt, "f": f, "mode": mode,
+    return {"pct": pct, "optimal": opt, "p_used": p_used, "f": f, "mode": mode,
             "capped_by": capped, "rub": round(pct * bank, 2) if bank else None,
             "text": text}

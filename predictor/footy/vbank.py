@@ -35,7 +35,7 @@ from typing import Dict, List, Optional, Tuple
 
 START = 10000.0
 TARGET = 100000.0
-KELLY = 0.25
+KELLY = 0.25                # алиас для совместимости; расчёт — stake.KELLY_F
 MAX_SHARE = 0.05             # абсолютный аварийный потолок; рабочие — ниже
 SINGLE_MAX_SHARE = 0.007     # одинар: ¼ Келли, но не больше 0.7% банка (норма 0.5–0.7%)
 MIN_STAKE = 30.0             # 0.3% от стартовых 10 000 = 30 (тройник); меньше не ставим
@@ -171,8 +171,10 @@ def state(db) -> dict:
 
 def stake_for(p: float, price: float, free: float, bank: float,
               cap: float = SINGLE_MAX_SHARE) -> float:
-    k = (p * price - 1) / (price - 1) if price > 1 else 0.0
-    s = min(KELLY * k * bank, cap * bank, MAX_SHARE * bank, free)
+    from . import stake, value_bets as vb
+    # единый источник Kelly — stake.py; p — скорректированная (де-байас ≥80%)
+    k = stake.kelly_optimal(vb.debias(p), price)
+    s = min(stake.KELLY_F * k * bank, cap * bank, MAX_SHARE * bank, free)
     return float(int(s // 10 * 10)) if s >= MIN_STAKE else 0.0
 
 

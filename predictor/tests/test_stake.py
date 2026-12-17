@@ -17,11 +17,36 @@ def test_kelly_formula_and_fraction():
     assert abs(rec["optimal"] - (0.65 * 0.9 - 0.35) / 0.9) < 1e-12
     assert abs(rec["pct"] - 0.25 * rec["optimal"]) < 1e-12
     assert rec["text"] == f"{rec['pct'] * 100:.1f}% банка (Kelly {rec['optimal'] * 100:.1f}% × 0.25)"
-    # пол 0.5%: крошечный положительный Kelly
-    tiny = stake.recommend(0.801, 1.25, mode="kelly")
+    # пол 0.5%: крошечный положительный Kelly (p<0.8 — без де-байаса)
+    tiny = stake.recommend(0.79, 1.27, mode="kelly")
     assert tiny["pct"] == 0.005
     # нет перевеса → 0, пол не применяется
     assert stake.recommend(0.5, 1.9, mode="kelly")["pct"] == 0.0
+
+
+def test_kelly_uses_debiased_probability():
+    """Сырая 0.85 → де-байас −3 п.п. → стейк считается от 0.82, не 0.85."""
+    rec = stake.recommend(0.85, 1.5, mode="kelly")
+    assert rec["p_used"] == 0.82
+    assert abs(rec["optimal"] - stake.kelly_optimal(0.82, 1.5)) < 1e-12
+    assert rec["optimal"] < stake.kelly_optimal(0.85, 1.5)
+    raw = stake.recommend(0.85, 1.5, mode="kelly", debias=False)   # joint
+    assert raw["p_used"] == 0.85 and raw["optimal"] > rec["optimal"]
+    # fixed не де-байасит (поведение не меняется)
+    fx = stake.recommend(0.85, 1.5)
+    assert fx["p_used"] == 0.85 and fx["pct"] == vb.stake_pct(0.85 * 1.5 - 1)
+
+
+def test_single_kelly_source():
+    """vbank/value/theory делегируют формулу stake.py — без дублей."""
+    from footy import theory, value, vbank
+    assert abs(value.kelly_fraction(0.6, 2.0, 0.25, 0.05)
+               - stake.kelly_fraction(0.6, 2.0, 0.25, 0.05)) < 1e-12
+    assert abs(theory.kelly(0.6, 2.0) - stake.kelly_optimal(0.6, 2.0)) < 1e-12
+    p, price, bank = 0.85, 1.5, 20000.0
+    expect = min(stake.KELLY_F * stake.kelly_optimal(0.82, price) * bank,
+                 vbank.SINGLE_MAX_SHARE * bank, vbank.MAX_SHARE * bank, 1e9)
+    assert vbank.stake_for(p, price, 1e9, bank) == float(int(expect // 10 * 10))
 
 
 def test_fixed_default_unchanged():

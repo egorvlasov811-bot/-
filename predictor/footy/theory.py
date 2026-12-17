@@ -28,10 +28,11 @@ MARGIN_PRIOR = -0.04          # ожидание ROI без перевеса: м
 
 # ------------------------------------------------------------------ Келли
 def kelly(p: float, price: float) -> float:
-    """Доля банка по Келли (0 — ставка без перевеса)."""
+    """Доля банка по Келли (0 — ставка без перевеса). Единый источник — stake.py."""
     if not p or not price or price <= 1:
         return 0.0
-    return max(0.0, (p * price - 1) / (price - 1))
+    from . import stake
+    return stake.kelly_optimal(p, price)
 
 
 def _human(x: float) -> float:
@@ -49,7 +50,8 @@ def kelly_stake(p: float, price: float, bank: Optional[float],
         return None
     k = kelly(p, price)
     if k > 0:
-        f = min(cap, k * KELLY_PART)
+        from . import stake
+        f = min(cap, k * stake.KELLY_F)
         return _human(bank * f), f"¼ Келли — {f * 100:.1f}% банка"
     if p * price >= 0.98 - 1e-9:
         return _human(bank * PLAY_FRACTION), "перевеса нет — фикс 1% банка"

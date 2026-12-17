@@ -136,7 +136,7 @@ def build(db, window: int = 8, max_legs: int = MAX_LEGS,
             if ev < 0:
                 rejected += 1       # joint EV < 0 → разбить на ординары
                 continue
-            rec = stake.recommend(j, odds, mode="kelly")
+            rec = stake.recommend(j, odds, mode="kelly", debias=False)  # joint уже скорр.
             pct = min(STAKE_HI, max(STAKE_LO, rec["pct"]))
             cands.append({"legs": list(combo), "joint": j, "corr": corr,
                           "odds": round(odds, 3), "ev": ev,

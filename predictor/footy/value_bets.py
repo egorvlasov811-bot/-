@@ -92,7 +92,8 @@ def apply_card_filter(db, rows: List[dict]) -> tuple:
         ev = p * price - 1
         if ev >= FILTER_MIN_EV:
             passed.append({**r, "odds": price, "ru": price, "prob": p,
-                           "ev": ev, "stake_pct": stake_pct(ev)})
+                           "prob_raw": r["prob"], "ev": ev,
+                           "stake_pct": stake_pct(ev)})
     return passed, lottery[:5]
 
 

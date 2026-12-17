@@ -109,15 +109,11 @@ def kelly_fraction(
     fraction — множитель (0.25 = четверть-Келли, классика для контроля риска).
     cap — жёсткий потолок на ставку (по умолчанию 5% банка).
     lose — доля проигрыша для рынков с возвратом; если None, то 1 - prob.
+    Единый источник формулы — stake.py (без дубля).
     """
-    b = decimal_odds - 1.0
-    q = (1.0 - prob) if lose is None else lose
-    if b <= 0:
-        return 0.0
-    f = (b * prob - q) / b
-    if f <= 0:
-        return 0.0
-    return min(f * fraction, cap)
+    from . import stake
+    return stake.kelly_fraction(prob, decimal_odds, fraction=fraction,
+                                cap=cap, lose=lose)
 
 
 @dataclass
