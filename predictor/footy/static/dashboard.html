@@ -207,13 +207,8 @@
 const SPORT_ICON = {hockey: "🏒", basketball: "🏀", football: "⚽"};
 const sportIcon = s => SPORT_ICON[s] || "";
 const RU_BOOK = {pari: "Пари", fonbet: "Фонбет", marathon: "Марафон"};
-// рынки таблицы «Все время»: только отображение, ключи данных не меняются
-const MARKET_RU = {handicap: "Форы", spread: "Форы", team: "ИТБ/ИТМ",
-                   goals: "Тоталы (общие)", totals: "Тоталы (общие)",
-                   btts: "Обе забьют", outcome: "Исход (П1/П2/ML)",
-                   ml: "Исход (П1/П2/ML)",
-                   "экспресс": "Экспрессы", combo: "Комбо (один матч)",
-                   cards: "Карточки", corners: "Угловые"};
+// единый словарь рынков — из payload (footy/labels.py), не дублируем здесь
+let MARKET_RU = {};
 const MARKET_HINT = {handicap: "Форы: исход с учётом гандикапа",
                      spread: "Форы: исход с учётом гандикапа",
                      team: "Индивидуальные тоталы команд",
@@ -466,6 +461,7 @@ function renderDailyReport(rep) {
 }
 
 function render(d) {
+  MARKET_RU = d.market_ru || MARKET_RU;   // единый словарь из footy/labels.py
   setStamp(d.db);
   const EX = d.exposure || {};
   document.getElementById("exposure-badge").innerHTML =

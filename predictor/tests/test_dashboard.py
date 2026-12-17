@@ -134,15 +134,17 @@ def test_premium_board_three_columns(tmp_path):
     assert "premium_board" in d and d["premium_board"]["candidate"]
 
 
-def test_markets_table_ru_display_only():
-    """Рынки в таблице «Все время» — русские названия только на отображении:
-    ключи данных (grp) не меняются, у ячейки title-подсказка."""
-    from footy import web
-    html = open(web.DASHBOARD, encoding="utf-8").read()
+def test_markets_table_ru_display_only(tmp_path):
+    """Рынки в таблице «Все время» — русские названия из единого словаря
+    footy/labels.py (payload market_ru); ключи grp в данных не меняются."""
+    from footy import dashboard, web
+    d = dashboard.collect(str(tmp_path / "empty.db"))
     for key, ru in (("handicap", "Форы"), ("team", "ИТБ/ИТМ"),
                     ("goals", "Тоталы (общие)"), ("btts", "Обе забьют"),
-                    ("outcome", "Исход (П1/П2/ML)"), ("экспресс", "Экспрессы")):
-        assert f'{key}: "{ru}"' in html or f'"{key}": "{ru}"' in html
+                    ("outcome", "Исходы (П1/П2/ML)"), ("экспресс", "Экспрессы")):
+        assert d["market_ru"][key] == ru
+    html = open(web.DASHBOARD, encoding="utf-8").read()
+    assert "MARKET_RU = d.market_ru" in html
     assert '<td title="${marketHint(m.grp)}"><b>${marketRu(m.grp)}</b>' in html
     assert "мало данных — не для решений, только наблюдение" in html
     assert "Индивидуальные тоталы команд" in html

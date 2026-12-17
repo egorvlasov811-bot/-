@@ -91,6 +91,7 @@ def cohorts(db, source: str = "real", days: int = 0,
     out: List[dict] = []
     if source == "vbank":
         from . import vbank
+        from .labels import market_ru
         bank = vbank.state(db)["bank"] or 1.0
         rows = db.execute(
             "SELECT p.grp, p.result, p.price, COALESCE(p.stake, c.stake) AS stake "
@@ -110,8 +111,8 @@ def cohorts(db, source: str = "real", days: int = 0,
             g["stakes"].append((r["stake"] or 0) / bank)
         for label, g in sorted(buckets.items()):
             dec = g["n"]
-            out.append({"label": f"vbank {label}", "n": dec,
-                        "wins": g["wins"], "losses": g["losses"],
+            out.append({"key": label, "label": market_ru(label),
+                        "n": dec, "wins": g["wins"], "losses": g["losses"],
                         "winrate": g["w"] / dec,
                         "odds": sum(g["prices"]) / len(g["prices"]),
                         "stake_pct": sum(g["stakes"]) / len(g["stakes"])})
@@ -121,10 +122,9 @@ def cohorts(db, source: str = "real", days: int = 0,
     for c in rep["cohorts"]:
         if not c["n"] or c["win_rate"] is None or not c["avg_odds"]:
             continue
-        out.append({"label": c["label"], "n": c["n"],
+        out.append({"key": c["market"], "label": c["label"], "n": c["n"],
                     "wins": c["won"], "losses": c["n"] - c["won"],
-                    "winrate": c["win_rate"],
-                    "odds": c["avg_odds"],
+                    "winrate": c["win_rate"], "odds": c["avg_odds"],
                     "stake_pct": (c["staked_pct"] / c["n"]) if c["n"] else 0.0})
     return out
 
@@ -135,7 +135,8 @@ def run(db, bank: float = 20000.0, days: int = 200, source: str = "real",
     n_bets = days * BETS_PER_DAY
     rows = []
     for c in cohorts(db, source=source, days=0, now=now):
-        if cohort and cohort.lower() not in c["label"].lower():
+        if cohort and cohort.lower() not in c["label"].lower() \
+                and cohort.lower() not in str(c.get("key", "")).lower():
             continue
         if c["stake_pct"] <= 0:
             continue

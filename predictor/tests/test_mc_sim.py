@@ -65,8 +65,26 @@ def test_vbank_cohorts(tmp_path):
                    (NOW.isoformat(), cur.lastrowid, 1 if i < 4 else 0))
     db.commit()
     cs = mc.cohorts(db, source="vbank")
-    assert cs and cs[0]["label"] == "vbank goals"
+    assert cs and cs[0]["key"] == "goals" and cs[0]["label"] == "Тоталы (общие)"
     assert abs(cs[0]["winrate"] - 4 / 6) < 1e-9
+
+
+def test_labels_single_dict_and_unknown_key(tmp_path):
+    from footy import dashboard, labels, web
+    assert labels.market_ru("btts") == "Обе забьют"
+    assert labels.market_ru("handicap") == "Форы"
+    assert labels.market_ru("outcome") == "Исходы (П1/П2/ML)"
+    assert labels.market_ru("неизвестный") == "неизвестный"   # не падает
+    path = str(tmp_path / "l.db")
+    db = rb.connect(path)
+    _settled(db, n=12, wins=7)
+    cs = mc.cohorts(db, source="real")
+    assert cs[0]["key"] == "totals" and cs[0]["label"]        # ключ английский
+    db.close()
+    d = dashboard.collect(path)
+    assert d["market_ru"]["btts"] == "Обе забьют"             # словарь в payload
+    html = open(web.DASHBOARD, encoding="utf-8").read()
+    assert "d.market_ru" in html and "const MARKET_RU = {" not in html
 
 
 def test_beta_bootstrap_interval():
