@@ -1,10 +1,14 @@
-"""Доп. рынки Pinnacle для премиум-кандидатов: парсинг _collect,
-Shin-честная линия, цена Пари, триггер только по премиум-ноге."""
+"""Доп. рынки Pinnacle: парсинг _collect, Shin-честная линия, цена Пари,
+гейт покрытия (премиум / фикс 21:00 МСК / динамик)."""
 import sqlite3
 import types
+from datetime import datetime, timezone
 
 from footy import extra_markets as em
 from footy.data import oddsapi
+
+NON_FIXED = datetime(2026, 12, 17, 12, 0, tzinfo=timezone.utc)   # 15:00 МСК
+FIXED = datetime(2026, 12, 17, 18, 0, tzinfo=timezone.utc)       # 21:00 МСК
 
 
 def test_collect_parses_new_markets():
@@ -74,9 +78,10 @@ def test_collect_premium_only_and_ev(tmp_path):
     n = db.execute("SELECT COUNT(*) FROM extra_lines").fetchone()[0]
     assert n == len(legs)
 
-    # без премиум-ноги: только периодные ИТБ p1/p2 для всех матчей NHL
+    # без премиум-ноги вне фикса: только периодные ИТБ p1/p2 для всех матчей NHL
     prov2 = _Provider()
-    assert em.collect(_view(prob=0.60), "hockey", prov2, "ev2", db=db) == []
+    assert em.collect(_view(prob=0.60), "hockey", prov2, "ev2", db=db,
+                      now=NON_FIXED) == []
     assert prov2.calls == ["team_totals_p1", "team_totals_p2"]
 
     # for_match: EV седа отрицательный — фильтр коридор 1.2–1.8 / EV ≥ +1% не пускает
@@ -106,16 +111,16 @@ def test_collect_non_premium_nhl_gets_period_team_totals(tmp_path):
     v = _view(prob=0.60, ru=1.9)          # не премиум
     v.ru_odds = {"pari": {"pteam": {"1": {"team1": {"1.5": {"over": 1.72}}}}}}
     prov = P()
-    legs = em.collect(v, "hockey", prov, "evNP", db=db)
+    legs = em.collect(v, "hockey", prov, "evNP", db=db, now=NON_FIXED)
     assert prov.calls == ["team_totals_p1", "team_totals_p2"]
     assert any(l["market"] == "team_totals_p1" and l["side"] == "team1_over"
                and l["ru"] == 1.72 for l in legs)
     n = db.execute("SELECT COUNT(*) FROM extra_lines WHERE market='team_totals_p1'")\
         .fetchone()[0]
     assert n >= 1
-    # NBA без премиум-ноги — кредиты не тратятся
+    # NBA без премиум-ноги вне фикса — кредиты не тратятся
     prov2 = P()
-    assert em.collect(v, "basketball", prov2, "evNBA", db=db) == []
+    assert em.collect(v, "basketball", prov2, "evNBA", db=db, now=NON_FIXED) == []
     assert prov2.calls == []
 
 
@@ -275,3 +280,111 @@ def test_line_shopping_max_and_missing_book(tmp_path):
     x2 = em.for_match(db2, "H", "A")["legs"][0]
     assert x2["pari"] is None and x2["marathon"] is None
     assert x2["fonbet"] == 1.8 and x2["best_book"] == "fonbet" and x2["ev"] > 0
+
+
+class _FixedProvider:
+    """NHL p1 + NBA h1: тоталы/форы/ИТБ в формате движка (ключи _collect)."""
+    def __init__(self):
+        self.calls = []
+
+    def event_market(self, sport, eid, market):
+        self.calls.append(market)
+        pin = {
+            "team_totals_p1": {"pteam": {"1": {"team1": {"0.5": {"over": 1.65, "under": 2.3}}}}},
+            "team_totals_p2": {"pteam": {"2": {"team1": {"0.5": {"over": 1.7, "under": 2.2}}}}},
+            "totals_p1": {"periods": {"1": {"1.5": {"over": 2.0, "under": 1.85}}}},
+            "spreads_p1": {"pspreads": {"1": {"home": {"-0.5": 1.9}, "away": {"0.5": 1.95}}}},
+            "totals_h1": {"periods": {"h1": {"109.5": {"over": 1.9, "under": 1.95}}}},
+            "spreads_h1": {"pspreads": {"h1": {"home": {"-3.5": 1.88}, "away": {"3.5": 1.91}}}},
+            "team_totals_h1": {"pteam": {"h1": {"team1": {"54.5": {"over": 1.87, "under": 1.95}}}}},
+        }.get(market, {})
+        return {"per_book": {"pinnacle": pin}}
+
+
+def test_fixed_run_nhl_all_three_types(tmp_path):
+    """Фикс 21:00 МСК, не премиум: NHL тянет ИТБ p1/p2 + тотал/фора p1 для
+    всех матчей; строки пишутся, EV = Shin·цена − 1."""
+    db = sqlite3.connect(str(tmp_path / "f.db"))
+    db.row_factory = sqlite3.Row
+    v = _view(prob=0.60, ru=1.9)
+    v.ru_odds = {"pari": {"pteam": {"1": {"team1": {"0.5": {"over": 1.72}}}},
+                          "periods": {"1": {"1.5": {"over": 1.95}}},
+                          "pspreads": {"1": {"home": {"-0.5": 1.95}}}}}
+    prov = _FixedProvider()
+    legs = em.collect(v, "hockey", prov, "evF", db=db, now=FIXED)
+    assert prov.calls == ["team_totals_p1", "team_totals_p2", "totals_p1", "spreads_p1"]
+    mk = {l["market"] for l in legs}
+    assert {"team_totals_p1", "team_totals_p2", "totals_p1", "spreads_p1"} <= mk
+    tot = next(l for l in legs if l["market"] == "totals_p1" and l["side"] == "over")
+    assert tot["label"] == "ТБ 1.5 (1-й период)" and tot["ru"] == 1.95
+    assert abs(tot["ev"] - (tot["fair"] * 1.95 - 1)) < 1e-3   # fair/ev округлены до 4 знаков
+    sp = next(l for l in legs if l["market"] == "spreads_p1" and l["side"] == "home")
+    assert sp["label"] == "Фора H -0.5 (1-й период)" and sp["ru"] == 1.95
+    n = db.execute("SELECT COUNT(*) FROM extra_lines WHERE market IN "
+                   "('totals_p1','spreads_p1')").fetchone()[0]
+    assert n == 4                       # over/under + home/away
+
+
+def test_fixed_run_nba_totals_spreads_all_matches(tmp_path):
+    """Фикс 21:00 МСК, не премиум: NBA totals_h1/spreads_h1 для всех матчей;
+    team_totals_h1 не запрашивается (Pinnacle его не отдаёт)."""
+    db = sqlite3.connect(str(tmp_path / "fn.db"))
+    db.row_factory = sqlite3.Row
+    v = _view(prob=0.60, ru=1.9)
+    v.ru_odds = {"pari": {"periods": {"h1": {"109.5": {"over": 1.92}}},
+                          "pspreads": {"h1": {"home": {"-3.5": 1.9}}}}}
+    prov = _FixedProvider()
+    legs = em.collect(v, "basketball", prov, "evFN", db=db, now=FIXED)
+    assert prov.calls == ["totals_h1", "spreads_h1"]
+    assert any(l["market"] == "totals_h1" and l["label"] == "ТБ 109.5 (1-я половина)"
+               and l["ru"] == 1.92 for l in legs)
+    assert any(l["market"] == "spreads_h1" and l["side"] == "home" for l in legs)
+    assert db.execute("SELECT COUNT(*) FROM extra_lines WHERE sport='basketball'")\
+        .fetchone()[0] == len(legs)
+
+
+def test_nba_team_totals_h1_written_if_offered(tmp_path):
+    """Парсер team_totals_h1 готов: если Pinnacle начнёт отдавать рынок
+    (премиум-прогон запрашивает), строки пишутся. Сейчас_live — «нет данных»."""
+    db = sqlite3.connect(str(tmp_path / "fh.db"))
+    db.row_factory = sqlite3.Row
+    v = _view()                          # премиум
+    v.ru_odds = {"pari": {"pteam": {"h1": {"team1": {"54.5": {"over": 1.9}}}}}}
+    legs = em.collect(v, "basketball", _FixedProvider(), "evFH", db=db, now=NON_FIXED)
+    itb = next(l for l in legs if l["market"] == "team_totals_h1")
+    assert itb["label"] == "ИТБ H 54.5 (1-я половина)" and itb["ru"] == 1.9
+    assert itb["ev"] is not None
+
+
+def test_key_mapping_collect_to_extra_lines_regression(tmp_path):
+    """Регрессия маппинга ключей: сырой ответ The Odds API проходит через
+    oddsapi._collect (ключи periods/pspreads) и extra_markets._pairs читает
+    их же — totals_p1/spreads_p1 реально оказываются в extra_lines."""
+    event = {"home_team": "H", "away_team": "A", "bookmakers": [
+        {"key": "pinnacle", "markets": [
+            {"key": "totals_p1", "outcomes": [
+                {"name": "Over", "point": 1.5, "price": 2.0},
+                {"name": "Under", "point": 1.5, "price": 1.85}]},
+            {"key": "spreads_p1", "outcomes": [
+                {"name": "H", "point": -0.5, "price": 1.9},
+                {"name": "A", "point": 0.5, "price": 1.95}]}]}]}
+
+    class P:
+        def event_market(self, sport, eid, market):
+            return {"per_book": {"pinnacle": oddsapi._collect(event, "pinnacle")}}
+
+    db = sqlite3.connect(str(tmp_path / "km.db"))
+    db.row_factory = sqlite3.Row
+    v = _view(prob=0.60, ru=1.9)
+    v.ru_odds = {"pari": {"periods": {"1": {"1.5": {"over": 1.95}}},
+                          "pspreads": {"1": {"home": {"-0.5": 1.95}}}}}
+    em.collect(v, "hockey", P(), "evKM", db=db, now=FIXED)
+    rows = db.execute("SELECT market, side, point, fair, ru FROM extra_lines "
+                      "ORDER BY market, side").fetchall()
+    got = {(r["market"], r["side"]): (r["point"], r["fair"], r["ru"]) for r in rows}
+    assert ("totals_p1", "over") in got and ("totals_p1", "under") in got
+    assert ("spreads_p1", "home") in got and ("spreads_p1", "away") in got
+    assert got["totals_p1", "over"][2] == 1.95
+    assert got["spreads_p1", "home"][0] == "-0.5"
+    for (mk, sd), (pt, fair, ru) in got.items():
+        assert fair is not None and 0 < fair < 1

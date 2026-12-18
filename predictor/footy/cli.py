@@ -582,7 +582,8 @@ def cmd_preliminary(args: argparse.Namespace) -> int:
 
 
 def cmd_itb_reference(args: argparse.Namespace) -> int:
-    """Справка «ИТБ обеих команд»: модель + цены Пари/Фонбет, EV, фичи, периодные ИТБ."""
+    """Справка «Периодные рынки (тотал/ИТБ/фора)»: модель + цены Пари/Фонбет,
+    EV, фичи; периодные тоталы/форы — рынок Shin из extra_lines."""
     _load_dotenv()
     from . import itb_reference as ir
     db = ir.pp.connect(args.db)
@@ -1664,9 +1665,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=cmd_preliminary)
 
     sp = sub.add_parser("itb-reference", parents=[common],
-                        help="справка ИТБ обеих команд: модель + цены, EV, "
-                             "фичи, периодные ИТБ (только чтение БД)")
-    sp.add_argument("--sport", choices=["nhl"], default="nhl")
+                        help="справка «Периодные рынки (тотал/ИТБ/фора)» NHL/NBA: "
+                             "модель + цены, EV, фичи (только чтение БД)")
+    sp.add_argument("--sport", choices=["nhl", "nba", "all"], default="nhl")
     sp.add_argument("--value-only", action="store_true",
                     help="только линии с EV >= +1%")
     sp.add_argument("--db", default=None)

@@ -2,11 +2,18 @@
 
 Основной прогон тянет только h2h/totals/spreads. Здесь дозапрашиваются по
 одному матчу: инд. тоталы команд, периодные тоталы и форы по периодам
-(NHL p1/p2, NBA h1/q1). Охват:
-  * NHL: периодные ИТБ (team_totals_p1/p2) — для ВСЕХ матчей (набор данных
-    для отчёта «модель/рынок/факт», ~2 кредита за матч); остальные 5
-    рынков — только премиум-кандидаты;
-  * NBA: всё только для премиум-кандидатов (экономия кредитов).
+(NHL p1/p2, NBA h1/q1). Охват (решение 2026-12-18 «только фикс 21:00,
+все матчи»):
+  * NHL: периодные ИТБ (team_totals_p1/p2) — для ВСЕХ матчей в любом
+    прогоне (~2 кредита за матч); в фикс-снимке 21:00 МСК дополнительно
+    totals_p1/spreads_p1 для всех матчей (+2 кредита); остальные рынки —
+    только премиум-кандидаты;
+  * NBA: в фикс-снимке 21:00 МСК totals_h1/spreads_h1 для всех матчей
+    (+2 кредита); остальное — только премиум-кандидаты.
+    team_totals_h1 Pinnacle не отдаёт (проверено живым запросом 18.12) —
+    парсер готов, но рынок помечен «нет данных» в README.
+Фикс-прогон детектируется по времени запуска (21:00 МСК ±30 мин, как
+pari_lag._is_fixed): колонки-маркера в снимках нет.
 Честная вероятность — Shin по сырой линии Pinnacle; цена — максимум из
 Пари/Фонбет/Марафон (line-shopping). Только отображение и журнал
 extra_lines: ничего не ставит.
@@ -15,12 +22,12 @@ extra_lines: ничего не ставит.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
 MARKETS = {"hockey": ("team_totals", "team_totals_p1", "team_totals_p2",
                       "totals_p1", "totals_p2", "spreads_p1", "spreads_p2"),
-           "basketball": ("team_totals", "totals_h1", "totals_q1",
+           "basketball": ("team_totals", "team_totals_h1", "totals_h1", "totals_q1",
                           "spreads_h1", "spreads_q1")}
 # тот же фильтр, что у основных советов: коридор 1.2–1.8, EV ≥ +1%
 PRICE_LO, PRICE_HI, MIN_EV = 1.2, 1.8, 0.01
@@ -38,6 +45,17 @@ CREATE TABLE IF NOT EXISTS extra_lines (
 PERIOD_LABEL = {"1": "1-й период", "2": "2-й период", "3": "3-й период",
                 "h1": "1-я половина", "h2": "2-я половина",
                 "q1": "1-я четверть", "q2": "2-я четверть"}
+
+FIXED_MSK_HOUR = 21          # плановый фикс-снимок (ai.footy.line-snapshot-fixed)
+FIXED_TOL_MIN = 30
+MSK = timezone(timedelta(hours=3))
+
+
+def _fixed_run(now: datetime) -> bool:
+    """Фикс-прогон 21:00 МСК (±30 мин) — детекция по времени запуска,
+    колонки-маркера в снимках нет (тот же паттерн, что pari_lag._is_fixed)."""
+    t = now.astimezone(MSK)
+    return abs(t.hour * 60 + t.minute - FIXED_MSK_HOUR * 60) <= FIXED_TOL_MIN
 
 
 def _premium_leg(v) -> bool:
@@ -128,19 +146,27 @@ def _ru_price(ru_odds: dict, market: str, side: str, point: str) -> Optional[flo
 
 def collect(v, sport: str, provider, event_id: str, db=None,
             now: Optional[datetime] = None) -> List[dict]:
-    """Дозапрос доп. рынков. NHL: периодные ИТБ p1/p2 — все матчи, остальные
-    рынки — премиум-кандидаты; NBA: только премиум. Возвращает ноги с EV
-    (по убыванию), пишет extra_lines."""
+    """Дозапрос доп. рынков. NHL: ИТБ p1/p2 — все матчи всегда, тотал/фора p1 —
+    все матчи в фикс 21:00 МСК; NBA: тотал/фора h1 — все матчи в фикс;
+    остальные рынки — премиум-кандидаты. Возвращает ноги с EV (по убыванию),
+    пишет extra_lines."""
     from . import vbank
     from .value import remove_margin_shin
     if sport not in MARKETS or not event_id:
         return []
+    now = now or datetime.now(timezone.utc)
     premium = _premium_leg(v)
-    if sport == "basketball" and not premium:
-        return []                     # NBA: только премиум (экономия кредитов)
+    fixed = _fixed_run(now)
+    if sport == "basketball" and not premium and not fixed:
+        return []                     # NBA вне фикса: только премиум (экономия кредитов)
     markets = MARKETS[sport]
-    if sport == "hockey" and not premium:
-        markets = ("team_totals_p1", "team_totals_p2")   # периодные ИТБ — все матчи NHL
+    if not premium:
+        if sport == "hockey":
+            # периодные ИТБ — все матчи NHL; тотал/фора p1 — только в фикс 21:00
+            markets = ("team_totals_p1", "team_totals_p2", "totals_p1", "spreads_p1") \
+                if fixed else ("team_totals_p1", "team_totals_p2")
+        else:
+            markets = ("totals_h1", "spreads_h1")   # фикс 21:00, все матчи NBA
     db = db if db is not None else vbank.connect()
     db.executescript(SCHEMA)
     cols = {r[1] for r in db.execute("PRAGMA table_info(extra_lines)")}
@@ -148,7 +174,6 @@ def collect(v, sport: str, provider, event_id: str, db=None,
         if col not in cols:
             db.execute(f"ALTER TABLE extra_lines ADD COLUMN {col} TEXT")
     db.commit()
-    now = now or datetime.now(timezone.utc)
     stamp = now.isoformat(timespec="seconds")
     g = v.game
     ru_odds = getattr(v, "ru_odds", None) or {}

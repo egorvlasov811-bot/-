@@ -168,3 +168,29 @@ def test_period_legs_join_by_names_not_hash(tmp_path, monkeypatch):
     db.commit()
     assert [p for p in pp.collect_picks(db, now=NOW)
             if p["source"] == "rolling"] == []
+
+
+def test_nba_period_market_legs(tmp_path):
+    """NBA периодные ноги из extra_lines: p = Shin (рынок), без де-байаса;
+    только p ≥ 68% И EV ≥ +1%; source='market', пометка «(рынок)»."""
+    db, path = _db(tmp_path)
+    _seed(db)
+    start = (NOW + timedelta(hours=5)).isoformat()
+    ins = ("INSERT INTO extra_lines (sport, game_id, taken_at, market, side, point, "
+           "fair, ru, ev, home, away, start) VALUES ('basketball', 'hN', ?, ?, ?, ?, "
+           "?, ?, ?, 'Бостон', 'Майами', ?)")
+    db.execute(ins, (NOW.isoformat(), "totals_h1", "over", "109.5", .72, 1.5, .08, start))
+    db.execute(ins, (NOW.isoformat(), "spreads_h1", "home", "-3.5", .60, 1.9, .14, start))
+    db.execute(ins, (NOW.isoformat(), "totals_h1", "under", "109.5", .75, 1.30, -.025, start))
+    db.commit()
+    picks = pp.collect_picks(db, sport="nba", now=NOW)
+    mkt = [p for p in picks if p["source"] == "market"]
+    assert len(mkt) == 1                     # p<68% и EV<+1% отсечены
+    leg = mkt[0]
+    assert leg["market"] == "totals_h1" and leg["label"].endswith("(рынок)")
+    assert leg["prob"] == leg["prob_adj"] == 0.72      # де-байас не применяется
+    assert abs(leg["ev"] - (0.72 * 1.5 - 1)) < 1e-9 and leg["is_value"]
+    assert "рынок Shin, без де-байаса" in pp.render(picks)
+    # бот/дашборд без спорт-фильтра видят оба вида
+    allp = pp.collect_picks(db, now=NOW)
+    assert {p["sport"] for p in allp} == {"nhl", "nba"}

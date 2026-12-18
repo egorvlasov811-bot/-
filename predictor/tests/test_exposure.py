@@ -10,11 +10,12 @@ NOW = datetime(2026, 12, 17, 12, 0, tzinfo=timezone.utc)
 DAY = NOW.date().isoformat()
 
 
-def _bets(db, n, sport="NBA", market="team", side="home_over", stake=0.01):
+def _bets(db, n, sport="NBA", market="team", side="home_over", stake=0.01,
+          day=DAY, now=NOW):
     for i in range(n):
-        rb.add_bet(db, date=DAY, sport=sport, match=f"H{i} vs A{i}", market=market,
+        rb.add_bet(db, date=day, sport=sport, match=f"H{i} vs A{i}", market=market,
                    side=side, point="110.5", stake_pct=stake, odds=1.7,
-                   fair_prob=0.6, actual_result="open", now=NOW)
+                   fair_prob=0.6, actual_result="open", now=now)
 
 
 def test_effective_formula():
@@ -87,12 +88,16 @@ def test_vbank_source(tmp_path):
 def test_cli_and_dashboard_payload(tmp_path, capsys):
     path = str(tmp_path / "c.db")
     db = rb.connect(path)
-    _bets(db, 10)
+    # dashboard.collect считает экспозицию за РЕАЛЬНЫЙ сегодня (МСК) —
+    # сеем от него, иначе тест ломается при смене даты (rollover)
+    real = datetime.now(timezone.utc)
+    day = real.astimezone(ex.MSK).date().isoformat()
+    _bets(db, 10, day=day, now=real)
     db.close()
-    rc = cli.main(["exposure", "--date", DAY, "--db", path])
+    rc = cli.main(["exposure", "--date", day, "--db", path])
     out = capsys.readouterr().out
     assert rc == 0 and "ЭКСПОЗИЦИЯ ДНЯ" in out and "ПРЕВЫШЕН" in out
-    rc = cli.main(["exposure", "--date", DAY, "--json", "--db", path])
+    rc = cli.main(["exposure", "--date", day, "--json", "--db", path])
     rep = json.loads(capsys.readouterr().out)
     assert rc == 0 and rep["n"] == 10 and rep["exceeded"]
     d = dashboard.collect(path)

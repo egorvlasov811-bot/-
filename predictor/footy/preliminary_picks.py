@@ -3,7 +3,9 @@
 Источник вероятности — модель сервисов (hockey_service/basketball_service),
 сохранённая в снимках журнала: nhl_picks.model / nba_picks.model (запись при
 snapshot-all/journal run). Периодные ноги NHL дополнительно оцениваются
-rolling-слоем (rolling_form.leg_estimate) по extra_lines. Только чтение БД —
+rolling-слоем (rolling_form.leg_estimate) по extra_lines; периодные ноги
+NBA — по честной линии Shin из extra_lines (source='market', без де-байаса,
+только p≥68% и EV≥+1%). Только чтение БД —
 0 запросов к API (ни платных, ни бесплатных): дашборд/бот не дёргают сеть.
 
 Порог 0.68 — ДО де-байаса верхнего бакета (≥80% → −3 п.п.); в карточке
@@ -233,6 +235,8 @@ def collect_picks(db, sport: Optional[str] = None, min_prob: float = MIN_PROB,
                             "is_value": ev >= BOT_MIN_EV, "source": "journal"})
             if sp == "nhl":
                 out += _rolling_legs(db, snap, min_prob, vb, base, now)
+            elif sp == "nba":
+                out += _market_period_legs(db, snap, min_prob, base, now)
     if value_only:
         out = [p for p in out if p["is_value"]]
     out.sort(key=lambda r: -r["ev"])
@@ -279,6 +283,42 @@ def _rolling_legs(db, snap: dict, min_prob: float, vb, base: dict,
                     "fair": r["fair"], "ev": ev,
                     "is_value": ev >= BOT_MIN_EV,
                     "source": "rolling", "rolling": est})
+    return out
+
+
+def _market_period_legs(db, snap: dict, min_prob: float, base: dict,
+                        now: datetime) -> List[dict]:
+    """Периодные ноги NBA из extra_lines: p = честная линия Shin (рынок,
+    не модель) — де-байас не применяется (калибровка построена на модельных
+    p). Порог p ≥ min_prob и EV ≥ +1%: без перевеса нога не показывается."""
+    from . import extra_markets as em
+    try:
+        rows = db.execute(
+            "SELECT * FROM extra_lines WHERE sport='basketball' AND home=? AND away=? "
+            "AND ru IS NOT NULL AND fair IS NOT NULL AND taken_at <= ? "
+            "ORDER BY taken_at DESC",
+            (snap["home"], snap["away"], now.isoformat())).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    seen, out = set(), []
+    for r in rows:
+        k = (r["market"], r["side"], r["point"])
+        if k in seen:
+            continue
+        seen.add(k)
+        p = r["fair"]
+        if p < min_prob:
+            continue
+        ev = p * r["ru"] - 1
+        if ev < BOT_MIN_EV:
+            continue
+        out.append({**base,
+                    "label": em._label(r["market"], r["side"], r["point"],
+                                       snap["home"], snap["away"]) + " (рынок)",
+                    "market": r["market"], "side": r["side"], "point": r["point"],
+                    "prob": p, "prob_adj": p, "price": r["ru"],
+                    "fair": r["fair"], "ev": ev,
+                    "is_value": True, "source": "market"})
     return out
 
 
@@ -337,10 +377,13 @@ def render(picks: List[dict], min_ev: Optional[float] = None) -> str:
     for p in rows:
         icon = "🏒" if p["sport"] == "nhl" else "🏀"
         ko = _dt(p["start"]).astimezone(MSK).strftime("%d.%m %H:%M")
+        prob_line = (f"Вероятность: {p['prob'] * 100:.0f}% (рынок Shin, без де-байаса)"
+                     if p.get("source") == "market" else
+                     f"Вероятность: {p['prob'] * 100:.0f}% → {p['prob_adj'] * 100:.0f}% "
+                     f"(де-байас)")
         lines += ["", f"{icon} {p['home']} — {p['away']}, {ko} МСК",
                   p["label"],
-                  f"Вероятность: {p['prob'] * 100:.0f}% → {p['prob_adj'] * 100:.0f}% "
-                  f"(де-байас) | EV {p['ev'] * 100:+.1f}% | кэф {p['price']:.2f}",
+                  f"{prob_line} | EV {p['ev'] * 100:+.1f}% | кэф {p['price']:.2f}",
                   (f"💎 валуй EV {p['ev'] * 100:+.1f}%" if p["is_value"] else
                    "только вероятная (" + ("EV≤0" if p["ev"] <= 0 else "EV<+1%")
                    + ") — не для банка"),

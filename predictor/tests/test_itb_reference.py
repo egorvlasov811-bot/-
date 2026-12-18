@@ -1,9 +1,9 @@
-"""Справка «ИТБ обеих команд»: EV = p_model*price-1, бейджи (💎/⚠️/◽),
-периодные ИТБ из extra_lines, обратная совместимость «цена не установлена».
-Офлайн: только чтение БД (гард conftest)."""
+"""Справка «Периодные рынки (тотал/ИТБ/фора)»: EV = p*price-1, бейджи
+(💎/⚠️/◽) только на модельных линиях, три блока NHL/NBA, обратная
+совместимость «цена не установлена». Офлайн: только чтение БД (гард conftest)."""
 from datetime import datetime, timedelta, timezone
 
-from footy import hockey_journal as hj, itb_reference as ir
+from footy import basketball_journal as bj, hockey_journal as hj, itb_reference as ir
 
 NOW = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
 HOME, AWAY = "New Jersey Devils", "Toronto Maple Leafs"
@@ -55,15 +55,19 @@ def test_ev_badges_sort_and_period(tmp_path):
     assert [l["badge"] for l in m["lines"]] == ["value", "", "prob", "over", ""]
     assert m["lines"][1]["model"] is False           # рыночная строка без бейджа
     assert m["lines"][-1]["ev"] is None              # без цены EV не считается
-    assert len(m["period"]) == 1 and m["period"][0]["period"] == 1
+    assert len(m["period"]) == 1 and m["period"][0]["period"] == "1"
     assert m["period"][0]["model"] is False          # rolling-оценки нет → рынок
+    assert m["period_totals"] == [] and m["period_spreads"] == []
     text = ir.render(ms)
     assert "ИТБ 2.5 · основное время 64.6% · кэф 1.85 · EV +19.5% 💎" in text
     assert "⚠️" in text and "◽" in text
     assert "цена не установлена" in text
-    assert "1-й период ИТБ 0.5 (рынок) · 72.0% · кэф 1.40 · EV +0.8%" in text
+    assert (f"ИТБ {HOME} 0.5 (1-й период) (рынок) · 72.0% · кэф 1.40 · EV +0.8%"
+            in text)
     assert "ИТБ 4 · основное время (рынок) 37.0% · кэф 2.60" in text
     assert "📊 PDO:" in text and "🥅 Вратари:" in text
+    assert "📊 Тотал периода: нет данных" in text
+    assert "🎯 ИТБ команд:" in text and "⚖️ Фора периода: нет данных" in text
 
 
 def test_light_snapshot_falls_back_to_full(tmp_path):
@@ -104,12 +108,59 @@ def test_value_only_and_no_price_compat(tmp_path):
     assert ir.collect(db, now=NOW, value_only=True)[0]["game_id"] == 7
 
 
+def test_nba_three_blocks_and_market_lines(tmp_path):
+    """NBA: основной ИТБ (side='<команда>_over') + тотал/фора половины из
+    extra_lines — рынок Shin, без модельного бейджа; team_totals_h1 нет."""
+    db = bj.connect(str(tmp_path / "nba.db"))
+    home, away = "Boston Celtics", "Miami Heat"
+    start = (NOW + timedelta(hours=6)).isoformat()
+    db.execute("INSERT INTO nba_snapshots (id, taken_at, game_id, home, away, start, "
+               "m_home, f_home) VALUES (1, ?, 9, ?, ?, ?, .6, .55)",
+               (NOW.isoformat(), home, away, start))
+    db.execute("INSERT INTO nba_lines VALUES (1, 9, 'team', ?, '110.5', .7, NULL, 1.8)",
+               (f"{home}_over",))
+    db.execute("INSERT INTO nba_picks VALUES (1, 9, 'BOS ИТБ 110.5', 'team', ?, "
+               "'110.5', 1.8, .7, .72, .296, '')", (f"{home}_over",))
+    db.execute("INSERT INTO extra_lines (sport, game_id, taken_at, market, side, point, "
+               "fair, ru, ev, home, away, start) VALUES "
+               "('basketball', 'hashN', ?, 'totals_h1', 'over', '109.5', .55, 1.95, "
+               ".0725, ?, ?, ?)", (NOW.isoformat(), home, away, start))
+    db.execute("INSERT INTO extra_lines (sport, game_id, taken_at, market, side, point, "
+               "fair, ru, ev, home, away, start) VALUES "
+               "('basketball', 'hashN', ?, 'spreads_h1', 'home', '-3.5', .52, 1.9, "
+               "-.012, ?, ?, ?)", (NOW.isoformat(), home, away, start))
+    db.commit()
+    ms = ir.collect(db, sport="nba", now=NOW)
+    assert len(ms) == 1
+    m = ms[0]
+    assert m["sport"] == "nba"
+    assert m["lines"][0]["team"] == home and m["lines"][0]["badge"] == "value"
+    assert len(m["period_totals"]) == 1
+    tot = m["period_totals"][0]
+    assert tot["label"] == "ТБ 109.5 (1-я половина)" and tot["model"] is False
+    assert tot["badge"] == "" and abs(tot["ev"] - (0.55 * 1.95 - 1)) < 1e-9
+    assert len(m["period_spreads"]) == 1
+    assert m["period_spreads"][0]["label"] == f"Фора {home} -3.5 (1-я половина)"
+    assert m["period"] == []                    # team_totals_h1 Pinnacle не отдаёт
+    text = ir.render(ms)
+    assert "🏀" in text and "📊 Тотал периода:" in text and "⚖️ Фора периода:" in text
+    assert "ТБ 109.5 (1-я половина) (рынок)" in text
+    # all = NHL + NBA; value_only скрывает рыночные строки
+    both = ir.collect(db, sport="all", now=NOW)
+    assert {m["sport"] for m in both} == {"nba"}     # NHL-снимков в этой базе нет
+    vo = ir.collect(db, sport="nba", now=NOW, value_only=True)
+    assert vo[0]["period_totals"] == [] and vo[0]["period_spreads"] == []
+    assert len(vo[0]["lines"]) == 1
+
+
 def test_dashboard_and_cli_wiring(tmp_path):
     from pathlib import Path
     root = Path(__file__).resolve().parents[1]
     html = (root / "footy" / "static" / "dashboard.html").read_text(encoding="utf-8")
     assert 'id="itbref"' in html and "/api/itb-reference" in html
     assert ".badge.value" in html and ".badge.over" in html
+    assert "Периодные рынки (тотал/ИТБ/фора)" in html
+    assert "📊 Тотал периода" in html and "⚖️ Фора периода" in html
     web = (root / "footy" / "web.py").read_text(encoding="utf-8")
     assert 'url.path == "/api/itb-reference"' in web
     cli = (root / "footy" / "cli.py").read_text(encoding="utf-8")

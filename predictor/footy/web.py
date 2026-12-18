@@ -102,7 +102,7 @@ def make_handler(service: FootyService):
                     from . import itb_reference as ir
                     self._json({"matches": ir.collect(
                         ir.pp.connect(q.get("db") or None),
-                        sport=q.get("sport") or "nhl",
+                        sport=q.get("sport") or "all",
                         value_only=q.get("value_only") == "1")})
                 elif url.path == "/api/refresh-line":
                     # лёгкое ручное обновление (кнопка на дашборде): 12 ч,

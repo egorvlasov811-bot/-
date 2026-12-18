@@ -133,9 +133,9 @@
 <div id="prelim"></div>
 </details>
 
-<!-- ===================== СПРАВКА ИТБ ОБЕИХ КОМАНД ===================== -->
+<!-- ===================== ПЕРИОДНЫЕ РЫНКИ (ТОТАЛ/ИТБ/ФОРА) ===================== -->
 <details class="zone">
-<summary><h2>📋 ИТБ обеих команд <span class="desc">справка: модельные p + цены Пари/Фонбет, EV = p·кэф−1, фичи и периодные ИТБ из extra_lines; сортировка по EV; не сигнал к ставке</span></h2></summary>
+<summary><h2>📋 Периодные рынки (тотал/ИТБ/фора) <span class="desc">справка NHL/NBA: 📊 тотал периода, 🎯 ИТБ команд, ⚖️ фора периода; модельные p + цены Пари/Фонбет, EV = p·кэф−1; тоталы/форы периодов — рынок Shin из extra_lines; не сигнал к ставке</span></h2></summary>
 <p style="margin:6px 0">
 <button id="itbref-value" onclick="toggleItbValue()" title="оставить только линии с EV ≥ +1%">💎 только валуи (EV≥+1%): ВЫКЛ</button>
 <button onclick="fetchItbRef()">🔄 Обновить</button>
@@ -737,11 +737,16 @@ function renderPrelim() {
     const ko = new Date(p.start).toLocaleString("ru-RU", MSK);
     const gd = p.features.goalie_disagree || {};
     const ig = p.features.injury_gate || {};
-    return `<div class="sel"><div class="sel-top"><span class="lg">${icon} ${p.sport.toUpperCase()} · ${p.source === "rolling" ? "rolling-оценка" : "модель снимка"}</span><span>${ko} МСК</span></div>
+    const src = p.source === "rolling" ? "rolling-оценка"
+      : p.source === "market" ? "рынок Shin (период)" : "модель снимка";
+    const prob = p.source === "market"
+      ? `${(p.prob * 100).toFixed(0)}% (рынок Shin, без де-байаса)`
+      : `${(p.prob * 100).toFixed(0)}% → ${(p.prob_adj * 100).toFixed(0)}% (де-байас)`;
+    return `<div class="sel"><div class="sel-top"><span class="lg">${icon} ${p.sport.toUpperCase()} · ${src}</span><span>${ko} МСК</span></div>
       <div class="sel-body"><div>
         <div class="sel-match">${p.home} — ${p.away}</div>
         <div class="sel-bet">▸ ${p.label}</div>
-        <div class="prob">${(p.prob * 100).toFixed(0)}% → ${(p.prob_adj * 100).toFixed(0)}% (де-байас) · <span class="${cls(p.ev)}">EV ${(p.ev * 100).toFixed(1)}%</span></div>
+        <div class="prob">${prob} · <span class="${cls(p.ev)}">EV ${(p.ev * 100).toFixed(1)}%</span></div>
         ${p.is_value ? `<span class="badge prem">💎 валуй EV ${(p.ev * 100).toFixed(1)}%</span>` : `<span class="badge shadow">только вероятная (${p.ev <= 0 ? "EV≤0" : "EV<+1%"}) — не для банка</span>`}
         ${gd.home || gd.away ? `<span class="badge">${(gd.home || gd.away).startsWith("⚠️") ? "⚠️ вратарь: аномалия — проверь вызов/трейд/травму" : "⏳ вратарь: прогноз DF — подтвердится за 1–2 ч до матча"}</span>` : ""}
         ${["home", "away"].filter(s => ig[s]).map(s => ig[s].kind === "out" ? `<span class="badge">⛔ травма звезды — не для банка</span>` : `<span class="badge">⚠️ звезда под вопросом</span>`).join("")}
@@ -767,13 +772,18 @@ const ITB_BADGE = {value: ["value", "💎 валуй"], over: ["over", "⚠️ �
                    prob: ["shadow", "только вероятная"], "": null};
 function itbLine(l) {
   const b = ITB_BADGE[l.badge];
-  const head = l.period
-    ? `${l.period}-й период ИТБ ${l.point}` + (l.model ? "" : " (рынок)") + " ·"
+  const head = l.label
+    ? l.label + (l.model ? "" : " (рынок)")
     : `ИТБ ${l.point} · основное время` + (l.model === false ? " (рынок)" : "");
   const tail = l.price == null ? "цена не установлена"
     : `кэф ${l.price.toFixed(2)} · EV ${(l.ev * 100).toFixed(1)}%`;
   const badge = b ? ` <span class="badge ${b[0]}">${b[1]}${l.badge === "value" ? " EV+" + (l.ev * 100).toFixed(1) + "%" : ""}</span>` : "";
-  return `<div class="muted" style="margin:2px 0 2px 10px">${head} ${(l.prob * 100).toFixed(1)}% · ${tail}${badge}</div>`;
+  return `<div class="muted" style="margin:2px 0 2px 10px">${head} · ${(l.prob * 100).toFixed(1)}% · ${tail}${badge}</div>`;
+}
+function itbBlock(ls, title, empty) {
+  return ls && ls.length
+    ? `<div style="margin:4px 0 0 6px"><b>${title}</b></div>` + ls.map(itbLine).join("")
+    : `<div class="muted" style="margin:4px 0 0 6px">${title}: ${empty}</div>`;
 }
 async function fetchItbRef() {
   const el = document.getElementById("itbref");
@@ -784,28 +794,31 @@ async function fetchItbRef() {
     document.getElementById("itbref-status").textContent =
       `матчей: ${ms.length} · обновлено ${new Date().toLocaleTimeString("ru-RU")}`;
     if (!ms.length) {
-      el.innerHTML = "<span class='muted'>будущих матчей NHL в снимках нет</span>";
+      el.innerHTML = "<span class='muted'>будущих матчей NHL/NBA в снимках нет</span>";
       return;
     }
-    const keep = ["🏥 Травмы", "🥅 Вратари", "📈 GSAx", "🔄 B2B", "📊 PDO"];
+    const keepNhl = ["🏥 Травмы", "🥅 Вратари", "📈 GSAx", "🔄 B2B", "📊 PDO"];
     el.innerHTML = ms.map(m => {
       const f = m.features;
+      const nhl = (m.sport || "nhl") === "nhl";
       const stars = [...f.injuries.home, ...f.injuries.away]
         .filter(i => i.star && (i.status === "out" || i.status === "ir"))
         .map(i => `${i.player} (${i.status})`).join(", ") || "—";
+      const keep = nhl ? keepNhl : ["🔄 B2B"];
       const feats = prelimFactors(f).filter(([k]) => keep.some(x => k.startsWith(x)))
         .map(([k, v]) => `<div class="muted">${k}: ${v}</div>`).join("");
       const teamBlock = t => {
         const tl = m.lines.filter(l => l.team === t);
-        return tl.length ? `<div style="margin:4px 0 0 6px"><b>${t}</b></div>` + tl.map(itbLine).join("") : "";
+        return tl.length ? `<div style="margin:4px 0 0 8px"><b>${t}</b></div>` + tl.map(itbLine).join("") : "";
       };
-      const per = m.period.length
-        ? `<div style="margin:4px 0 0 6px"><b>📊 Периодные ИТБ</b></div>` + m.period.map(itbLine).join("")
-        : `<div class="muted" style="margin:4px 0 0 6px">📊 Периодные ИТБ: нет данных (extra_lines пуст)</div>`;
-      return `<div class="card" style="margin:8px 0"><b>🏒 ${m.home} — ${m.away}</b>
+      const itb = teamBlock(m.home) + teamBlock(m.away) + (m.period || []).map(itbLine).join("");
+      return `<div class="card" style="margin:8px 0"><b>${nhl ? "🏒" : "🏀"} ${m.home} — ${m.away}</b>
         <span class="muted">${new Date(m.start).toLocaleString("ru-RU", MSK)}</span>
-        <div class="muted">🏥 Травмы звёзд: ${stars}</div>${feats}
-        ${teamBlock(m.home)}${teamBlock(m.away)}${per}</div>`;
+        ${nhl ? `<div class="muted">🏥 Травмы звёзд: ${stars}</div>` : ""}${feats}
+        ${itbBlock(m.period_totals, "📊 Тотал периода", "нет данных (extra_lines пуст)")}
+        <div style="margin:4px 0 0 6px"><b>🎯 ИТБ команд</b></div>
+        ${itb || `<div class="muted" style="margin:2px 0 2px 10px">нет данных</div>`}
+        ${itbBlock(m.period_spreads, "⚖️ Фора периода", "нет данных (extra_lines пуст)")}</div>`;
     }).join("");
   } catch (e) {
     el.innerHTML = `<span class="err">${e}</span>`;
