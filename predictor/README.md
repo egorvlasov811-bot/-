@@ -970,7 +970,11 @@ CLI `python -m footy preliminary [--sport nhl|nba] [--min-prob 0.68]
   (MoneyPuck) пишутся при снимке (`hockey_journal.snapshot_all`) из бесплатных
   сводок NHL Stats REST (дисковый кэш `hist/nhl`) и MoneyPuck; кредиты The Odds
   API не тратятся. **Отображение, не расчёт, до валидации CLV**: в
-  `hockey_service.analyze()`/`value.py`/EV/стейк не попадают. Перелёт
+  `hockey_service.analyze()`/`value.py`/EV/стейк не попадают.
+  **⚠️ бейдж PDO-перегретости — предупреждение, не фильтр. Отсев по PDO
+  запрещён до валидации на 10+ ставках с CLV-разрезом.** Инвариант закреплён
+  тестами `test_pdo_badge_is_display_only` / `test_pdo_overheated_never_filters`.
+  Перелёт
   `travel_km` — haversine между городом предыдущего сыгранного матча и городом
   текущего по статической офлайн-таблице `team_form.CITY_COORDS` (координат в
   проекте не было — добавлены публичные константы центров городов; геокодинг-API

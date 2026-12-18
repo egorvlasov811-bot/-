@@ -199,6 +199,46 @@ def test_pdo_overheat_flag_display_only(tmp_path):
     assert "pdo_overheated" in html and "PDO перегрет" in html and ".badge.warn" in html
 
 
+def test_pdo_badge_is_display_only(tmp_path):
+    """Инвариант: перегретая (1.09) и нормальная (1.00) PDO-нога идентичны по
+    ev/prob/prob_adj/is_value; отличается только флаг pdo_overheated."""
+    from footy import team_form
+    db, path = _db(tmp_path)
+    db.executescript(team_form.SCHEMA)
+    _seed(db)
+    fields = ("ev", "prob", "prob_adj", "is_value")
+
+    def snapshot(val):
+        db.execute("DELETE FROM nhl_team_form")
+        if val is not None:
+            db.execute("INSERT INTO nhl_team_form (team, taken_at, last10_pdo) "
+                       "VALUES ('Колорадо', ?, ?)", (NOW.isoformat(), val))
+        db.commit()
+        p = next(p for p in pp.collect_picks(db, now=NOW) if p["home"] == "Колорадо")
+        return {k: p[k] for k in fields}, p["pdo_overheated"]["home"]
+
+    hot, hot_flag = snapshot(1.09)
+    norm, norm_flag = snapshot(1.00)
+    assert hot == norm                      # расчёт не двигается от PDO
+    assert hot_flag is True and norm_flag is False
+
+
+def test_pdo_overheated_never_filters(tmp_path):
+    """Нога с EV ≥ BOT_MIN_EV и перегретой PDO остаётся валуем и в списке
+    value_only: бейдж не отсекает (отсев по PDO запрещён)."""
+    from footy import team_form
+    db, path = _db(tmp_path)
+    db.executescript(team_form.SCHEMA)
+    _seed(db)
+    db.execute("INSERT INTO nhl_team_form (team, taken_at, last10_pdo) "
+               "VALUES ('Колорадо', ?, 1.09)", (NOW.isoformat(),))
+    db.commit()
+    vo = pp.collect_picks(db, now=NOW, value_only=True)
+    col = next(p for p in vo if p["home"] == "Колорадо")
+    assert col["pdo_overheated"]["home"] is True
+    assert col["is_value"] is True and col["ev"] >= pp.BOT_MIN_EV
+
+
 def test_dashboard_section_and_endpoint_wiring(tmp_path):
     from footy import web
     html = open(web.DASHBOARD, encoding="utf-8").read()

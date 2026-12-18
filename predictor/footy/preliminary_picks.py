@@ -191,7 +191,9 @@ def _features(db, sport: str, s_t: str, snap: dict, now: datetime) -> dict:
         "b2b": {"home": _b2b(db, s_t, home, start),
                 "away": _b2b(db, s_t, away, start)},
         "pdo": pair({"season": "pdo", "last10": "last10_pdo"}),
-        # предупреждение о перегретости/переохлаждении PDO — только отображение
+        # pdo_overheated — display-only shadow-фича. НИКОГДА не использовать
+        # в условиях отбора/гейтах (is_value/overconfidence/continue). Решение
+        # о ставке — за человеком. См. README «shadow-фичи».
         "pdo_overheated": {"home": overheat(fh), "away": overheat(fa)},
         "pdo_last10": {"home": (fh or {}).get("last10_pdo"),
                        "away": (fa or {}).get("last10_pdo")},
