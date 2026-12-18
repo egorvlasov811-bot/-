@@ -15,7 +15,7 @@ NOW = datetime(2026, 10, 23, 12, tzinfo=timezone.utc)
 
 
 def test_single_and_express_choice(tmp_path):
-    """«Песок»: фильтр EV ≥6% / edge ≥3 п.п. / шанс ≥60% — каждый прошедший
+    """«Песок»: фильтр EV ≥3% / edge ≥3 п.п. / шанс ≥60% — каждый прошедший
     матч получает одинар (экспресс остаётся запасным путём при малом банке)."""
     db = vbank.connect(str(tmp_path / "b.db"))
     _cand(db, "A", "ТБ (2.5)", 0.65, 1.75)     # +13.75% — одинар
@@ -24,7 +24,7 @@ def test_single_and_express_choice(tmp_path):
     _cand(db, "E", "1X", 0.75, 1.45)           # +8.75% — одинар
     _cand(db, "F", "ТБ (1.5)", 0.85, 1.30)     # +10.5% — одинар
     _cand(db, "G", "П2", 0.55, 2.20)           # шанс <60% — не берём
-    _cand(db, "K", "12", 0.80, 1.32)           # edge <3 п.п. — не берём
+    _cand(db, "K", "12", 0.80, 1.28)           # EV +2.4% < 3% — не берём
     assert vbank.decide(db, NOW) == 5          # 5 одинаров
     cs = db.execute("SELECT note, stake, price FROM coupons WHERE source='bank'").fetchall()
     kinds = sorted(c["note"] for c in cs)
@@ -247,7 +247,7 @@ def test_premium_no_stop_after_two_losses(tmp_path):
 
 
 def _sgcands(db, home, away, legs, sport="hockey", day="2026-12-16"):
-    """Кандидаты одного матча с EV < 6% (не проходят «Песок»-одинар → rest)."""
+    """Кандидаты одного матча с EV < 3% (не проходят «Песок»-одинар → rest)."""
     import json as j
     for bet, padj, price in legs:
         db.execute("INSERT INTO vbank_cands (day, kickoff, competition, home, away, bet, grp, "
@@ -282,9 +282,10 @@ def test_same_game_nba_forbidden(tmp_path):
     """НБА: joint-модели нет — same-game комбо запрещено даже при плюсовом
     наивном EV (ноги по отдельности «Песок» не проходят)."""
     db = vbank.connect(str(tmp_path / "nba.db"))
-    _sgcands(db, "H", "A", [("П1", 0.65, 1.615), ("ТБ 200.5", 0.65, 1.615)],
+    _sgcands(db, "H", "A", [("П1", 0.65, 1.58), ("ТБ 200.5", 0.65, 1.58)],
              sport="basketball")
-    # наивный EV = (1.04975)^2 − 1 ≈ +10.2% ≥ 6%, но перемножать нельзя
+    # наивный EV = (1.027)^2 − 1 ≈ +5.5% ≥ 3%, но перемножать нельзя;
+    # ноги по отдельности +2.7% < 3% — одинаров нет
     assert vbank.decide(db, SG_NOW) == 0
     assert db.execute("SELECT COUNT(*) FROM coupons").fetchone()[0] == 0
 
@@ -293,8 +294,8 @@ def test_decide_groups_by_match_not_day(tmp_path):
     """Группировка по матчу: без joint same-game запрещён; с joint — по
     двойнику на матч (ноги одного матча), а не кросс-матч смесь."""
     db = vbank.connect(str(tmp_path / "cm.db"))
-    _sgcands(db, "H1", "A1", [("П1", 0.65, 1.615), ("ТБ 5.5", 0.64, 1.60)])
-    _sgcands(db, "H2", "A2", [("П1", 0.66, 1.60), ("ТБ 5.5", 0.60, 1.70)])
+    _sgcands(db, "H1", "A1", [("П1", 0.65, 1.58), ("ТБ 5.5", 0.64, 1.58)])
+    _sgcands(db, "H2", "A2", [("П1", 0.66, 1.55), ("ТБ 5.5", 0.60, 1.68)])
     assert vbank.decide(db, SG_NOW) == 0               # без joint same-game запрещён
     vbank._store_joint(db, "2026-12-16", "H1", "A1", "П1", "ТБ 5.5", 0.45)
     vbank._store_joint(db, "2026-12-16", "H2", "A2", "П1", "ТБ 5.5", 0.44)
