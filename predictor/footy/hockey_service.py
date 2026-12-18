@@ -459,6 +459,10 @@ class HockeyService:
                                        need=min_price(b.prob), price=b.ru,
                                        book=getattr(b, "ru_book", "") or "pari",
                                        status="PLAY" if conf.startswith("можно") else "VALUE")
+                # commit+close обязательно: открытый write-коннект держит
+                # WAL-lock и валит collect/lab/vbank («database is locked»)
+                db.commit()
+                db.close()
         except Exception as e:
             print(f"nhl picks: {e}")
         try:   # лаборатория песочницы: все рынки осн. времени по цене Пари
@@ -470,7 +474,9 @@ class HockeyService:
         if not self.light:
             try:   # доп. рынки Pinnacle: ИТБ p1/p2 — все матчи, остальные — премиум
                 from . import extra_markets
-                v.extra = extra_markets.collect(v, "hockey", self.odds_provider, _event_id)
+                v.extra = extra_markets.collect(v, "hockey", self.odds_provider,
+                                                _event_id,
+                                                full=getattr(self, "extra_full", False))
             except Exception as e:
                 print(f"extra markets: {e}")
         try:   # виртуальный банк (доп. рынки берёт из extra_lines — после collect)

@@ -112,7 +112,7 @@ def test_premium_board_three_columns(tmp_path):
     assert 'hockey: "🏒"' in html and 'basketball: "🏀"' in html and 'football: "⚽"' in html
     assert '<b class="nowrap">${sportIcon(w.sport)} ${w.home}' in html
     anti = "\n".join(b["anti"])
-    assert "вне коридора 80–90%" in anti
+    assert "вне коридора 75–90%" in anti   # порог премиума 75% с 18.12
     assert "цена 1.10" in anti and "для spread" in anti
     assert "вратари не подтверждены" in anti
     assert "стоп-команда Washington Wizards" in anti

@@ -420,7 +420,9 @@ class BasketballService:
         if not self.light:
             try:   # доп. рынки Pinnacle (ИТБ/половины/четверти) — для премиум-кандидатов
                 from . import extra_markets
-                v.extra = extra_markets.collect(v, "basketball", self.odds_provider, _event_id)
+                v.extra = extra_markets.collect(v, "basketball", self.odds_provider,
+                                                _event_id,
+                                                full=getattr(self, "extra_full", False))
             except Exception as e:
                 print(f"extra markets: {e}")
         try:   # виртуальный банк (доп. рынки берёт из extra_lines — после collect)

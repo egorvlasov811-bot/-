@@ -209,7 +209,7 @@ def _selections(db, rules=()) -> List[dict]:
 def _premium_board(db, rules=()) -> dict:
     """Три колонки дашборда: премиум-кандидат, превью ближайших окон, антилист.
     Только отображение: зеркалит фильтры premium_decide по vbank_cands
-    (padj ≥ 80%, цена не ниже честного порога, вратари подтверждены),
+    (padj ≥ 75%, цена не ниже честного порога, вратари подтверждены),
     ничего не ставит и не меняет контуры. rules — бейдж/гейт reliability."""
     import json
     from datetime import datetime, timedelta, timezone
@@ -355,7 +355,7 @@ def _premium_board(db, rules=()) -> dict:
 
 
 def _premium(db_path) -> dict:
-    """Премиум-контур: отдельный счёт, ноги от 80%, флэт 1% — «самое проходимое»."""
+    """Премиум-контур: отдельный счёт, ноги от 75%, флэт 1% — «самое проходимое»."""
     from . import vbank
     db = vbank.connect(db_path)
     st = vbank.premium_state(db)

@@ -442,12 +442,14 @@ def cmd_snapshot_all(args: argparse.Namespace) -> int:
         from .hockey_service import HockeyService
         svc = HockeyService()
         svc.odds_provider = fs.odds_provider
+        svc.extra_full = args.extra_full
         counts["nhl"] = hj.snapshot_all(svc, hj.connect(args.db), hours=args.window)
     if "nba" in sports:
         from . import basketball_journal as bj
         from .basketball_service import BasketballService
         svc = BasketballService()
         svc.odds_provider = fs.odds_provider
+        svc.extra_full = args.extra_full
         counts["nba"] = bj.snapshot_all(svc, bj.connect(args.db), hours=args.window)
     if "khl" in sports:
         from . import hockey_journal as hj
@@ -1586,6 +1588,10 @@ def build_parser() -> argparse.ArgumentParser:
                     help="all | nhl | nba | khl | football; можно список: nhl,nba")
     sp.add_argument("--window", type=float, default=36.0,
                     help="снимать матчи, начинающиеся в ближайшие N часов")
+    sp.add_argument("--extra-full", action="store_true",
+                    help="ручной override: полное периодное покрытие (тотал/фора "
+                         "p1 NHL, h1 NBA) для всех матчей, как в фикс 21:00 МСК; "
+                         "тратит ~4 кредита/матч NHL и ~2/матч NBA")
     sp.add_argument("--db", default=None)
     sp.set_defaults(func=cmd_snapshot_all)
 

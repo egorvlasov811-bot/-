@@ -390,6 +390,30 @@ def test_key_mapping_collect_to_extra_lines_regression(tmp_path):
         assert fair is not None and 0 < fair < 1
 
 
+def test_manual_full_override_writes_totals_spreads(tmp_path):
+    """Ручной override full=True вне фикс-часа: totals_p1/spreads_p1 пишутся
+    в extra_lines (sport='hockey'), EV = Shin·цена−1; без full — только ИТБ."""
+    db = sqlite3.connect(str(tmp_path / "ov.db"))
+    db.row_factory = sqlite3.Row
+    v = _view(prob=0.60, ru=1.9)
+    v.ru_odds = {"pari": {"pteam": {"1": {"team1": {"0.5": {"over": 1.72}}}},
+                          "periods": {"1": {"1.5": {"over": 1.95}}},
+                          "pspreads": {"1": {"home": {"-0.5": 1.95}}}}}
+    prov = _FixedProvider()
+    legs = em.collect(v, "hockey", prov, "evOV", db=db, now=NON_FIXED, full=True)
+    mk = {l["market"] for l in legs}
+    assert {"totals_p1", "spreads_p1", "team_totals_p1", "team_totals_p2"} <= mk
+    tot = next(l for l in legs if l["market"] == "totals_p1" and l["side"] == "over")
+    assert abs(tot["ev"] - (tot["fair"] * 1.95 - 1)) < 1e-3
+    n = db.execute("SELECT COUNT(*) FROM extra_lines WHERE sport='hockey' AND "
+                   "market IN ('totals_p1','spreads_p1')").fetchone()[0]
+    assert n == 4
+    # без override вне фикса — прежнее поведение (только ИТБ p1/p2)
+    prov2 = _FixedProvider()
+    em.collect(v, "hockey", prov2, "evOV2", db=db, now=NON_FIXED)
+    assert prov2.calls == ["team_totals_p1", "team_totals_p2"]
+
+
 def test_football_first_half_parse_keys():
     """Футбол: ключи The Odds API — totals_h1/spreads_h1/team_totals_h1
     (first_half_* не существует, 422); _collect кладёт их в h1-структуры."""

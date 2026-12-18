@@ -178,18 +178,18 @@ def _ru_price(ru_odds: dict, market: str, side: str, point: str) -> Optional[flo
 
 
 def collect(v, sport: str, provider, event_id: str, db=None,
-            now: Optional[datetime] = None) -> List[dict]:
+            now: Optional[datetime] = None, full: bool = False) -> List[dict]:
     """Дозапрос доп. рынков. NHL: ИТБ p1/p2 — все матчи всегда, тотал/фора p1 —
-    все матчи в фикс 21:00 МСК; NBA: тотал/фора h1 — все матчи в фикс;
-    остальные рынки — премиум-кандидаты. Возвращает ноги с EV (по убыванию),
-    пишет extra_lines."""
+    все матчи в фикс 21:00 МСК (или при full=True — ручной override);
+    NBA: тотал/фора h1 — все матчи в фикс/full; остальные рынки —
+    премиум-кандидаты. Возвращает ноги с EV (по убыванию), пишет extra_lines."""
     from . import vbank
     from .value import remove_margin_shin
     if sport not in MARKETS or not event_id:
         return []
     now = now or datetime.now(timezone.utc)
     premium = _premium_leg(v)
-    fixed = _fixed_run(now)
+    fixed = full or _fixed_run(now)   # full — ручной override (--extra-full)
     if sport == "football" and not premium:
         return []                     # футбол: только премиум-нога (~3 кредита/матч)
     if sport == "basketball" and not premium and not fixed:

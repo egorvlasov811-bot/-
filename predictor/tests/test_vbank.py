@@ -202,12 +202,12 @@ def _pcand(db, home, away, padj, price, sport="hockey", day="2026-12-16", conf=T
 
 
 def test_premium_picks_double_from_high_prob_legs(tmp_path):
-    """Премиум: ноги от 80% → двойник из двух лучших разных матчей, сумма ¼ Келли."""
+    """Премиум: ноги от 75% → двойник из двух лучших разных матчей, сумма ¼ Келли."""
     from footy import vbank
     db = vbank.connect(str(tmp_path / "v.db"))
     _pcand(db, "H1", "A1", 0.85, 1.25)
     _pcand(db, "H2", "A2", 0.82, 1.28)
-    _pcand(db, "H3", "A3", 0.60, 2.10)            # ниже 80% — не берём
+    _pcand(db, "H3", "A3", 0.60, 2.10)            # ниже 75% — не берём
     now = datetime(2026, 12, 16, 19, 20, tzinfo=timezone.utc)   # T-40 мин — в окне сверки
     assert vbank.premium_decide(db, now) == 1
     st = vbank.premium_state(db)
@@ -219,6 +219,18 @@ def test_premium_picks_double_from_high_prob_legs(tmp_path):
     assert vbank.premium_decide(db, now) == 0     # на матчи уже есть премиум-ставки
     # основной банк премиум не трогает
     assert vbank.state(db)["bank"] == vbank.START
+
+
+def test_premium_threshold_75_boundary(tmp_path):
+    """Порог премиума 75% (18.12, был 80%): p=0.76 попадает, p=0.74 — нет."""
+    from footy import vbank
+    now = datetime(2026, 12, 16, 19, 20, tzinfo=timezone.utc)   # T-40 мин — в окне
+    db = vbank.connect(str(tmp_path / "p76.db"))
+    _pcand(db, "H1", "A1", 0.76, 1.35)     # EV +2.6%, цена ≥ min_price(0.76)
+    assert vbank.premium_decide(db, now) == 1
+    db2 = vbank.connect(str(tmp_path / "p74.db"))
+    _pcand(db2, "H1", "A1", 0.74, 1.40)    # EV +3.6%, но p < 75%
+    assert vbank.premium_decide(db2, now) == 0
 
 
 def test_premium_single_when_only_one_leg(tmp_path):
