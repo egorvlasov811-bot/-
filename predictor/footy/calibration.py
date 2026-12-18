@@ -29,11 +29,27 @@ MAX_SHIFT_PP = 5.0         # потолок сдвига вероятности,
 A_RANGE = (0.5, 1.5)
 B_RANGE = (-0.3, 0.3)
 SPORTS = ("NHL", "NBA", "KHL")
+# адаптивный blend (18.12): вес модели в смеси с Shin-рынком, учится по rolling CLV
+BLEND_DEFAULT = 0.5        # дефолт при пустой таблице
+# коридор обновлений [0.3, 1.0]: модель не исчезает, но может вернуть вес
+# при подтверждённом CLV; верх 1.0 = сид NHL/NBA не схлопывается первым шагом
+BLEND_MIN = float(os.environ.get("FOOTY_BLEND_MIN", "0.3"))
+BLEND_MAX = float(os.environ.get("FOOTY_BLEND_MAX", "1.0"))
+BLEND_RANGE = (BLEND_MIN, BLEND_MAX)
+BLEND_LR = float(os.environ.get("FOOTY_BLEND_LR", "0.1"))
+BLEND_MIN_N = 10           # меньше ставок — шум, не обновляем
+BLEND_WINDOW = 30          # rolling-окно CLV (последние ставки)
+# сид текущими эффективными весами модели: NHL/NBA blend сегодня нет (1.0),
+# football — MARKET_WEIGHT 0.9 рынка = 0.1 модели; поведение не меняется
+# до первого CLV-обновления с n≥10 (вес ползёт от сида внутри [0.3, 1.0])
+SEED_BLEND = {"NHL": 1.0, "NBA": 1.0, "KHL": 1.0, "FOOTBALL": 0.1}
+_SPORT_ALIAS = {"HOCKEY": "NHL", "BASKETBALL": "NBA", "SOCCER": "FOOTBALL"}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS calibration_params (
   sport TEXT PRIMARY KEY, a REAL NOT NULL, b REAL NOT NULL,
-  n INTEGER NOT NULL, clv_mean REAL, max_shift_pp REAL, updated_at TEXT
+  n INTEGER NOT NULL, clv_mean REAL, max_shift_pp REAL, updated_at TEXT,
+  blend REAL, blend_n INTEGER, blend_clv_mean REAL
 );
 """
 
@@ -46,7 +62,29 @@ def connect(path: Optional[str] = None) -> sqlite3.Connection:
     from . import journal
     db = journal.connect(path or journal.DEFAULT_DB)
     db.executescript(SCHEMA)
+    _migrate_blend(db)
     return db
+
+
+def _ensure_blend_cols(db: sqlite3.Connection) -> None:
+    cols = {r[1] for r in db.execute("PRAGMA table_info(calibration_params)")}
+    for c, decl in (("blend", "REAL"), ("blend_n", "INTEGER"),
+                    ("blend_clv_mean", "REAL")):
+        if c not in cols:
+            db.execute(f"ALTER TABLE calibration_params ADD COLUMN {c} {decl}")
+
+
+def _migrate_blend(db: sqlite3.Connection) -> None:
+    _ensure_blend_cols(db)
+    for sp, w in SEED_BLEND.items():
+        db.execute("INSERT OR IGNORE INTO calibration_params (sport, a, b, n, blend) "
+                   "VALUES (?,?,?,0,?)", (sp, 1.0, 0.0, w))
+    db.commit()
+
+
+def _sport_key(sport: str) -> str:
+    s = (sport or "").upper()
+    return _SPORT_ALIAS.get(s, s)
 
 
 def _logit(p: float) -> float:
@@ -141,8 +179,12 @@ def fit(db, sport: str, days: int = 0, limit: int = 100,
                 "reason": f"сдвиг {shift:.1f} п.п. > потолка {MAX_SHIFT_PP:g} — отклонён"}
     clvs = [r["clv"] for r in rows if r["clv"] is not None]
     clv_mean = sum(clvs) / len(clvs) if clvs else None
-    db.execute("INSERT OR REPLACE INTO calibration_params "
-               "(sport, a, b, n, clv_mean, max_shift_pp, updated_at) VALUES (?,?,?,?,?,?,?)",
+    # upsert, не REPLACE: колонки blend/blend_n/blend_clv_mean должны пережить fit
+    db.execute("INSERT INTO calibration_params "
+               "(sport, a, b, n, clv_mean, max_shift_pp, updated_at) VALUES (?,?,?,?,?,?,?) "
+               "ON CONFLICT(sport) DO UPDATE SET a=excluded.a, b=excluded.b, n=excluded.n, "
+               "clv_mean=excluded.clv_mean, max_shift_pp=excluded.max_shift_pp, "
+               "updated_at=excluded.updated_at",
                (sport, a, b, len(rows), clv_mean, shift,
                 now.isoformat(timespec="seconds")))
     db.commit()
@@ -252,3 +294,113 @@ def maybe_recalibrate(db, now: Optional[datetime] = None) -> List[dict]:
         if n - base >= MIN_N:
             out.append(fit(db, sp, now=now))
     return out
+
+
+# ------------------------------------------------------------------ адаптивный blend
+def get_blend(sport: str, db=None) -> float:
+    """Вес модели в смеси с Shin-рынком; пустая таблица/запись → BLEND_DEFAULT.
+    Сид миграции хранит текущие эффективные веса (NHL/NBA 1.0, football 0.1)."""
+    db = db or connect()
+    try:
+        r = db.execute("SELECT blend FROM calibration_params WHERE sport=?",
+                       (_sport_key(sport),)).fetchone()
+    except sqlite3.OperationalError:
+        return BLEND_DEFAULT
+    return float(r["blend"]) if r and r["blend"] is not None else BLEND_DEFAULT
+
+
+def update_calibration(sport: str, clv_values: List[float], db=None,
+                       now: Optional[datetime] = None) -> dict:
+    """blend_new = clamp(blend_old + BLEND_LR·clv_mean): отрицательный CLV
+    снижает вес модели (больше доверия рынку), положительный — повышает.
+    n < BLEND_MIN_N → без обновления (шум малой выборки)."""
+    now = now or datetime.now(timezone.utc)
+    key = _sport_key(sport)
+    vals = [float(v) for v in clv_values if v is not None]
+    n = len(vals)
+    if n < BLEND_MIN_N:
+        return {"sport": key, "updated": False, "n": n,
+                "reason": f"мало данных: n={n} < {BLEND_MIN_N}"}
+    mean = sum(vals) / n
+    db = db or connect()
+    db.executescript(SCHEMA)      # соединение могло прийти без таблицы (settle)
+    _ensure_blend_cols(db)
+    old = get_blend(key, db)
+    new = min(max(old + BLEND_LR * mean, BLEND_RANGE[0]), BLEND_RANGE[1])
+    db.execute("INSERT INTO calibration_params "
+               "(sport, a, b, n, blend, blend_n, blend_clv_mean, updated_at) "
+               "VALUES (?,?,?,0,?,?,?,?) ON CONFLICT(sport) DO UPDATE SET "
+               "blend=excluded.blend, blend_n=excluded.blend_n, "
+               "blend_clv_mean=excluded.blend_clv_mean, updated_at=excluded.updated_at",
+               (key, 1.0, 0.0, new, n, mean, now.isoformat(timespec="seconds")))
+    db.commit()
+    return {"sport": key, "updated": True, "old": old, "new": new,
+            "clv_mean": mean, "n": n}
+
+
+def blend_board(db) -> List[dict]:
+    """Текущий blend по видам спорта для дашборда/утреннего отчёта."""
+    out = []
+    for sp in ("NHL", "NBA", "FOOTBALL"):
+        try:
+            r = db.execute("SELECT blend, blend_n, blend_clv_mean FROM "
+                           "calibration_params WHERE sport=?", (sp,)).fetchone()
+        except sqlite3.OperationalError:
+            r = None
+        out.append({"sport": sp,
+                    "blend": float(r["blend"]) if r and r["blend"] is not None
+                    else BLEND_DEFAULT,
+                    "n": (r["blend_n"] or 0) if r else 0,
+                    "clv_mean": r["blend_clv_mean"] if r else None})
+    return out
+
+
+def blend_hockey(v) -> None:
+    """Мнение модели NHL против Shin-линии того же исхода (b.prob):
+    b.model и ключи v.model смешиваются с весом get_blend('NHL').
+    Честная линия и EV не трогаются; w=1.0 — текущее поведение (no-op)."""
+    if not enabled():
+        return
+    w = get_blend("NHL")
+    if w >= 1.0:
+        return
+    try:
+        m = v.model
+        for b in v.bets:
+            if b.model is None or b.prob is None or not b.key:
+                continue
+            bm = w * b.model + (1 - w) * b.prob
+            b.model = bm
+            k = b.key
+            if k[0] == "ml":
+                m[f"ml_{k[1]}"] = bm
+            elif k[0] == "totals" and k[1] == "over":
+                m[f"over_{float(k[2]):g}"] = bm
+            elif k[0] == "spreads":
+                m[f"pl_{k[1]}_{'m15' if float(k[2]) < 0 else 'p15'}"] = bm
+            elif k[0] == "reg1x2":
+                m[{"home": "reg_home", "draw": "reg_tie",
+                   "away": "reg_away"}[k[1]]] = bm
+    except Exception as e:
+        print(f"blend hockey: {e}")
+
+
+def blend_basketball(v) -> None:
+    """p_home NBA смешивается с Shin ml-линией; margin пересчитывается,
+    чтобы p_cover/p_over сдвинулись согласованно (как apply_basketball)."""
+    if not enabled():
+        return
+    w = get_blend("NBA")
+    if w >= 1.0:
+        return
+    try:
+        from statistics import NormalDist
+        m = v.model
+        mp = (v.line.get("ml") or {}).get("home")
+        if mp is None:
+            return
+        p = w * m["p_home"] + (1 - w) * mp
+        m["p_home"] = p
+        m["margin"] = m["sigma"] * NormalDist().inv_cdf(min(max(p, 1e-6), 1 - 1e-6))
+    except Exception as e:
+        print(f"blend basketball: {e}")

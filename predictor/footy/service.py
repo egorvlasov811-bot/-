@@ -629,8 +629,12 @@ class FootyService:
         if p1x2:
             # итог от рынка: λ, зашитые в честную линию, + немного модели
             lam_mkt = mm.implied_lambdas(p1x2, overs, rho=ctx.rho)
+            # вес рынка = 1 − адаптивный вес модели (сид football 0.1 → 0.9,
+            # как прежний MARKET_WEIGHT; учится по rolling CLV)
+            from . import calibration
             final = mm.blend_lambdas((model_rep.lam_home, model_rep.lam_away),
-                                     lam_mkt)
+                                     lam_mkt,
+                                     weight=1 - calibration.get_blend("football"))
             fctx = MatchContext(use_xg=False, rho=ctx.rho, prior_weight=1.0)
             rep = analyze(hf, af, league_ctx, fctx, None, prior=final)
             # расхождения цен — против ЧИСТОЙ линии по тому же исходу (так

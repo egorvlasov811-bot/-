@@ -381,7 +381,7 @@ function renderBoard(pb) {
       <div class="win">
         <b class="nowrap">${sportIcon(w.sport)} ${w.home} 🏠 – ${w.away}</b>
         <div class="muted">${hhmm(w.start)} МСК · <span class="rel" data-open="${w.window_open}"></span></div>
-        ${(w.legs || []).map(l => `<div class="leg">▸ ${l.bet} – ${num(l.price)} · ${(l.prob*100).toFixed(0)}%${l.premium ? '<span class="badge prem">💎 премиум</span>' : ""}${l.stake_rec ? ` · 💰 стейк ${l.stake_rec.text}` : ""}${l.badge ? `<div class="muted" style="color:#9ca3af">◽ ${l.badge}</div>` : ""}</div>`).join("")}
+        ${(w.legs || []).map(l => `<div class="leg">▸ ${l.bet} – ${l.src === "ru" ? "Пари " : "лучшая "}${num(l.price)}${l.best_price ? ` · лучшая ${num(l.best_price)}` : ""} · ${(l.prob*100).toFixed(0)}%${l.premium ? '<span class="badge prem">💎 премиум</span>' : ""}${l.is_team_total && l.team_side === "away" ? '<span class="badge shadow">🏠 гостевая ИТБ (недокалибровано)</span>' : ""}${l.stake_rec ? ` · 💰 стейк ${l.stake_rec.text}` : ""}${l.badge ? `<div class="muted" style="color:#9ca3af">◽ ${l.badge}</div>` : ""}</div>`).join("")}
         ${w.combo ? `<div class="combo">🔗 ${w.combo}</div>` : ""}
         ${((w.extra || {}).legs || []).length ? `<div class="muted" style="margin-top:6px">доп. рынки Pinnacle (ИТБ/периоды, коридор 1.2–1.8 · EV ≥ +1%):</div>` +
           w.extra.legs.map(x => `<div class="leg">${sportIcon(w.sport)} ${x.label} · честный ${num(x.fair_pinnacle)} · Пари ${bk(x.pari)} / Фонбет ${bk(x.fonbet)} / Марафон ${bk(x.marathon)} → лучш. ${num(x.best_price)} (${RU_BOOK[x.best_book] || "—"}) · <span class="${cls(x.ev)}">EV ${(x.ev*100).toFixed(1)}%</span></div>`).join("") : ""}
@@ -679,10 +679,14 @@ function render(d) {
       row(k, `${v.n} шт · ${pc(v.hit)} при обещании ${pc(v.expected)}`))),
   ].join("") : card("Архив советов", "пусто", ["<div class='muted'>советы ещё не рассчитывались — можно влить историю из ТГ-бота текстом</div>"]));
   const c = d.calibration;
+  const bl = d.blend_calibration || [];
+  const blendHtml = bl.length ? `<h3 style="margin-top:12px">🎯 Калибровка модели <span class="desc">адаптивный blend по rolling CLV: вес модели в смеси с Shin-рынком; CLV&lt;0 снижает вес, CLV&gt;0 повышает; коридор [0.3, 0.7], n&lt;10 — без обновления</span></h3>
+    <table><tr><th>спорт</th><th>blend</th><th>CLV mean</th><th>n</th></tr>${bl.map(b =>
+      `<tr><td class="nowrap">${b.sport}</td><td>${b.blend.toFixed(2)}</td><td>${b.clv_mean == null ? "—" : pc(b.clv_mean)}</td><td>${b.n}</td></tr>`).join("")}</table>` : "";
   document.getElementById("calibration").innerHTML = err(c) || (c.reliability && c.reliability.length
     ? `<table><tr><th>корзина шанса</th><th>обещали → зашло</th><th>n</th></tr>${c.reliability
-        .map(([b, n, ps, w]) => `<tr><td class="nowrap">${b*100}%–${b*100+10}%</td><td>${pc(ps)} → ${pc(w)}</td><td>${n}</td></tr>`).join("")}</table>`
-    : "<span class='muted'>появится после 20+ сыгранных матчей в корзине</span>");
+        .map(([b, n, ps, w]) => `<tr><td class="nowrap">${b*100}%–${b*100+10}%</td><td>${pc(ps)} → ${pc(w)}</td><td>${n}</td></tr>`).join("")}</table>` + blendHtml
+    : "<span class='muted'>появится после 20+ сыгранных матчей в корзине</span>" + blendHtml);
   const lab = d.lab || {};
   document.getElementById("lab").textContent = lab.text || err(lab) || "пусто";
   // роли
@@ -773,9 +777,10 @@ function renderPrelim() {
           const v = (p.features.pdo_last10 || {})[s];
           return `<span class="badge warn">⚠️ PDO перегрет (${s === "home" ? p.home : p.away}, last10=${v != null ? v.toFixed(3) : "—"})</span>`;
         }).join(" ")}
+        ${p.is_team_total && p.team_side === "away" ? '<span class="badge shadow">🏠 гостевая ИТБ (недокалибровано)</span>' : ""}
         ${gd.home || gd.away ? `<span class="badge">${(gd.home || gd.away).startsWith("⚠️") ? "⚠️ вратарь: аномалия — проверь вызов/трейд/травму" : "⏳ вратарь: прогноз DF — подтвердится за 1–2 ч до матча"}</span>` : ""}
         ${["home", "away"].filter(s => ig[s]).map(s => ig[s].kind === "out" ? `<span class="badge">⛔ травма звезды — не для банка</span>` : `<span class="badge">⚠️ звезда под вопросом</span>`).join("")}
-        <div class="muted">кэф ${num(p.price)}${p.after_fixed ? "" : " · снимок до фикс 21:00"}</div>
+        <div class="muted">кэф Пари ${num(p.price)}${p.best_price ? ` · лучшая ${num(p.best_price)}` : ""}${p.after_fixed ? "" : " · снимок до фикс 21:00"}</div>
       </div><div class="sel-side">
         ${prelimFactors(p.features).map(([k, v]) => `<div class="muted">${k}: ${v}</div>`).join("")}
       </div></div></div>`;

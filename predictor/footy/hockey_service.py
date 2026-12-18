@@ -396,6 +396,11 @@ class HockeyService:
             self._reg_bets(v, e)
         except Exception as ex:
             print(f"reg: {ex}")
+        try:   # адаптивный blend: мнение модели к Shin-линии по весу CLV
+            from . import calibration
+            calibration.blend_hockey(v)
+        except Exception as ex:
+            print(f"blend: {ex}")
         from .cards import _blocked_segments
         from .picks import group_of
         from .review import _bucket

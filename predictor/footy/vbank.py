@@ -574,9 +574,11 @@ def premium_decide(db, now: Optional[datetime] = None) -> int:
         return 0
     lo = (now + timedelta(minutes=PREMIUM_T[0])).isoformat()
     hi = (now + timedelta(minutes=PREMIUM_T[1])).isoformat()
+    # строго цена Пари/Фонбет (src='ru'): src='best' завышает EV и занижает
+    # implied для overconfidence; best — только справка в дашборде
     rows = [dict(r) for r in db.execute(
         "SELECT * FROM vbank_cands WHERE kickoff BETWEEN ? AND ? AND padj >= ? "
-        "AND price IS NOT NULL AND price >= ?",
+        "AND price IS NOT NULL AND price >= ? AND src='ru'",
         (lo, hi, PREMIUM_MIN_P, PREMIUM_MIN_ODDS)).fetchall()]
     # гейт reliability: бакеты, где модель завышает p (Δ≤−3 п.п., n≥30) и CLV
     # real_bets не подтверждён — ноги не для банка (только отображение в UI)
@@ -633,6 +635,8 @@ def _premium_sgp(db, rows: List[dict]) -> int:
         return 0
     by_match: Dict[tuple, Dict[str, dict]] = {}
     for c in rows:
+        if c.get("src") != "ru":      # премиум — только по цене Пари/Фонбет
+            continue
         if c["price"] < PREMIUM_MIN_ODDS:
             continue
         if c["price"] < min_price(c["padj"]):

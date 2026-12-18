@@ -914,6 +914,30 @@ python -m footy snapshot-scheduler           # проверка окна 1–3 �
 - `python -m footy find-patterns [--days 90]` — residuals (фактический
   winrate − модель) по когортам: «ИТБ NHL 1.5–1.8: факт 72%, модель 67%
   → недооценка на 5 п.п.»; значимо только при n≥30 и |residual| ≥2 п.п.
+- **Адаптивный blend (18.12)**: вес модели в смеси с Shin-рынком учится по
+  rolling CLV (`calibration.get_blend/update_calibration`, колонки
+  `blend/blend_n/blend_clv_mean` в `calibration_params`; Platt-коэффициенты
+  a/b/n/clv_mean не пересекаются). Формула
+  `blend_new = clamp(blend_old + LR·clv_mean, 0.3, 1.0)`, `LR=0.1`
+  (env `FOOTY_BLEND_LR`); границы коридора — env `FOOTY_BLEND_MIN` (0.3) и
+  `FOOTY_BLEND_MAX` (1.0): CLV<0 снижает вес модели (больше доверия рынку),
+  CLV>0 повышает — **модель может вернуть вес при подтверждённом CLV**
+  (верх 1.0, а не 0.7: сид NHL/NBA 1.0 не схлопывается первым шагом,
+  вес ползёт постепенно). Окно — последние 30 ставок (`BLEND_WINDOW`),
+  при n<10 обновления нет (шум). Знак «+» соответствует тестам спеки
+  (строка формулы в ТЗ имела обратный знак). Миграция сеет текущие
+  эффективные веса модели: NHL/NBA 1.0 (blend сегодня нет), football 0.1
+  (прежний MARKET_WEIGHT 0.9 рынка) — поведение не меняется до первого
+  обновления с n≥10. Потребление: NHL — мнение модели (`b.model`, ключи
+  `v.model`) против Shin-вероятности того же исхода (`blend_hockey`, гейт
+  MODEL_SLACK и уверенность); NBA — `p_home`+margin против Shin ml
+  (`blend_basketball`, p_cover/p_over сдвигаются согласованно); football —
+  вес рынка в `blend_lambdas` = 1−get_blend. Честная линия/Shin и EV не
+  меняются. evening-settle обновляет blend по спортам и логирует
+  «Calibration update: NHL blend 0.50→0.45 (CLV mean -3.9%, n=15)»;
+  дашборд «🎯 Калибровка модели» (blend/CLV/n по спортам) и утренний отчёт
+  («NHL blend: 0.45 (CLV -3.9%, n=15)»). Выключатель общий
+  `FOOTY_ADAPTIVE_CALIBRATION=0`.
 
 ## Входные данные + Аудит модели (прозрачность)
 
@@ -977,6 +1001,18 @@ CLI `python -m footy preliminary [--sport nhl|nba] [--min-prob 0.68]
   «⚠️ PDO перегрет ({команда}, last10={значение})» в дашборде и строка
   «⚠️ PDO перегрет у {команда}: last10={значение}» в боте `/preliminary`;
   NULL → флага нет. EV/вероятности не меняются.
+- **Признак home/away у ИТБ (18.12, shadow)**: `parse_home_away(bet, home, away)`
+  → `(is_team_total, team_side)` в payload ног (preliminary + премиум-борд):
+  ИТБ/ИТМ = инд. тотал, сторона по имени команды в тексте (футбольная
+  нотация ИТБ1/ИТБ2 = home/away), иначе `match`; фора/тотал матча →
+  `is_team_total=False, team_side='match'`. **away_over ИТБ пока
+  недокалиброваны (40% winrate на n=5 real_bets away_over, CLV n=5;
+  home_over 6/7)**. Серый бейдж «🏠 гостевая ИТБ (недокалибровано)» в
+  дашборде и боте — **предупреждение, не фильтр**: нога не отсеивается,
+  решение за человеком. Пересмотр после 10+ ставок с CLV-разрезом.
+  Разрез пишется при evening-settle в `team_total_bets` (picks + real_bets
+  market='team', upsert по source+ref_id); ручной срез:
+  `sqlite3 footy.db "SELECT team_side, COUNT(*) n, SUM(CASE WHEN result='won' THEN 1 ELSE 0 END) won FROM team_total_bets WHERE is_team_total=1 GROUP BY team_side;"`
 - **Авто-травмы NHL**: официальный `api.nhle.com/stats/rest/en/injury-report`
   проверен 2026-12-17 — 404; рабочий бесплатный аналог — ESPN
   `site.api.espn.com/.../nhl/injuries` (Out / Injured Reserve / Day-To-Day).

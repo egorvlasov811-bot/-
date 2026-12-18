@@ -38,9 +38,29 @@ OVERCONF_P = 0.75            # модель уверена >75%…
 OVERCONF_IMPLIED = 0.70      # …а рынок даёт <70% (1/кэф) → overconfidence
 
 
+def parse_home_away(bet: str, home_team: str, away_team: str) -> tuple:
+    """(is_team_total, team_side) по тексту ставки: ИТБ/ИТМ — инд. тотал;
+    сторона — по имени команды в тексте (или футбольной нотации ИТБ1/ИТБ2),
+    иначе 'match'. Shadow-признак: только отображение/аналитика, НЕ гейт."""
+    t = bet or ""
+    if "ИТБ" not in t and "ИТМ" not in t:
+        return False, "match"
+    if home_team and home_team in t:
+        return True, "home"
+    if away_team and away_team in t:
+        return True, "away"
+    if "ИТБ1" in t or "ИТМ1" in t:
+        return True, "home"
+    if "ИТБ2" in t or "ИТМ2" in t:
+        return True, "away"
+    return True, "match"
+
+
 def _overconfident(p_adj: float, price) -> bool:
     """Модель p>75% при implied рынка <70%: расхождение слишком велико,
-    чтобы верить модели — нога не валуй (is_value=False)."""
+    чтобы верить модели — нога не валуй (is_value=False).
+    price — строго цена Пари (src='ru'/prices.pari): best занижает implied.
+    price=None → fail-open (нет данных о рынке, фильтр не срабатывает)."""
     return bool(price) and p_adj > OVERCONF_P and 1.0 / price < OVERCONF_IMPLIED
 MSK = timezone(timedelta(hours=3))
 FIXED_HOUR_MSK = 21
@@ -257,15 +277,20 @@ def collect_picks(db, sport: Optional[str] = None, min_prob: float = MIN_PROB,
             except sqlite3.OperationalError:
                 rows = []
             for r in rows:
-                price = r["ru"] or r["best"] or r["price"]
+                # EV/implied — строго по цене Пари (lines.ru); best/price
+                # советника могли быть зарубежными и завышали EV
+                price = r["ru"]
                 if not price:
                     continue
                 p_raw = r["model"]
                 p_adj = vb.debias(p_raw)
                 ev = p_adj * price - 1
+                tt, tside = parse_home_away(r["label"], base["home"], base["away"])
                 out.append({**base, "label": r["label"], "market": r["market"],
                             "side": r["side"], "point": r["point"],
                             "prob": p_raw, "prob_adj": p_adj, "price": price,
+                            "best_price": r["best"],
+                            "is_team_total": tt, "team_side": tside,
                             "fair": r["fair"], "ev": ev,
                             "is_value": ev >= BOT_MIN_EV
                             and not _overconfident(p_adj, price),
@@ -330,13 +355,19 @@ def _rolling_legs(db, snap: dict, min_prob: float, vb, base: dict,
             continue
         p_raw = est["adj"]
         p_adj = vb.debias(p_raw)
-        ev = p_adj * r["ru"] - 1
+        pari = _pari_price(r)
+        if pari is None:      # нет цены Пари — нет надёжной цены для EV
+            continue
+        ev = p_adj * pari - 1
+        tt, tside = parse_home_away(label, base["home"], base["away"])
         out.append({**base, "label": label, "market": r["market"],
                     "side": r["side"], "point": r["point"],
-                    "prob": p_raw, "prob_adj": p_adj, "price": r["ru"],
+                    "prob": p_raw, "prob_adj": p_adj, "price": pari,
+                    "best_price": r["ru"],
+                    "is_team_total": tt, "team_side": tside,
                     "fair": r["fair"], "ev": ev,
                     "is_value": ev >= BOT_MIN_EV
-                    and not _overconfident(p_adj, r["ru"]),
+                    and not _overconfident(p_adj, pari),
                     "source": "rolling", "rolling": est})
     return out
 
@@ -368,18 +399,38 @@ def _market_period_legs(db, snap: dict, min_prob: float, base: dict,
         p = r["fair"]
         if p < min_prob:
             continue
-        ev = p * r["ru"] - 1
+        pari = _pari_price(r)
+        if pari is None:      # нет цены Пари — нет надёжной цены для EV
+            continue
+        ev = p * pari - 1
         if ev < BOT_MIN_EV:
             continue
-        out.append({**base,
-                    "label": em._label(r["market"], r["side"], r["point"],
-                                       snap["home"], snap["away"], sport) + " (рынок)",
+        label = em._label(r["market"], r["side"], r["point"],
+                          snap["home"], snap["away"], sport) + " (рынок)"
+        tt, tside = parse_home_away(label, base["home"], base["away"])
+        out.append({**base, "label": label,
                     "market": r["market"], "side": r["side"], "point": r["point"],
-                    "prob": p, "prob_adj": p, "price": r["ru"],
+                    "prob": p, "prob_adj": p, "price": pari,
+                    "best_price": r["ru"],
+                    "is_team_total": tt, "team_side": tside,
                     "fair": r["fair"], "ev": ev,
-                    "is_value": not _overconfident(p, r["ru"]),
+                    "is_value": not _overconfident(p, pari),
                     "source": "market"})
     return out
+
+
+def _pari_price(r) -> Optional[float]:
+    """Цена Пари из extra_lines.prices (JSON {pari/fonbet/marathon}).
+    Legacy-строки без prices (до 17.12) — ru как приближение; нет Пари →
+    None (fail-open: overconfidence не срабатывает, нога без цены не валуй)."""
+    import json
+    try:
+        prices = json.loads(r["prices"]) if r["prices"] else None
+    except (TypeError, ValueError):
+        prices = None
+    if prices is None:
+        return r["ru"]
+    return prices.get("pari")
 
 
 def _f_line(f: dict, key: str) -> str:
@@ -445,7 +496,8 @@ def render(picks: List[dict], min_ev: Optional[float] = None) -> str:
                      f"(де-байас)")
         lines += ["", f"{icon} {p['home']} — {p['away']}, {ko} МСК",
                   p["label"],
-                  f"{prob_line} | EV {p['ev'] * 100:+.1f}% | кэф {p['price']:.2f}",
+                  f"{prob_line} | EV {p['ev'] * 100:+.1f}% | кэф Пари {p['price']:.2f}"
+                  + (f" · лучшая {p['best_price']:.2f}" if p.get("best_price") else ""),
                   (f"💎 валуй EV {p['ev'] * 100:+.1f}%" if p["is_value"] else
                    ("⚠️ overconfidence (модель >75%, рынок <70%) — не для банка"
                     if p["ev"] >= BOT_MIN_EV
@@ -453,6 +505,8 @@ def render(picks: List[dict], min_ev: Optional[float] = None) -> str:
                     "только вероятная (" + ("EV≤0" if p["ev"] <= 0 else
                                            f"EV<+{BOT_MIN_EV * 100:.0f}%")
                     + ") — не для банка"))]
+        if p.get("is_team_total") and p.get("team_side") == "away":
+            lines.append("🏠 гостевая ИТБ (недокалибровано)")
         for side, team in (("home", p["home"]), ("away", p["away"])):
             if (p.get("pdo_overheated") or {}).get(side):
                 v = (p["features"].get("pdo_last10") or {}).get(side)

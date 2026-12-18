@@ -160,14 +160,90 @@ def evening_settle(db, date: Optional[str] = None,
                         if r["fitted"]]
     except Exception as e:
         logger.error("calibration: %s", e)
+    blend_updates = []
+    try:   # адаптивный blend по rolling CLV (последние BLEND_WINDOW ставок)
+        from . import calibration
+        for sp in ("NHL", "NBA", "FOOTBALL"):
+            clvs = [r["clv"] for r in db.execute(
+                "SELECT clv FROM real_bets WHERE sport=? AND "
+                "actual_result IN ('won','lost') AND clv IS NOT NULL "
+                "ORDER BY date DESC, id DESC LIMIT ?", (sp, calibration.BLEND_WINDOW))]
+            rep = calibration.update_calibration(sp, clvs, db=db, now=now)
+            blend_updates.append(rep)
+            if rep["updated"]:
+                logger.info("Calibration update: %s blend %.2f→%.2f "
+                            "(CLV mean %+.1f%%, n=%s)",
+                            sp, rep["old"], rep["new"], rep["clv_mean"] * 100, rep["n"])
+            else:
+                logger.info("Calibration: %s blend без изменений (%s)",
+                            sp, rep["reason"])
+    except Exception as e:
+        logger.error("blend calibration: %s", e)
+    try:   # разрез home/away по ИТБ — для пересмотра после 10+ ставок с CLV
+        _record_team_totals(db)
+    except Exception as e:
+        logger.error("team totals: %s", e)
     still_open = db.execute("SELECT COUNT(*) FROM betting_journal WHERE kind='tip' "
                             "AND result IS NULL").fetchone()[0]
     out = {"date": day, "graded": graded, "real_settled": settled_real,
            "needs_manual": manual, "still_open": still_open,
-           "recalibrated": recalibrated}
+           "recalibrated": recalibrated, "blend_updates": blend_updates}
     logger.info("%s: grade=%s, real=%s, needs_manual=%s, open=%s, recalibrated=%s",
                 day, graded, len(settled_real), len(manual), still_open, recalibrated)
     return out
+
+
+TEAM_TOTAL_SCHEMA = """
+CREATE TABLE IF NOT EXISTS team_total_bets (
+  source TEXT, ref_id INTEGER, day TEXT, sport TEXT, home TEXT, away TEXT,
+  bet TEXT, is_team_total INTEGER, team_side TEXT, result TEXT, clv REAL,
+  PRIMARY KEY (source, ref_id)
+);
+"""
+
+
+def _record_team_totals(db) -> int:
+    """Разрез home/away рассчитанных ИТБ (picks + real_bets market='team')
+    в team_total_bets — аналитика для пересмотра после 10+ ставок с CLV.
+    Shadow: на отбор не влияет. Идемпотентно (upsert по source+ref_id)."""
+    from .preliminary_picks import parse_home_away
+    db.executescript(TEAM_TOTAL_SCHEMA)
+    n = 0
+    for r in db.execute("SELECT id, created_at, sport, home, away, bet, result, price, "
+                        "close_price, kickoff FROM picks WHERE result IN (0,1) AND "
+                        "(bet LIKE '%ИТБ%' OR bet LIKE '%ИТМ%')"):
+        tt, side = parse_home_away(r["bet"], r["home"], r["away"])
+        clv = (r["price"] / r["close_price"] - 1) \
+            if r["price"] and r["close_price"] else None
+        day = (r["kickoff"] or r["created_at"] or "")[:10]
+        db.execute("INSERT INTO team_total_bets (source, ref_id, day, sport, home, away, "
+                   "bet, is_team_total, team_side, result, clv) "
+                   "VALUES ('picks',?,?,?,?,?,?,?,?,?,?) "
+                   "ON CONFLICT(source, ref_id) DO UPDATE SET result=excluded.result, "
+                   "clv=excluded.clv, team_side=excluded.team_side",
+                   (r["id"], day, r["sport"], r["home"], r["away"], r["bet"],
+                    1 if tt else 0, side, "won" if r["result"] == 1 else "lost", clv))
+        n += 1
+    try:
+        rows = db.execute("SELECT id, date, sport, match, market, side, point, "
+                          "actual_result, clv FROM real_bets WHERE market='team' "
+                          "AND actual_result IN ('won','lost')").fetchall()
+    except Exception:
+        rows = []
+    for r in rows:
+        home, _, away = (r["match"] or "").partition(" vs ")
+        side = "home" if (r["side"] or "").startswith("home") else "away"
+        db.execute("INSERT INTO team_total_bets (source, ref_id, day, sport, home, away, "
+                   "bet, is_team_total, team_side, result, clv) "
+                   "VALUES ('real',?,?,?,?,?,?,1,?,?,?) "
+                   "ON CONFLICT(source, ref_id) DO UPDATE SET result=excluded.result, "
+                   "clv=excluded.clv",
+                   (r["id"], r["date"], r["sport"], home, away,
+                    f"{r['match']} · {r['market']} {r['side']} {r['point']}",
+                    side, r["actual_result"], r["clv"]))
+        n += 1
+    db.commit()
+    return n
 
 
 def _esc(s: str) -> str:
@@ -232,7 +308,13 @@ def morning_report(db, date: Optional[str] = None,
         lag_started = pari_lag.started(path)[:5]
     except Exception:
         pass
-    return {"date": day, "lag": lag, "lag_started": lag_started,
+    blend = []
+    try:
+        from . import calibration
+        blend = calibration.blend_board(db)
+    except Exception:
+        pass
+    return {"date": day, "lag": lag, "lag_started": lag_started, "blend": blend,
             "summary": {"n": len(tips), "won": len(won), "lost": len(lost),
                         "void": len(void), "pending": len(pending),
                         "winrate": len(won) / decided if decided else None,
@@ -253,6 +335,9 @@ def render_report(rep: dict) -> str:
              f"P&L {s['profit']:+.2f} ед."]
     if s["avg_clv"] is not None:
         lines.append(f"Средний CLV: {s['avg_clv'] * 100:+.2f}% (n={s['clv_n']})")
+    for b in rep.get("blend") or []:
+        clv_s = f"CLV {b['clv_mean'] * 100:+.1f}%" if b["clv_mean"] is not None else "CLV —"
+        lines.append(f"🎯 {b['sport']} blend: {b['blend']:.2f} ({clv_s}, n={b['n']})")
     if s["pending"]:
         lines.append(f"⏳ Без результата: {s['pending']}"
                      + (f" (ручной расчёт: {s['needs_manual']})" if s["needs_manual"] else ""))

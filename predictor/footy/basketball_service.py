@@ -327,6 +327,11 @@ class BasketballService:
             p = remove_margin_shin(pml) if pml.get("home") and pml.get("away") \
                 else remove_margin(ml)   # Shin — только для линии Pinnacle
             v.line["ml"] = p
+            try:   # адаптивный blend: p_home к Shin-линии по весу CLV
+                from . import calibration
+                calibration.blend_basketball(v)
+            except Exception as ex:
+                print(f"blend: {ex}")
             for side, lbl, mp in (("home", f"Победа {g.home}", m["p_home"]),
                                   ("away", f"Победа {g.away}", 1 - m["p_home"])):
                 v.bets.append(HBet(lbl, p[side], (best.get("ml") or {}).get(side),

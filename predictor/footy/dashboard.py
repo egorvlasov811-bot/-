@@ -260,14 +260,19 @@ def _premium_board(db, rules=()) -> dict:
             return "totals"
         return grp
 
-    # одна строка на (матч, ставка): дубли ru/best — с лучшей ценой
+    # одна строка на (матч, ставка): основная цена — Пари/Фонбет (src='ru'),
+    # src='best' — только справка best_price; без ru нога не премиум
     best: dict = {}
+    ref_best: dict = {}
     for r in rows:
         k = (r["home"], r["away"], r["bet"])
-        if k not in best or (r["price"] or 0) > (best[k]["price"] or 0):
-            best[k] = r
+        tgt = best if r["src"] == "ru" else ref_best
+        if k not in tgt or (r["price"] or 0) > (tgt[k]["price"] or 0):
+            tgt[k] = r
     matches: dict = {}
-    for r in best.values():
+    for k in list(best) + [k for k in ref_best if k not in best]:
+        r = best.get(k) or ref_best[k]
+        has_ru = k in best
         m = matches.setdefault((r["home"], r["away"], r["kickoff"]),
                                {"home": r["home"], "away": r["away"], "start": r["kickoff"],
                                 "sport": r["sport"], "legs": [], "anti": []})
@@ -276,10 +281,14 @@ def _premium_board(db, rules=()) -> dict:
         ref = json.loads(r["ref"] or "{}")
         gk_ok = r["sport"] != "hockey" or bool(ref.get("conf"))
         gate = ma.gate_for(rules, p)
-        premium = (p >= vbank.PREMIUM_MIN_P and price >= need
+        premium = (has_ru and p >= vbank.PREMIUM_MIN_P and price >= need
                    and price >= vbank.PREMIUM_MIN_ODDS and gk_ok and not gate)
+        from .preliminary_picks import parse_home_away
+        tt, tside = parse_home_away(r["bet"], r["home"], r["away"])
         m["legs"].append({"bet": r["bet"], "price": price, "prob": p, "grp": r["grp"],
-                          "premium": premium, "need": need,
+                          "premium": premium, "need": need, "src": r["src"],
+                          "best_price": ref_best[k]["price"] if k in ref_best else None,
+                          "is_team_total": tt, "team_side": tside,
                           "badge": ma.badge_for(rules, p)})
         mm = f"{r['home']}–{r['away']}"
         if gate:
@@ -289,6 +298,9 @@ def _premium_board(db, rules=()) -> dict:
         elif p < vbank.PREMIUM_MIN_P:
             m["anti"].append(f"{mm}: модель {p * 100:.0f}% вне коридора "
                              f"{vbank.PREMIUM_MIN_P * 100:.0f}–{vbank.P_HI * 100:.0f}% ({r['bet']})")
+        elif not has_ru:
+            m["anti"].append(f"{mm}: нет цены Пари (только лучшая {price:.2f}) "
+                             f"— не для премиума ({r['bet']})")
         elif price < need:
             m["anti"].append(f"{mm}: цена {price:.2f} вне коридора от {need:.2f} "
                              f"для {grp_label(r['bet'], r['grp'])} ({r['bet']})")
@@ -573,8 +585,10 @@ def collect(db_path: Optional[str] = None) -> dict:
     out = {"db": path}
 
     from . import journal as fj
+    from . import calibration
     out["football"] = _safe(lambda: fj.report(db))
     out["calibration"] = _safe(lambda: fj.calibration(db))
+    out["blend_calibration"] = _safe(lambda: calibration.blend_board(db))
 
     from . import hockey_journal as hj
     hdb = hj.connect(path)

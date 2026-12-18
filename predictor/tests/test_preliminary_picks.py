@@ -41,6 +41,9 @@ def _seed(db, now=None):
                "'', 1.42, .74, .75, .065, '')")
     db.execute("INSERT INTO nba_snapshots (id, taken_at, game_id, home, away, start) "
                "VALUES (1, ?, 1, 'Бостон', 'Майами', ?)", (now.isoformat(), start))
+    # цена Пари в lines.ru: journal-ноги считают EV строго по ней (18.12)
+    db.execute("INSERT INTO nba_lines (snapshot_id, game_id, market, side, point, "
+               "fair, best, ru) VALUES (1, 1, 'ml', 'home', '', .70, 1.6, 1.6)")
     db.execute("INSERT INTO nba_picks VALUES (1, 1, 'Победа Бостон', 'ml', 'home', '', "
                "1.6, .70, .70, .12, '')")
     db.commit()
