@@ -75,6 +75,7 @@
   .win .leg { margin-top:4px; font-size:13px; }
   .win .combo, .cand-combo { color:#7d8590; font-size:12px; margin-top:4px; }
   .badge.prem { border-color:#4d3a12; background:#241c08; color:#ffd479; margin:0 0 0 6px; padding:1px 6px; font-size:10px; }
+  .badge.warn { border-color:#4d3a12; background:#241c08; color:#ffd479; }
   .anti-item { padding:5px 0; border-bottom:1px solid #1c232e; font-size:12.5px; color:#fca5a5; }
   .anti-item:last-child { border-bottom:0; }
 
@@ -760,6 +761,10 @@ function renderPrelim() {
         <div class="sel-bet">▸ ${p.label}</div>
         <div class="prob">${prob} · <span class="${cls(p.ev)}">EV ${(p.ev * 100).toFixed(1)}%</span></div>
         ${p.is_value ? `<span class="badge prem">💎 валуй EV ${(p.ev * 100).toFixed(1)}%</span>` : (p.ev >= 0.05 && p.prob_adj > 0.75 && 1 / p.price < 0.70 ? `<span class="badge over">⚠️ overconfidence (модель >75%, рынок <70%) — не для банка</span>` : `<span class="badge shadow">только вероятная (${p.ev <= 0 ? "EV≤0" : "EV<+5%"}) — не для банка</span>`)}
+        ${["home", "away"].filter(s => (p.pdo_overheated || {})[s]).map(s => {
+          const v = (p.features.pdo_last10 || {})[s];
+          return `<span class="badge warn">⚠️ PDO перегрет (${s === "home" ? p.home : p.away}, last10=${v != null ? v.toFixed(3) : "—"})</span>`;
+        }).join(" ")}
         ${gd.home || gd.away ? `<span class="badge">${(gd.home || gd.away).startsWith("⚠️") ? "⚠️ вратарь: аномалия — проверь вызов/трейд/травму" : "⏳ вратарь: прогноз DF — подтвердится за 1–2 ч до матча"}</span>` : ""}
         ${["home", "away"].filter(s => ig[s]).map(s => ig[s].kind === "out" ? `<span class="badge">⛔ травма звезды — не для банка</span>` : `<span class="badge">⚠️ звезда под вопросом</span>`).join("")}
         <div class="muted">кэф ${num(p.price)}${p.after_fixed ? "" : " · снимок до фикс 21:00"}</div>

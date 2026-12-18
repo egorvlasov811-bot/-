@@ -33,6 +33,7 @@ from typing import List, Optional
 
 MIN_PROB = 0.68
 BOT_MIN_EV = 0.05            # отбор валуев: EV ≥ +5% (после де-байаса)
+PDO_HOT, PDO_COLD = 1.05, 0.95   # границы перегретости PDO last10 (бейдж, не расчёт)
 OVERCONF_P = 0.75            # модель уверена >75%…
 OVERCONF_IMPLIED = 0.70      # …а рынок даёт <70% (1/кэф) → overconfidence
 
@@ -175,6 +176,10 @@ def _features(db, sport: str, s_t: str, snap: dict, now: datetime) -> dict:
         h, a = _form_side(fh, home, mapping), _form_side(fa, away, mapping)
         return {"home": h, "away": a} if (h or a) else None
 
+    def overheat(f):
+        v = (f or {}).get("last10_pdo")
+        return bool(v is not None and (v > PDO_HOT or v < PDO_COLD))
+
     gd_h = (fh or {}).get("goalie_disagree")
     gd_a = (fa or {}).get("goalie_disagree")
     return {
@@ -186,6 +191,10 @@ def _features(db, sport: str, s_t: str, snap: dict, now: datetime) -> dict:
         "b2b": {"home": _b2b(db, s_t, home, start),
                 "away": _b2b(db, s_t, away, start)},
         "pdo": pair({"season": "pdo", "last10": "last10_pdo"}),
+        # предупреждение о перегретости/переохлаждении PDO — только отображение
+        "pdo_overheated": {"home": overheat(fh), "away": overheat(fa)},
+        "pdo_last10": {"home": (fh or {}).get("last10_pdo"),
+                       "away": (fa or {}).get("last10_pdo")},
         "shots": pair({"season": "shots_for", "last5": "last5_shots"}),
         "travel": pair({"km": "travel_km"}),
         "referees": None,      # судьи: нет разрешённого источника, отложено
@@ -278,6 +287,8 @@ def collect_picks(db, sport: Optional[str] = None, min_prob: float = MIN_PROB,
                     "taken_at": snap["taken_at"],
                     "features": _features(db, "football", "snapshots", snap, now)}
             out += _market_period_legs(db, snap, min_prob, base, now, "football")
+    for p in out:
+        p["pdo_overheated"] = p["features"]["pdo_overheated"]
     if value_only:
         out = [p for p in out if p["is_value"]]
     out.sort(key=lambda r: -r["ev"])
@@ -439,8 +450,13 @@ def render(picks: List[dict], min_ev: Optional[float] = None) -> str:
                     and _overconfident(p["prob_adj"], p["price"]) else
                     "только вероятная (" + ("EV≤0" if p["ev"] <= 0 else
                                            f"EV<+{BOT_MIN_EV * 100:.0f}%")
-                    + ") — не для банка")),
-                  "Факторы:"]
+                    + ") — не для банка"))]
+        for side, team in (("home", p["home"]), ("away", p["away"])):
+            if (p.get("pdo_overheated") or {}).get(side):
+                v = (p["features"].get("pdo_last10") or {}).get(side)
+                lines.append(f"⚠️ PDO перегрет у {team}: last10={v:.3f}"
+                             if v is not None else f"⚠️ PDO перегрет у {team}")
+        lines += ["Факторы:"]
         f = p["features"]
         lines.append(f"🏥 Травмы: {_f_line(f, 'injuries')}")
         ig = f.get("injury_gate") or {}

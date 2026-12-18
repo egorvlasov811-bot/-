@@ -951,6 +951,11 @@ CLI `python -m footy preliminary [--sport nhl|nba] [--min-prob 0.68]
 - **Факторы модели** из БД: травмы (`nhl_injuries`: ручные флаги
   `nhl-injury add` + автопарсер `footy/injury_report.py` при снимке), вратари
   (`g_home/g_away/g_confirmed` снимка), B2B (расписание снимков).
+  **⚠️ PDO-перегретость** (18.12, только отображение): `last10_pdo > 1.05`
+  или `< 0.95` → флаг `pdo_overheated` в payload ноги + жёлтый бейдж
+  «⚠️ PDO перегрет ({команда}, last10={значение})» в дашборде и строка
+  «⚠️ PDO перегрет у {команда}: last10={значение}» в боте `/preliminary`;
+  NULL → флага нет. EV/вероятности не меняются.
 - **Авто-травмы NHL**: официальный `api.nhle.com/stats/rest/en/injury-report`
   проверен 2026-12-17 — 404; рабочий бесплатный аналог — ESPN
   `site.api.espn.com/.../nhl/injuries` (Out / Injured Reserve / Day-To-Day).

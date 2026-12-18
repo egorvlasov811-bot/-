@@ -170,6 +170,35 @@ def test_threshold_5pct_and_overconfidence(tmp_path):
     assert "overconfidence" in pp.render(full)
 
 
+def test_pdo_overheat_flag_display_only(tmp_path):
+    """PDO last10 >1.05 или <0.95 → флаг перегретости (бейдж/строка бота);
+    NULL → False; EV/вероятности не меняются."""
+    from footy import team_form
+    db, path = _db(tmp_path)
+    db.executescript(team_form.SCHEMA)
+    _seed(db)
+    cold = pp.collect_picks(db, now=NOW)
+    col = next(p for p in cold if p["home"] == "Колорадо")
+    assert col["pdo_overheated"] == {"home": False, "away": False}
+    db.execute("INSERT INTO nhl_team_form (team, taken_at, last10_pdo) "
+               "VALUES ('Колорадо', ?, 1.08)", (NOW.isoformat(),))
+    db.commit()
+    hot = pp.collect_picks(db, now=NOW)
+    h = next(p for p in hot if p["home"] == "Колорадо")
+    assert h["pdo_overheated"]["home"] is True
+    assert (h["ev"], h["prob"], h["prob_adj"]) == (col["ev"], col["prob"], col["prob_adj"])
+    assert "⚠️ PDO перегрет у Колорадо: last10=1.080" in pp.render(hot)
+    for val, expect in ((1.00, False), (None, False), (0.94, True)):
+        db.execute("UPDATE nhl_team_form SET last10_pdo=? WHERE team='Колорадо'", (val,))
+        db.commit()
+        p = next(p for p in pp.collect_picks(db, now=NOW) if p["home"] == "Колорадо")
+        assert p["pdo_overheated"]["home"] is expect
+        assert p["ev"] == col["ev"]
+    html = open(pp.__file__.replace("preliminary_picks.py", "static/dashboard.html"),
+                encoding="utf-8").read()
+    assert "pdo_overheated" in html and "PDO перегрет" in html and ".badge.warn" in html
+
+
 def test_dashboard_section_and_endpoint_wiring(tmp_path):
     from footy import web
     html = open(web.DASHBOARD, encoding="utf-8").read()
