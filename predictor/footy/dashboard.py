@@ -209,8 +209,9 @@ def _selections(db, rules=()) -> List[dict]:
 def _premium_board(db, rules=()) -> dict:
     """Три колонки дашборда: премиум-кандидат, превью ближайших окон, антилист.
     Только отображение: зеркалит фильтры premium_decide по vbank_cands
-    (padj ≥ 75%, цена не ниже честного порога, вратари подтверждены),
-    ничего не ставит и не меняет контуры. rules — бейдж/гейт reliability."""
+    (padj ≥ 75%, кэф ≥ PREMIUM_MIN_ODDS, цена не ниже честного порога,
+    вратари подтверждены), ничего не ставит и не меняет контуры.
+    rules — бейдж/гейт reliability."""
     import json
     from datetime import datetime, timedelta, timezone
     from . import model_audit as ma, roles, vbank
@@ -275,7 +276,8 @@ def _premium_board(db, rules=()) -> dict:
         ref = json.loads(r["ref"] or "{}")
         gk_ok = r["sport"] != "hockey" or bool(ref.get("conf"))
         gate = ma.gate_for(rules, p)
-        premium = p >= vbank.PREMIUM_MIN_P and price >= need and gk_ok and not gate
+        premium = (p >= vbank.PREMIUM_MIN_P and price >= need
+                   and price >= vbank.PREMIUM_MIN_ODDS and gk_ok and not gate)
         m["legs"].append({"bet": r["bet"], "price": price, "prob": p, "grp": r["grp"],
                           "premium": premium, "need": need,
                           "badge": ma.badge_for(rules, p)})
@@ -290,6 +292,9 @@ def _premium_board(db, rules=()) -> dict:
         elif price < need:
             m["anti"].append(f"{mm}: цена {price:.2f} вне коридора от {need:.2f} "
                              f"для {grp_label(r['bet'], r['grp'])} ({r['bet']})")
+        elif price < vbank.PREMIUM_MIN_ODDS:
+            m["anti"].append(f"{mm}: кэф {price:.2f} < {vbank.PREMIUM_MIN_ODDS:.2f} "
+                             f"— микро-кэф не для премиума ({r['bet']})")
         elif not gk_ok:
             m["anti"].append(f"{mm}: вратари не подтверждены ({r['bet']})")
         team, venue = leg_team(r)
@@ -372,7 +377,8 @@ def _premium(db_path) -> dict:
                      "result": c["result"], "pnl": (c["payout"] or 0) - c["stake"],
                      "kind": c["note"]})
     return {"bank": st["bank"], "start": vbank.PREMIUM_START,
-            "min_p": vbank.PREMIUM_MIN_P, "stake_rule": "¼ Келли · макс 5% банка",
+            "min_p": vbank.PREMIUM_MIN_P, "min_odds": vbank.PREMIUM_MIN_ODDS,
+            "stake_rule": "¼ Келли · макс 5% банка",
             "settled": len(settled), "pending": len(st["pending"]),
             "sgp_n": sum(1 for c in st["settled"] + st["pending"]
                          if c["note"] == "premium_sgp"),

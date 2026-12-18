@@ -484,6 +484,10 @@ def render(picks: List[dict], min_ev: Optional[float] = None) -> str:
         lines.append(f"🏒 Броски: {_f_line(f, 'shots')}")
         lines.append(f"✈️ Перелёты: {_f_line(f, 'travel')}")
         lines.append(f"⚖️ Судьи: {_f_line(f, 'referees')}")
+    from . import vbank
+    lines += ["", f"💎 Премиум-контур: ноги ≥{vbank.PREMIUM_MIN_P * 100:.0f}% и кэф "
+              f"≥ {vbank.PREMIUM_MIN_ODDS:.2f} по цене не ниже честной (окно T-60…T-10); "
+              "обычные ноги выше — без фильтра кэфа."]
     lines += ["", "Предварительно — не автоставка; сверка за 1–2 ч до матча."]
     return "\n".join(lines)
 

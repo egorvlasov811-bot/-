@@ -236,7 +236,7 @@ def test_premium_threshold_75_boundary(tmp_path):
 def test_premium_single_when_only_one_leg(tmp_path):
     from footy import vbank
     db = vbank.connect(str(tmp_path / "v.db"))
-    _pcand(db, "H1", "A1", 0.90, 1.20)
+    _pcand(db, "H1", "A1", 0.90, 1.30)   # кэф ≥ 1.25 (PREMIUM_MIN_ODDS с 18.12)
     now = datetime(2026, 12, 16, 19, 20, tzinfo=timezone.utc)   # T-40 мин — в окне сверки
     assert vbank.premium_decide(db, now) == 1
     n_legs = db.execute("SELECT COUNT(*) FROM picks WHERE source='bank' AND status='PREMIUM'").fetchone()[0]
@@ -254,7 +254,7 @@ def test_premium_no_stop_after_two_losses(tmp_path):
         db.execute("UPDATE coupons SET result=0.0, payout=0.0, settled_at=? "
                    "WHERE note='premium' AND result IS NULL", (now.isoformat(),))
         db.commit()
-    _pcand(db, "H3", "A3", 0.88, 1.22)
+    _pcand(db, "H3", "A3", 0.88, 1.28)   # кэф ≥ 1.25 (PREMIUM_MIN_ODDS с 18.12)
     assert vbank.premium_decide(db, now) == 1          # СТОП после 2 лузов не действует
 
 

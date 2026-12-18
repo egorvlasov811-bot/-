@@ -51,6 +51,9 @@ FOOTBALL_VALUE_LEAGUES = ("champions", "лига чемпионов", "premier l
                           "la liga", "bundesliga", "serie a", "ligue 1")
 PREMIUM_START = 10000.0      # премиум-контур: отдельный счёт, ноги от 75%
 PREMIUM_MIN_P = 0.75         # 18.12: снижен с 0.80 — за 2 дня 0 ставок, порог нереалистичен
+PREMIUM_MIN_ODDS = float(os.environ.get("FOOTY_PREMIUM_MIN_ODDS", "1.25"))
+# 18.12: микро-кэфы 1.09–1.12 не интересны премиуму/пре-премиуму; на одинары
+# «Песка» и ordinary preliminary не действует
 PREMIUM_T = (10, 60)         # окно сверки: от T-60 до T-10 минут до старта
 # сумма — ¼ Келли (stake_for): одинар ≤ 0.7%, двойник ≤ 0.5% банка
 
@@ -559,7 +562,8 @@ def _premium_bet_exists(db, home: str, away: str, day: str) -> bool:
 
 
 def premium_decide(db, now: Optional[datetime] = None) -> int:
-    """Премиум: самое проходимое — ноги padj ≥ 75% по цене не ниже честной.
+    """Премиум: самое проходимое — ноги padj ≥ 75% и кэф ≥ PREMIUM_MIN_ODDS
+    по цене не ниже честной.
     Окно сверки T-60…T-10 минут до старта (вратари, травмы, движение цены).
     Двойник из двух лучших ног разных матчей (если комбо не в минус),
     иначе одинар лучшей ноги."""
@@ -572,7 +576,8 @@ def premium_decide(db, now: Optional[datetime] = None) -> int:
     hi = (now + timedelta(minutes=PREMIUM_T[1])).isoformat()
     rows = [dict(r) for r in db.execute(
         "SELECT * FROM vbank_cands WHERE kickoff BETWEEN ? AND ? AND padj >= ? "
-        "AND price IS NOT NULL", (lo, hi, PREMIUM_MIN_P)).fetchall()]
+        "AND price IS NOT NULL AND price >= ?",
+        (lo, hi, PREMIUM_MIN_P, PREMIUM_MIN_ODDS)).fetchall()]
     # гейт reliability: бакеты, где модель завышает p (Δ≤−3 п.п., n≥30) и CLV
     # real_bets не подтверждён — ноги не для банка (только отображение в UI)
     from . import model_audit as ma
@@ -617,8 +622,9 @@ def premium_decide(db, now: Optional[datetime] = None) -> int:
 
 def _premium_sgp(db, rows: List[dict]) -> int:
     """Отдельная группа премиума — same-game комбо с joint из матрицы счёта.
-    Ноги ≥ 75% по цене не ниже честной, вратари подтверждены; НБА и пары без
-    joint запрещены (_combo_prob). Ранжирование — по joint: самое проходимое.
+    Ноги ≥ 75% и кэф ≥ PREMIUM_MIN_ODDS по цене не ниже честной, вратари
+    подтверждены; НБА и пары без joint запрещены (_combo_prob).
+    Ранжирование — по joint: самое проходимое.
     Одна ставка на матч: матчи, где уже есть премиум-ставка, пропускаются."""
     from . import express as ex
     from .value import min_price
@@ -627,6 +633,8 @@ def _premium_sgp(db, rows: List[dict]) -> int:
         return 0
     by_match: Dict[tuple, Dict[str, dict]] = {}
     for c in rows:
+        if c["price"] < PREMIUM_MIN_ODDS:
+            continue
         if c["price"] < min_price(c["padj"]):
             continue
         if (c.get("sport") or "football") == "hockey" and not goalies_ok(c):
