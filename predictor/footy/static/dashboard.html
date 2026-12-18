@@ -129,7 +129,7 @@
 <button onclick="setPrelimFilter('nba')">🏀 NBA</button>
 <button onclick="setPrelimFilter('football')">⚽ Футбол</button>
 <button onclick="fetchPreliminary(2)" title="только матчи со стартом через 1–2 часа (вратари подтверждены, свежие снимки)">🔄 Обновить за 1–2 ч до матча</button>
-<button id="prelim-value" onclick="togglePrelimValue()" title="вероятные ноги без EV ≥ +5% или с overconfidence — не для банка">💎 только валуи (EV≥+5%): ВКЛ</button>
+<button id="prelim-value" onclick="togglePrelimValue()" title="вероятные ноги без EV ≥ +8% или с overconfidence — не для банка">💎 только валуи (EV≥+8%): ВКЛ</button>
 <span class="muted" id="prelim-status"></span>
 </p>
 <div id="prelim"></div>
@@ -164,7 +164,7 @@
 <p style="margin:6px 0 0"><a class="btn" href="http://127.0.0.1:8060" target="_blank">🎰 Открыть песочницу — ставить здесь</a></p>
 <div class="grid" id="vbank"></div>
 <div class="grid" id="mysb"></div>
-<h2 style="margin-top:18px">🏆 Премиум <span class="desc">отдельный счёт — самое проходимое: ноги с шансом ≥ 75% и кэфом ≥ 1.25 по цене не ниже честной; двойник из двух лучших ног разных матчей, иначе одинар; сумма — ¼ Келли (макс 5% премиум-банка)</span></h2>
+<h2 style="margin-top:18px">🏆 Премиум <span class="desc">отдельный счёт — самое проходимое: ноги с шансом ≥ 80% и кэфом ≥ 1.25 по цене не ниже честной; двойник из двух лучших ног разных матчей, иначе одинар; сумма — ¼ Келли (макс 5% премиум-банка)</span></h2>
 <div class="grid" id="premium"></div>
 <div class="card" style="margin-top:10px"><div class="muted">История премиума (последние расчёты)</div><div id="premium-hist" style="margin-top:6px"></div></div>
 </details>
@@ -365,7 +365,7 @@ function renderBoard(pb) {
     <span class="badge">💎 премиум-кандидат</span>
     ${c.combo ? `<div class="cand-combo">🔗 ${c.combo}</div>` : ""}
     <div class="muted" style="margin-top:8px">окно сверки T-60…T-10 · ${hhmm(c.window_open)} МСК · <span class="rel" data-open="${c.window_open}"></span></div>`
-    : `<div class="muted">нет премиум-кандидатов с кэфом ≥ 1.25: нужны ноги от 75% по цене не ниже честной в окне T-60…T-10</div>`);
+    : `<div class="muted">нет премиум-кандидатов с кэфом ≥ 1.25: нужны ноги от 80% по цене не ниже честной в окне T-60…T-10</div>`);
   const sgp = pb.sgp || [];
   C.innerHTML += `<h3 style="margin-top:14px">💎 Same-game с joint <span class="desc">отдельная группа</span></h3>` +
     (sgp.length ? sgp.map(s => `
@@ -680,7 +680,7 @@ function render(d) {
   ].join("") : card("Архив советов", "пусто", ["<div class='muted'>советы ещё не рассчитывались — можно влить историю из ТГ-бота текстом</div>"]));
   const c = d.calibration;
   const bl = d.blend_calibration || [];
-  const blendHtml = bl.length ? `<h3 style="margin-top:12px">🎯 Калибровка модели <span class="desc">адаптивный blend по rolling CLV: вес модели в смеси с Shin-рынком; CLV&lt;0 снижает вес, CLV&gt;0 повышает; коридор [0.3, 0.7], n&lt;10 — без обновления</span></h3>
+  const blendHtml = bl.length ? `<h3 style="margin-top:12px">🎯 Калибровка модели <span class="desc">адаптивный blend по rolling CLV: вес модели в смеси с Shin-рынком; CLV&lt;0 снижает вес, CLV&gt;0 повышает; коридор [0.3, 1.0] (env FOOTY_BLEND_MIN/MAX), n&lt;10 — без обновления</span></h3>
     <table><tr><th>спорт</th><th>blend</th><th>CLV mean</th><th>n</th></tr>${bl.map(b =>
       `<tr><td class="nowrap">${b.sport}</td><td>${b.blend.toFixed(2)}</td><td>${b.clv_mean == null ? "—" : pc(b.clv_mean)}</td><td>${b.n}</td></tr>`).join("")}</table>` : "";
   document.getElementById("calibration").innerHTML = err(c) || (c.reliability && c.reliability.length
@@ -707,7 +707,7 @@ function setPrelimFilter(f) { prelimFilter = f; renderPrelim(); }
 function togglePrelimValue() {
   prelimValueOnly = !prelimValueOnly;
   document.getElementById("prelim-value").textContent =
-    "💎 только валуи (EV≥+5%): " + (prelimValueOnly ? "ВКЛ" : "ВЫКЛ");
+    "💎 только валуи (EV≥+8%): " + (prelimValueOnly ? "ВКЛ" : "ВЫКЛ");
   renderPrelim();
 }
 async function fetchPreliminary(hours) {
@@ -772,7 +772,7 @@ function renderPrelim() {
         <div class="sel-match">${p.home} — ${p.away}</div>
         <div class="sel-bet">▸ ${p.label}</div>
         <div class="prob">${prob} · <span class="${cls(p.ev)}">EV ${(p.ev * 100).toFixed(1)}%</span></div>
-        ${p.is_value ? `<span class="badge prem">💎 валуй EV ${(p.ev * 100).toFixed(1)}%</span>` : (p.ev >= 0.05 && p.prob_adj > 0.75 && 1 / p.price < 0.70 ? `<span class="badge over">⚠️ overconfidence (модель >75%, рынок <70%) — не для банка</span>` : `<span class="badge shadow">только вероятная (${p.ev <= 0 ? "EV≤0" : "EV<+5%"}) — не для банка</span>`)}
+        ${p.is_value ? `<span class="badge prem">💎 валуй EV ${(p.ev * 100).toFixed(1)}%</span>` : (p.ev >= 0.08 && p.prob_adj > 0.75 && 1 / p.price < 0.70 ? `<span class="badge over">⚠️ overconfidence (модель >75%, рынок <70%) — не для банка</span>` : `<span class="badge shadow">только вероятная (${p.ev <= 0 ? "EV≤0" : "EV<+8%"}) — не для банка</span>`)}
         ${["home", "away"].filter(s => (p.pdo_overheated || {})[s]).map(s => {
           const v = (p.features.pdo_last10 || {})[s];
           return `<span class="badge warn">⚠️ PDO перегрет (${s === "home" ? p.home : p.away}, last10=${v != null ? v.toFixed(3) : "—"})</span>`;
@@ -785,7 +785,7 @@ function renderPrelim() {
         ${prelimFactors(p.features).map(([k, v]) => `<div class="muted">${k}: ${v}</div>`).join("")}
       </div></div></div>`;
   }).join("") : (prelimData.length
-    ? "<span class='muted'>валуев (EV≥+5% без overconfidence) нет — вероятные ноги скрыты фильтром «только валуи»</span>"
+    ? "<span class='muted'>валуев (EV≥+8% без overconfidence) нет — вероятные ноги скрыты фильтром «только валуи»</span>"
     : "<span class='muted'>ног ≥68% пока нет — появятся после фикс-снимка 21:00 МСК и динамиков</span>");
 }
 setInterval(() => fetchPreliminary(prelimHours), 5 * 60 * 1000);

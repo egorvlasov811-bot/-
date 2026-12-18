@@ -5,7 +5,7 @@
 snapshot-all/journal run). Периодные ноги NHL дополнительно оцениваются
 rolling-слоем (rolling_form.leg_estimate) по extra_lines; периодные ноги
 NBA/футбола — по честной линии Shin из extra_lines (source='market', без
-де-байаса, только p≥68% и EV≥+5% без overconfidence; у футбола RU-цен половин нет → ног пока
+де-байаса, только p≥68% и EV≥+8% без overconfidence; у футбола RU-цен половин нет → ног пока
 нет, справка без EV — в itb-reference). Только чтение БД —
 0 запросов к API (ни платных, ни бесплатных): дашборд/бот не дёргают сеть.
 
@@ -32,7 +32,7 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
 MIN_PROB = 0.68
-BOT_MIN_EV = 0.05            # отбор валуев: EV ≥ +5% (после де-байаса)
+BOT_MIN_EV = 0.08            # отбор валуев: EV ≥ +8% (после де-байаса; 18.12: было +5%)
 PDO_HOT, PDO_COLD = 1.05, 0.95   # границы перегретости PDO last10 (бейдж, не расчёт)
 OVERCONF_P = 0.75            # модель уверена >75%…
 OVERCONF_IMPLIED = 0.70      # …а рынок даёт <70% (1/кэф) → overconfidence
@@ -243,7 +243,7 @@ def collect_picks(db, sport: Optional[str] = None, min_prob: float = MIN_PROB,
                   value_only: bool = False) -> List[dict]:
     """Ноги модели ≥ min_prob (до де-байаса) по последним снимкам будущих
     матчей. hours_before=2 — только матчи со стартом через 1–2 часа.
-    is_value = EV ≥ +5% (после де-байаса) И не overconfidence (модель >75%
+    is_value = EV ≥ +8% (после де-байаса) И не overconfidence (модель >75%
     при рынке <70%): вероятная нога без EV — не сигнал к ставке;
     value_only=True оставляет только валуи."""
     from . import value_bets as vb
@@ -376,7 +376,7 @@ def _market_period_legs(db, snap: dict, min_prob: float, base: dict,
                         now: datetime, sport: str = "nba") -> List[dict]:
     """Периодные ноги NBA/футбола из extra_lines: p = честная линия Shin
     (рынок, не модель) — де-байас не применяется (калибровка построена на
-    модельных p). Порог p ≥ min_prob и EV ≥ +5%: без перевеса нога не
+    модельных p). Порог p ≥ min_prob и EV ≥ +8%: без перевеса нога не
     показывается; overconfidence (p>75% при рынке <70%) → is_value=False.
     У футбола RU-цен половин нет → ru NULL → ног нет (справка без EV живёт
     в itb-reference)."""

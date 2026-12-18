@@ -94,12 +94,13 @@ def test_configurable_threshold(tmp_path, monkeypatch):
 
 def test_sandbox_micro_odds_unchanged(tmp_path):
     """Регрессия: одинар «Песка» (vbank.decide) микро-кэфы принимает —
-    p=0.95 @1.09 даёт EV +3.55% и edge 3.3 п.п. ≥ порогов «Песка»."""
+    p=0.95 @1.12 даёт EV +6.4% и edge 5.7 п.п. ≥ порогов «Песка»
+    (MIN_EV 0.05 с 18.12 вечера; @1.09 дал бы +3.55% < 5%)."""
     db = vbank.connect(str(tmp_path / "p.db"))
-    _cand(db, "H", "A", "ТБ 3.5 (осн. время)", 0.95, 1.09)
+    _cand(db, "H", "A", "ТБ 3.5 (осн. время)", 0.95, 1.12)
     assert vbank.decide(db, NOW) >= 1
     c = db.execute("SELECT note, price FROM coupons WHERE note='single'").fetchone()
-    assert c is not None and abs(c["price"] - 1.09) < 1e-9
+    assert c is not None and abs(c["price"] - 1.12) < 1e-9
 
 
 def test_preliminary_micro_odds_unchanged(tmp_path):

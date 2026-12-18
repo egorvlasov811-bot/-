@@ -221,15 +221,16 @@ def test_premium_picks_double_from_high_prob_legs(tmp_path):
     assert vbank.state(db)["bank"] == vbank.START
 
 
-def test_premium_threshold_75_boundary(tmp_path):
-    """Порог премиума 75% (18.12, был 80%): p=0.76 попадает, p=0.74 — нет."""
+def test_premium_threshold_80_boundary(tmp_path):
+    """Порог премиума 80% (18.12 вечер, днём был 0.75): p=0.81 попадает,
+    p=0.79 — нет."""
     from footy import vbank
     now = datetime(2026, 12, 16, 19, 20, tzinfo=timezone.utc)   # T-40 мин — в окне
-    db = vbank.connect(str(tmp_path / "p76.db"))
-    _pcand(db, "H1", "A1", 0.76, 1.35)     # EV +2.6%, цена ≥ min_price(0.76)
+    db = vbank.connect(str(tmp_path / "p81.db"))
+    _pcand(db, "H1", "A1", 0.81, 1.35)     # цена ≥ min_price(0.81)=1.25, кэф ≥ 1.25
     assert vbank.premium_decide(db, now) == 1
-    db2 = vbank.connect(str(tmp_path / "p74.db"))
-    _pcand(db2, "H1", "A1", 0.74, 1.40)    # EV +3.6%, но p < 75%
+    db2 = vbank.connect(str(tmp_path / "p79.db"))
+    _pcand(db2, "H1", "A1", 0.79, 1.40)    # EV +10.6%, но p < 80%
     assert vbank.premium_decide(db2, now) == 0
 
 

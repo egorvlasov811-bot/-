@@ -136,16 +136,17 @@ def test_is_value_split_and_value_only(tmp_path):
 
 
 def test_threshold_5pct_and_overconfidence(tmp_path):
-    """Порог отбора +5% (18.12): EV+3% не попадает; EV+6% при модели 72%
-    попадает; модель 78% при рынке 68% (EV+14.7%) — overconfidence, не валуй.
-    Числа согласованы: implied = 1/кэф, EV = p·кэф − 1 (пример ТЗ «+6% при
-    рынке 74%» арифметически невозможен: EV = 0.72/0.74 − 1 < 0)."""
+    """Порог отбора +8% (18.12 вечер, было +5%): EV+3% и EV+5.9% не попадают;
+    EV+8% при модели 72% попадает; модель 78% при рынке 68% (EV+14.7%) —
+    overconfidence, не валуй. Числа согласованы: implied = 1/кэф, EV = p·кэф − 1
+    (пример ТЗ «+6% при рынке 74%» арифметически невозможен: EV = 0.72/0.74 − 1 < 0)."""
     db, path = _db(tmp_path)
     start = (NOW + timedelta(hours=5)).isoformat()
     db.execute("INSERT INTO nhl_snapshots (id, taken_at, game_id, home, away, start) "
                "VALUES (1, ?, 7, 'H', 'A', ?)", (NOW.isoformat(), start))
     cases = [("ml", "home", "", .70, 1.4714, "EV3"),        # +3.0%
-             ("totals", "over", "5.5", .72, 1.4706, "EV6"),  # +5.9%, implied 68%
+             ("totals", "over", "5.5", .72, 1.4706, "EV6"),  # +5.9% — между порогами
+             ("totals", "over", "6.5", .72, 1.50, "EV8"),    # +8.0%, implied 67%
              ("spreads", "home", "-1.5", .78, 1.4706, "OC")]  # +14.7%, модель 78%
     for i, (mk, side, pt, model, price, tag) in enumerate(cases):
         db.execute("INSERT INTO nhl_lines VALUES (1, 7, ?, ?, ?, .70, ?, ?)",
@@ -161,15 +162,17 @@ def test_threshold_5pct_and_overconfidence(tmp_path):
     db.commit()
     full = pp.collect_picks(db, now=NOW)
     by = {p["label"]: p for p in full}
-    assert by["EV3"]["is_value"] is False                  # ниже порога +5%
-    assert by["EV6"]["is_value"] is True                   # 72% ≤ 75% — не overconf
+    assert by["EV3"]["is_value"] is False                  # ниже порога +8%
+    assert by["EV6"]["is_value"] is False                  # +5.9% < +8% (было валуем)
+    assert by["EV8"]["is_value"] is True                   # 72% ≤ 75% — не overconf
     assert by["OC"]["is_value"] is False                   # 78% > 75%, рынок 68%
     mkt = next(p for p in full if p["source"] == "market")
     assert mkt["is_value"] is False                        # рыночная нога тоже под фильтром
     vo = pp.collect_picks(db, now=NOW, value_only=True)
-    assert [p["label"] for p in vo] == ["EV6"]
+    assert [p["label"] for p in vo] == ["EV8"]
     text = pp.render(full, min_ev=pp.BOT_MIN_EV)
-    assert "EV6" in text and "OC" not in text and "EV3" not in text
+    assert "EV8" in text and "OC" not in text and "EV3" not in text
+    assert "EV6" not in text
     assert "overconfidence" in pp.render(full)
 
 
