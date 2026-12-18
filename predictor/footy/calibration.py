@@ -76,10 +76,15 @@ def _ensure_blend_cols(db: sqlite3.Connection) -> None:
 
 def _migrate_blend(db: sqlite3.Connection) -> None:
     _ensure_blend_cols(db)
-    for sp, w in SEED_BLEND.items():
-        db.execute("INSERT OR IGNORE INTO calibration_params (sport, a, b, n, blend) "
-                   "VALUES (?,?,?,0,?)", (sp, 1.0, 0.0, w))
-    db.commit()
+    # сид только отсутствующих строк: в steady-state ни одной записи —
+    # иначе connect() внутри analyze берёт WAL write-lock и сам себя
+    # блокирует, если вызывающий держит незакоммиченную транзакцию
+    have = {r[0] for r in db.execute("SELECT sport FROM calibration_params")}
+    missing = [(sp, w) for sp, w in SEED_BLEND.items() if sp not in have]
+    if missing:
+        db.executemany("INSERT OR IGNORE INTO calibration_params (sport, a, b, n, blend) "
+                       "VALUES (?,?,?,0,?)", [(sp, 1.0, 0.0, w) for sp, w in missing])
+        db.commit()
 
 
 def _sport_key(sport: str) -> str:

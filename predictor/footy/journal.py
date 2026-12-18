@@ -129,6 +129,10 @@ def record(service, db: sqlite3.Connection, competitions: Sequence[str] = DEFAUL
                            line.get("event_id", ""), db=db, now=now)
             except Exception as e:
                 print(f"football extra: {e}")
+            # коммит после каждого матча: иначе открытая транзакция этого
+            # соединения блокирует вторые писатели внутри analyze (WAL
+            # self-lock, найден 18.12 по стеку faulthandler)
+            db.commit()
     db.commit()
     return n
 
