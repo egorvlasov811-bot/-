@@ -126,6 +126,7 @@
 <button onclick="setPrelimFilter('all')">Все</button>
 <button onclick="setPrelimFilter('nhl')">🏒 NHL</button>
 <button onclick="setPrelimFilter('nba')">🏀 NBA</button>
+<button onclick="setPrelimFilter('football')">⚽ Футбол</button>
 <button onclick="fetchPreliminary(2)" title="только матчи со стартом через 1–2 часа (вратари подтверждены, свежие снимки)">🔄 Обновить за 1–2 ч до матча</button>
 <button id="prelim-value" onclick="togglePrelimValue()" title="вероятные ноги без EV ≥ +1% — не для банка">💎 только валуи (EV≥+1%): ВКЛ</button>
 <span class="muted" id="prelim-status"></span>
@@ -733,7 +734,7 @@ function renderPrelim() {
   const rows = prelimData.filter(p => (prelimFilter === "all" || p.sport === prelimFilter)
     && (!prelimValueOnly || p.is_value));
   document.getElementById("prelim").innerHTML = rows.length ? rows.map(p => {
-    const icon = p.sport === "nhl" ? "🏒" : "🏀";
+    const icon = {nhl: "🏒", nba: "🏀", football: "⚽"}[p.sport] || "🏒";
     const ko = new Date(p.start).toLocaleString("ru-RU", MSK);
     const gd = p.features.goalie_disagree || {};
     const ig = p.features.injury_gate || {};
@@ -794,7 +795,7 @@ async function fetchItbRef() {
     document.getElementById("itbref-status").textContent =
       `матчей: ${ms.length} · обновлено ${new Date().toLocaleTimeString("ru-RU")}`;
     if (!ms.length) {
-      el.innerHTML = "<span class='muted'>будущих матчей NHL/NBA в снимках нет</span>";
+      el.innerHTML = "<span class='muted'>будущих матчей NHL/NBA/футбола в снимках нет</span>";
       return;
     }
     const keepNhl = ["🏥 Травмы", "🥅 Вратари", "📈 GSAx", "🔄 B2B", "📊 PDO"];
@@ -812,7 +813,7 @@ async function fetchItbRef() {
         return tl.length ? `<div style="margin:4px 0 0 8px"><b>${t}</b></div>` + tl.map(itbLine).join("") : "";
       };
       const itb = teamBlock(m.home) + teamBlock(m.away) + (m.period || []).map(itbLine).join("");
-      return `<div class="card" style="margin:8px 0"><b>${nhl ? "🏒" : "🏀"} ${m.home} — ${m.away}</b>
+      return `<div class="card" style="margin:8px 0"><b>${{nhl: "🏒", nba: "🏀", football: "⚽"}[m.sport || "nhl"] || "🏒"} ${m.home} — ${m.away}</b>
         <span class="muted">${new Date(m.start).toLocaleString("ru-RU", MSK)}</span>
         ${nhl ? `<div class="muted">🏥 Травмы звёзд: ${stars}</div>` : ""}${feats}
         ${itbBlock(m.period_totals, "📊 Тотал периода", "нет данных (extra_lines пуст)")}

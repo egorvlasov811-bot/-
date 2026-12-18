@@ -153,6 +153,40 @@ def test_nba_three_blocks_and_market_lines(tmp_path):
     assert len(vo[0]["lines"]) == 1
 
 
+def test_football_first_half_blocks_no_ev(tmp_path):
+    """Футбол: снимки из snapshots (kickoff), блоки 1-го тайма из extra_lines;
+    RU-цен половин нет → «цена не установлена», EV не считается."""
+    db = hj.connect(str(tmp_path / "fb.db"))
+    home, away = "Brentford", "Newcastle United"
+    start = (NOW + timedelta(hours=20)).isoformat()
+    db.execute("INSERT INTO snapshots (id, taken_at, competition, fixture_id, home, "
+               "away, kickoff, basis, p_home, p_draw, p_away, m_home, m_draw, m_away, "
+               "p_over25, lam_h, lam_a, f_home, f_draw, f_away, f_over25, books) "
+               "VALUES (1, ?, 'PL', 77, ?, ?, ?, 'market', .4, .3, .3, .4, .3, .3, "
+               ".5, 1.5, 1.2, NULL, NULL, NULL, NULL, 5)",
+               (NOW.isoformat(), home, away, start))
+    ins = ("INSERT INTO extra_lines (sport, game_id, taken_at, market, side, point, "
+           "fair, ru, ev, home, away, start) VALUES ('football', 'hashF', ?, ?, ?, ?, "
+           "?, NULL, NULL, ?, ?, ?)")
+    db.execute(ins, (NOW.isoformat(), "totals_h1", "over", "1", .55, home, away, start))
+    db.execute(ins, (NOW.isoformat(), "team_totals_h1", "team1_over", "0.5", .7,
+                     home, away, start))
+    db.execute(ins, (NOW.isoformat(), "spreads_h1", "home", "-0.5", .52, home, away, start))
+    db.commit()
+    ms = ir.collect(db, sport="football", now=NOW)
+    assert len(ms) == 1
+    m = ms[0]
+    assert m["sport"] == "football" and m["lines"] == []
+    assert m["period_totals"][0]["label"] == "ТБ 1 (1-й тайм)"
+    assert m["period"][0]["label"] == f"ИТБ {home} 0.5 (1-й тайм)"
+    assert m["period_spreads"][0]["label"] == f"Фора {home} -0.5 (1-й тайм)"
+    assert all(l["ev"] is None and l["price"] is None
+               for l in m["period_totals"] + m["period"] + m["period_spreads"])
+    text = ir.render(ms)
+    assert "⚽" in text and "1-й тайм" in text and "цена не установлена" in text
+    assert "1-я половина" not in text
+
+
 def test_dashboard_and_cli_wiring(tmp_path):
     from pathlib import Path
     root = Path(__file__).resolve().parents[1]

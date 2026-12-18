@@ -120,6 +120,15 @@ def record(service, db: sqlite3.Connection, competitions: Sequence[str] = DEFAUL
                 continue
             _save_snapshot(db, d, f, now)
             n += 1
+            try:   # доп. рынки 1-го тайма: только премиум-нога (гейт в collect)
+                from . import extra_markets as em
+                from .round_analyzer import lookup_odds
+                line = lookup_odds(service.odds_map(comp), f.home, f.away) or {}
+                v = em.football_view(d, line.get("sport", ""))
+                em.collect(v, "football", service.odds_provider,
+                           line.get("event_id", ""), db=db, now=now)
+            except Exception as e:
+                print(f"football extra: {e}")
     db.commit()
     return n
 

@@ -1,4 +1,4 @@
-"""Справка «Периодные рынки (тотал/ИТБ/фора)» NHL/NBA: три блока —
+"""Справка «Периодные рынки (тотал/ИТБ/фора)» NHL/NBA/футбол: три блока —
 📊 тотал периода, 🎯 ИТБ команд (основное время + периодные), ⚖️ фора
 периода. Модельные вероятности ИТБ + цены Пари/Фонбет, EV, краткие фичи
 модели; периодные тоталы/форы — честная линия Shin из extra_lines («рынок»).
@@ -38,7 +38,10 @@ def _main_lines(db, snap: dict, sport: str = "nhl") -> tuple:
     """(линии, taken_at снимка линий). Последний снимок с рынком team:
     лёгкие/динамические снимки его не пишут. Модельная p — из picks журнала,
     где её нет — честная линия Shin с пометкой «(рынок)», без бейджа модели.
-    NHL side='home_over'/'away_over'; NBA side='<команда>_over'."""
+    NHL side='home_over'/'away_over'; NBA side='<команда>_over'.
+    Футбол: таблица snapshots не хранит линий по рынкам — основной блок пуст."""
+    if sport == "football":
+        return [], None
     s_t, l_t, p_t = pp.SPORTS[sport]
     row = db.execute(f"SELECT MAX(snapshot_id) FROM {l_t} WHERE game_id=? "
                      "AND market='team'", (snap["game_id"],)).fetchone()
@@ -75,11 +78,14 @@ def _main_lines(db, snap: dict, sport: str = "nhl") -> tuple:
     return out, (ts["taken_at"] if ts else None)
 
 
+SP_KEY = {"nhl": "hockey", "nba": "basketball", "football": "football"}
+
+
 def _period_lines(db, snap: dict, now: datetime, sport: str = "nhl") -> List[dict]:
     """Периодные ИТБ команд из extra_lines. NHL: rolling-оценка модели,
-    где её нет — Shin («рынок»); NBA: только Shin (rolling-слоя нет)."""
+    где её нет — Shin («рынок»); NBA/футбол: только Shin (rolling-слоя нет)."""
     from . import extra_markets as em, rolling_form
-    sp_key = "hockey" if sport == "nhl" else "basketball"
+    sp_key = SP_KEY[sport]
     markets = ("team_totals_p1", "team_totals_p2") if sport == "nhl" \
         else ("team_totals_h1",)
     ph = ",".join("?" * len(markets))
@@ -117,7 +123,7 @@ def _period_lines(db, snap: dict, now: datetime, sport: str = "nhl") -> List[dic
                     "badge": _badge(p, ev) if model else "",
                     "period": em._period_key(r["market"]), "kind": "itb",
                     "label": em._label(r["market"], r["side"], r["point"],
-                                       snap["home"], snap["away"]),
+                                       snap["home"], snap["away"], sport),
                     "model": model})
     out.sort(key=lambda x: (str(x["period"]), x["ev"] is None, -(x["ev"] or 0)))
     return out
@@ -128,7 +134,7 @@ def _period_market_lines(db, snap: dict, now: datetime, sport: str,
     """Тоталы/форы периодов из extra_lines: честная линия Shin («рынок»),
     без модельного бейджа. kind: 'total' | 'spread'."""
     from . import extra_markets as em
-    sp_key = "hockey" if sport == "nhl" else "basketball"
+    sp_key = SP_KEY[sport]
     markets = (("totals_p1", "totals_p2", "totals_h1", "totals_q1")
                if kind == "total" else
                ("spreads_p1", "spreads_p2", "spreads_h1", "spreads_q1"))
@@ -156,7 +162,7 @@ def _period_market_lines(db, snap: dict, now: datetime, sport: str,
                     "prob": p, "price": price, "ev": ev, "badge": "",
                     "period": em._period_key(r["market"]), "kind": kind,
                     "label": em._label(r["market"], r["side"], r["point"],
-                                       snap["home"], snap["away"]),
+                                       snap["home"], snap["away"], sport),
                     "model": False})
     out.sort(key=lambda x: (str(x["period"]), x["ev"] is None, -(x["ev"] or 0)))
     return out
@@ -164,17 +170,19 @@ def _period_market_lines(db, snap: dict, now: datetime, sport: str,
 
 def collect(db, sport: str = "nhl", now: Optional[datetime] = None,
             value_only: bool = False) -> List[dict]:
-    """sport: nhl | nba | all. value_only оставляет только модельные 💎-линии
-    (рыночные тоталы/форы периодов — справка без модельного бейджа)."""
+    """sport: nhl | nba | football | all. value_only оставляет только модельные
+    💎-линии (рыночные тоталы/форы периодов — справка без модельного бейджа)."""
     now = now or datetime.now(timezone.utc)
-    sports = [s.lower() for s in ("nhl", "nba")] if sport.lower() == "all" \
-        else [sport.lower()]
+    sports = [s.lower() for s in ("nhl", "nba", "football")] \
+        if sport.lower() == "all" else [sport.lower()]
     out = []
     for sp in sports:
-        if sp not in pp.SPORTS:
+        if sp not in SP_KEY:
             continue
-        s_t = pp.SPORTS[sp][0]
-        for snap in pp._latest_games(db, s_t, now):
+        s_t = "snapshots" if sp == "football" else pp.SPORTS[sp][0]
+        snaps = pp._football_games(db, now) if sp == "football" \
+            else pp._latest_games(db, s_t, now)
+        for snap in snaps:
             lines, lines_ts = _main_lines(db, snap, sp)
             period = _period_lines(db, snap, now, sp)
             totals = _period_market_lines(db, snap, now, sp, "total")
@@ -220,11 +228,11 @@ def _block(lines: List[dict], title: str, empty: str) -> List[str]:
 
 def render(matches: List[dict]) -> str:
     if not matches:
-        return "📋 Периодные рынки: будущих матчей NHL/NBA в снимках нет."
+        return "📋 Периодные рынки: будущих матчей NHL/NBA/футбола в снимках нет."
     lines = ["📋 Периодные рынки (тотал/ИТБ/фора) — справка, не сигнал:"]
     for m in matches:
         ko = pp._dt(m["start"]).astimezone(pp.MSK).strftime("%d.%m %H:%M")
-        icon = "🏒" if m.get("sport", "nhl") == "nhl" else "🏀"
+        icon = {"nhl": "🏒", "nba": "🏀", "football": "⚽"}.get(m.get("sport", "nhl"), "🏒")
         lines.append(f"\n{icon} {m['home']} — {m['away']}, {ko} МСК")
         f = m["features"]
         if m.get("sport", "nhl") == "nhl":

@@ -194,3 +194,33 @@ def test_nba_period_market_legs(tmp_path):
     # бот/дашборд без спорт-фильтра видят оба вида
     allp = pp.collect_picks(db, now=NOW)
     assert {p["sport"] for p in allp} == {"nhl", "nba"}
+
+
+def test_football_period_legs_need_ru_price(tmp_path):
+    """Футбол: нога 1-го тайма появляется только с RU-ценой и EV≥+1%;
+    без цены (реальность Пари/Фонбет) — ног нет, справка живёт в itb-reference."""
+    db, path = _db(tmp_path)
+    _seed(db)
+    start = (NOW + timedelta(hours=20)).isoformat()
+    db.execute("INSERT INTO snapshots (id, taken_at, competition, fixture_id, home, "
+               "away, kickoff, basis, p_home, p_draw, p_away, m_home, m_draw, m_away, "
+               "p_over25, lam_h, lam_a, f_home, f_draw, f_away, f_over25, books) "
+               "VALUES (1, ?, 'PL', 77, 'Brentford', 'Newcastle United', ?, 'market', "
+               ".4, .3, .3, .4, .3, .3, .5, 1.5, 1.2, NULL, NULL, NULL, NULL, 5)",
+               (NOW.isoformat(), start))
+    ins = ("INSERT INTO extra_lines (sport, game_id, taken_at, market, side, point, "
+           "fair, ru, ev, home, away, start) VALUES ('football', 'hF', ?, ?, ?, ?, "
+           "?, ?, ?, 'Brentford', 'Newcastle United', ?)")
+    db.execute(ins, (NOW.isoformat(), "totals_h1", "over", "1", .72, None, None, start))
+    db.commit()
+    assert [p for p in pp.collect_picks(db, sport="football", now=NOW)
+            if p["source"] == "market"] == []          # RU-цены нет → ног нет
+    db.execute("UPDATE extra_lines SET ru=1.5, ev=.08 WHERE market='totals_h1'")
+    db.commit()
+    legs = [p for p in pp.collect_picks(db, sport="football", now=NOW)
+            if p["source"] == "market"]
+    assert len(legs) == 1
+    leg = legs[0]
+    assert leg["sport"] == "football" and leg["label"].endswith("(1-й тайм) (рынок)")
+    assert leg["prob"] == leg["prob_adj"] == 0.72 and leg["is_value"]
+    assert "⚽" in pp.render(legs)

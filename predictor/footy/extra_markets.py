@@ -28,10 +28,15 @@ from typing import List, Optional
 MARKETS = {"hockey": ("team_totals", "team_totals_p1", "team_totals_p2",
                       "totals_p1", "totals_p2", "spreads_p1", "spreads_p2"),
            "basketball": ("team_totals", "team_totals_h1", "totals_h1", "totals_q1",
-                          "spreads_h1", "spreads_q1")}
+                          "spreads_h1", "spreads_q1"),
+           # футбол: 1-й тайм. Ключи The Odds API — totals_h1/spreads_h1/
+           # team_totals_h1 (first_half_* не существует, 422 проверено 18.12);
+           # только премиум-матчи (~3 кредита/матч)
+           "football": ("totals_h1", "spreads_h1", "team_totals_h1")}
 # тот же фильтр, что у основных советов: коридор 1.2–1.8, EV ≥ +1%
 PRICE_LO, PRICE_HI, MIN_EV = 1.2, 1.8, 0.01
-SPORT_KEY = {"hockey": "icehockey_nhl", "basketball": "basketball_nba"}
+SPORT_KEY = {"hockey": "icehockey_nhl", "basketball": "basketball_nba",
+             "football": "soccer_epl"}   # футбол: точный ключ лиги в v.sport_key
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS extra_lines (
@@ -65,22 +70,50 @@ def _premium_leg(v) -> bool:
                and b.ru >= min_price(b.prob) for b in v.bets)
 
 
+def football_view(d: dict, sport_key: str = ""):
+    """Адаптер футбольного разбора (dict analyze_fixture) под collect():
+    премиум-ноги — строки cards.card_picks с ценой RU (p≥80% + min_price),
+    игра/кикофф/ru_odds — из разбора. sport_key — ключ лиги The Odds API
+    (soccer_epl/soccer_uefa_champs_league/…) из odds_map события."""
+    from types import SimpleNamespace
+    from .cards import card_picks, _ru_best
+    bets = []
+    for r in (card_picks(d) or {}).get("rows") or []:
+        b = _ru_best(r)
+        if b:
+            bets.append(SimpleNamespace(prob=r["prob"], ru=b[1]))
+    return SimpleNamespace(
+        bets=bets, ru_odds=d.get("ru_odds") or {}, sport_key=sport_key,
+        game=SimpleNamespace(home=d.get("home", ""), away=d.get("away", ""),
+                             start=d.get("kickoff", "")))
+
+
 def _period_key(market: str) -> str:
     """totals_p1 / team_totals_p1 → «1» (ключ периодов), totals_h1 → «h1»."""
     p = market.rsplit("_", 1)[1]
     return {"p1": "1", "p2": "2", "p3": "3"}.get(p, p)
 
 
-def _label(market: str, side: str, point: str, home: str, away: str) -> str:
+PERIOD_LABEL_FB = {"h1": "1-й тайм", "h2": "2-й тайм"}
+
+
+def _period_label(period: str, sport: Optional[str] = None) -> str:
+    if sport == "football":
+        return PERIOD_LABEL_FB.get(period, period)
+    return PERIOD_LABEL.get(period, period)
+
+
+def _label(market: str, side: str, point: str, home: str, away: str,
+           sport: Optional[str] = None) -> str:
     if market.startswith("team_totals"):
         team, ou = side.split("_", 1)
         who = home if team == "team1" else away
         base = f"{'ИТБ' if ou == 'over' else 'ИТМ'} {who} {point}"
         if market == "team_totals":
             return base
-        return base + f" ({PERIOD_LABEL.get(_period_key(market), _period_key(market))})"
+        return base + f" ({_period_label(_period_key(market), sport)})"
     period = _period_key(market)
-    pl = PERIOD_LABEL.get(period, period)
+    pl = _period_label(period, sport)
     if market.startswith("totals"):
         return f"{'ТБ' if side == 'over' else 'ТМ'} {point} ({pl})"
     who = home if side == "home" else away
@@ -157,6 +190,8 @@ def collect(v, sport: str, provider, event_id: str, db=None,
     now = now or datetime.now(timezone.utc)
     premium = _premium_leg(v)
     fixed = _fixed_run(now)
+    if sport == "football" and not premium:
+        return []                     # футбол: только премиум-нога (~3 кредита/матч)
     if sport == "basketball" and not premium and not fixed:
         return []                     # NBA вне фикса: только премиум (экономия кредитов)
     markets = MARKETS[sport]
@@ -178,9 +213,10 @@ def collect(v, sport: str, provider, event_id: str, db=None,
     g = v.game
     ru_odds = getattr(v, "ru_odds", None) or {}
     out: List[dict] = []
+    skey = getattr(v, "sport_key", "") or SPORT_KEY[sport]
     for market in markets:
         try:
-            data = provider.event_market(SPORT_KEY[sport], event_id, market)
+            data = provider.event_market(skey, event_id, market)
         except Exception:
             continue                    # рынок недоступен/ошибка — пропускаем
         pin = ((data or {}).get("per_book") or {}).get("pinnacle") or {}
@@ -206,7 +242,7 @@ def collect(v, sport: str, provider, event_id: str, db=None,
                 (sport, event_id, stamp, market, side, point, round(fair, 4), ru, ev,
                  g.home, g.away, g.start, json.dumps(prices), best_book))
             out.append({"market": market, "side": side, "point": point,
-                        "label": _label(market, side, point, g.home, g.away),
+                        "label": _label(market, side, point, g.home, g.away, sport),
                         "fair": round(fair, 4), "ru": ru, "ev": ev,
                         "prices": prices, "best_book": best_book})
     try:   # rolling-форма по периодам + гейты: отдельная модельная оценка,
@@ -237,7 +273,8 @@ def for_match(db, home: str, away: str, limit: int = 4) -> dict:
             continue
         seen.add(k)
         prices = json.loads(r["prices"]) if r["prices"] else {}
-        item = {"label": _label(r["market"], r["side"], r["point"], home, away),
+        item = {"label": _label(r["market"], r["side"], r["point"], home, away,
+                                r["sport"]),
                 "market": r["market"], "price": r["ru"], "prob": r["fair"],
                 "ev": r["ev"],
                 "fair_pinnacle": round(1 / r["fair"], 2) if r["fair"] else None,

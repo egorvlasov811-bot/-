@@ -1657,7 +1657,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("preliminary", parents=[common],
                         help="предварительные ставки: ноги модели ≥68% после "
                              "фикс-снимка 21:00 МСК + обновление за 1–2 ч")
-    sp.add_argument("--sport", choices=["nhl", "nba"], default=None)
+    sp.add_argument("--sport", choices=["nhl", "nba", "football"], default=None)
     sp.add_argument("--min-prob", type=float, default=0.68)
     sp.add_argument("--hours-before", type=float, default=None,
                     help="только матчи со стартом через (N-1)…N часов")
@@ -1665,9 +1665,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=cmd_preliminary)
 
     sp = sub.add_parser("itb-reference", parents=[common],
-                        help="справка «Периодные рынки (тотал/ИТБ/фора)» NHL/NBA: "
+                        help="справка «Периодные рынки (тотал/ИТБ/фора)» NHL/NBA/футбол: "
                              "модель + цены, EV, фичи (только чтение БД)")
-    sp.add_argument("--sport", choices=["nhl", "nba", "all"], default="nhl")
+    sp.add_argument("--sport", choices=["nhl", "nba", "football", "all"],
+                    default="nhl")
     sp.add_argument("--value-only", action="store_true",
                     help="только линии с EV >= +1%")
     sp.add_argument("--db", default=None)

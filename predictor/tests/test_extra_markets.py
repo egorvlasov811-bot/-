@@ -388,3 +388,110 @@ def test_key_mapping_collect_to_extra_lines_regression(tmp_path):
     assert got["spreads_p1", "home"][0] == "-0.5"
     for (mk, sd), (pt, fair, ru) in got.items():
         assert fair is not None and 0 < fair < 1
+
+
+def test_football_first_half_parse_keys():
+    """Футбол: ключи The Odds API — totals_h1/spreads_h1/team_totals_h1
+    (first_half_* не существует, 422); _collect кладёт их в h1-структуры."""
+    event = {"home_team": "H", "away_team": "A", "bookmakers": [
+        {"key": "pinnacle", "markets": [
+            {"key": "totals_h1", "outcomes": [
+                {"name": "Over", "point": 1.0, "price": 1.9},
+                {"name": "Under", "point": 1.0, "price": 1.95}]},
+            {"key": "spreads_h1", "outcomes": [
+                {"name": "H", "point": -0.5, "price": 2.1},
+                {"name": "A", "point": 0.5, "price": 1.75}]},
+            {"key": "team_totals_h1", "outcomes": [
+                {"name": "H", "description": "Over", "point": 0.5, "price": 1.6},
+                {"name": "H", "description": "Under", "point": 0.5, "price": 2.3}]}]}]}
+    out = oddsapi._collect(event, "pinnacle")
+    assert out["periods"]["h1"]["1"]["over"] == 1.9
+    assert out["pspreads"]["h1"]["home"]["-0.5"] == 2.1
+    assert out["pteam"]["h1"]["team1"]["0.5"]["under"] == 2.3
+
+
+class _FootballProvider:
+    def __init__(self):
+        self.calls = []
+
+    def event_market(self, sport, eid, market):
+        self.calls.append((sport, market))
+        pin = {
+            "totals_h1": {"periods": {"h1": {"1": {"over": 1.9, "under": 1.95}}}},
+            "spreads_h1": {"pspreads": {"h1": {"home": {"-0.5": 2.1},
+                                              "away": {"0.5": 1.75}}}},
+            "team_totals_h1": {"pteam": {"h1": {"team1": {"0.5": {"over": 1.6, "under": 2.3}}}}},
+        }.get(market, {})
+        return {"per_book": {"pinnacle": pin}}
+
+
+def _fb_view(prob=0.85, ru=1.5, ru_odds=None):
+    return types.SimpleNamespace(
+        bets=[types.SimpleNamespace(prob=prob, ru=ru)],
+        game=types.SimpleNamespace(home="H", away="A", start="2026-12-19T12:30:00Z"),
+        ru_odds=ru_odds or {}, sport_key="soccer_epl")
+
+
+def test_football_collect_premium_ev_and_labels(tmp_path):
+    """Премиум-нога → 3 рынка 1-го тайма пишутся; EV = Shin·цена−1 (если
+    RU-цена половины есть); метки — «1-й тайм», не «1-я половина»."""
+    db = sqlite3.connect(str(tmp_path / "fb.db"))
+    db.row_factory = sqlite3.Row
+    prov = _FootballProvider()
+    v = _fb_view(ru_odds={"pari": {"periods": {"h1": {"1": {"over": 1.95}}},
+                                 "pteam": {"h1": {"team1": {"0.5": {"over": 1.7}}}}}})
+    legs = em.collect(v, "football", prov, "evFB", db=db, now=NON_FIXED)
+    assert [m for _, m in prov.calls] == ["totals_h1", "spreads_h1", "team_totals_h1"]
+    assert all(s == "soccer_epl" for s, _ in prov.calls)   # ключ лиги из view
+    by = {(l["market"], l["side"]): l for l in legs}
+    tot = by[("totals_h1", "over")]
+    assert tot["label"] == "ТБ 1 (1-й тайм)" and tot["ru"] == 1.95
+    assert abs(tot["ev"] - (tot["fair"] * 1.95 - 1)) < 1e-3
+    itb = by[("team_totals_h1", "team1_over")]
+    assert itb["label"] == "ИТБ H 0.5 (1-й тайм)" and itb["ev"] > 0
+    sp = by[("spreads_h1", "home")]
+    assert sp["ru"] is None and sp["ev"] is None      # RU-форы половин нет
+    assert db.execute("SELECT COUNT(*) FROM extra_lines WHERE sport='football'")\
+        .fetchone()[0] == len(legs)
+
+
+def test_football_gate_no_premium_zero_credits(tmp_path):
+    """Без премиум-ноги (p<80%) футбол не запрашивается — 0 кредитов."""
+    db = sqlite3.connect(str(tmp_path / "fbg.db"))
+    db.row_factory = sqlite3.Row
+    db.executescript(em.SCHEMA)          # гейт возвращает [] до создания таблицы
+    prov = _FootballProvider()
+    assert em.collect(_fb_view(prob=0.60), "football", prov, "evG", db=db,
+                      now=FIXED) == []
+    assert prov.calls == []
+    assert db.execute("SELECT COUNT(*) FROM extra_lines").fetchone()[0] == 0
+
+
+def test_football_dedup_unique_constraint(tmp_path):
+    """Повторный collect того же матча не плодит дубли (UNIQUE sport/game/
+    market/side/point)."""
+    db = sqlite3.connect(str(tmp_path / "fbd.db"))
+    db.row_factory = sqlite3.Row
+    v = _fb_view()
+    em.collect(v, "football", _FootballProvider(), "evD", db=db, now=NON_FIXED)
+    n1 = db.execute("SELECT COUNT(*) FROM extra_lines").fetchone()[0]
+    em.collect(v, "football", _FootballProvider(), "evD", db=db, now=NON_FIXED)
+    n2 = db.execute("SELECT COUNT(*) FROM extra_lines").fetchone()[0]
+    assert n1 == n2 and n1 > 0
+
+
+def test_football_view_adapter_gate(monkeypatch):
+    """football_view: премиум-ноги из cards.card_picks с RU-ценой; без
+    RU-цены ног нет → гейт закрыт."""
+    from footy import cards
+    d = {"home": "H", "away": "A", "kickoff": "2026-12-19T12:30:00Z",
+         "ru_odds": {"pari": {}}}
+    rows = [{"prob": 0.85, "ru": {"pari": 1.5}}, {"prob": 0.9, "ru": {}}]
+    monkeypatch.setattr(cards, "card_picks", lambda d: {"rows": rows})
+    v = em.football_view(d, "soccer_epl")
+    assert v.sport_key == "soccer_epl" and v.game.home == "H"
+    assert len(v.bets) == 1 and v.bets[0].prob == 0.85 and v.bets[0].ru == 1.5
+    assert em._premium_leg(v)
+    monkeypatch.setattr(cards, "card_picks", lambda d: {"rows": [
+        {"prob": 0.85, "ru": {"pari": 1.15}}]})      # ниже min_price(.85)≈1.188
+    assert not em._premium_leg(em.football_view(d))

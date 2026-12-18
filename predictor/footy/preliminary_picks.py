@@ -4,8 +4,9 @@
 сохранённая в снимках журнала: nhl_picks.model / nba_picks.model (запись при
 snapshot-all/journal run). Периодные ноги NHL дополнительно оцениваются
 rolling-слоем (rolling_form.leg_estimate) по extra_lines; периодные ноги
-NBA — по честной линии Shin из extra_lines (source='market', без де-байаса,
-только p≥68% и EV≥+1%). Только чтение БД —
+NBA/футбола — по честной линии Shin из extra_lines (source='market', без
+де-байаса, только p≥68% и EV≥+1%; у футбола RU-цен половин нет → ног пока
+нет, справка без EV — в itb-reference). Только чтение БД —
 0 запросов к API (ни платных, ни бесплатных): дашборд/бот не дёргают сеть.
 
 Порог 0.68 — ДО де-байаса верхнего бакета (≥80% → −3 п.п.); в карточке
@@ -72,6 +73,20 @@ def _latest_games(db, s_t: str, now: datetime) -> List[dict]:
             f"GROUP BY game_id) AND start > ? ORDER BY start", (iso,))]
     except sqlite3.OperationalError:
         return []
+
+
+def _football_games(db, now: datetime) -> List[dict]:
+    """Футбольные снимки (таблица snapshots, kickoff) в формате snap."""
+    try:
+        rows = db.execute(
+            "SELECT * FROM snapshots WHERE id IN (SELECT MAX(id) FROM snapshots "
+            "GROUP BY fixture_id) AND kickoff > ? ORDER BY kickoff",
+            (now.isoformat(),)).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    return [{"id": r["id"], "game_id": r["fixture_id"], "home": r["home"],
+             "away": r["away"], "start": r["kickoff"], "taken_at": r["taken_at"]}
+            for r in rows]
 
 
 def _injuries(db, team: str) -> List[dict]:
@@ -237,6 +252,21 @@ def collect_picks(db, sport: Optional[str] = None, min_prob: float = MIN_PROB,
                 out += _rolling_legs(db, snap, min_prob, vb, base, now)
             elif sp == "nba":
                 out += _market_period_legs(db, snap, min_prob, base, now)
+    if sport is None or sport.lower() == "football":
+        for snap in _football_games(db, now):
+            start = _dt(snap["start"])
+            if hours_before is not None:
+                lo = now + timedelta(hours=hours_before - 1)
+                hi = now + timedelta(hours=hours_before)
+                if not (lo <= start <= hi):
+                    continue
+            base = {"sport": "football", "game_id": snap["game_id"],
+                    "home": snap["home"], "away": snap["away"],
+                    "start": snap["start"],
+                    "after_fixed": _after_fixed(snap["taken_at"], now),
+                    "taken_at": snap["taken_at"],
+                    "features": _features(db, "football", "snapshots", snap, now)}
+            out += _market_period_legs(db, snap, min_prob, base, now, "football")
     if value_only:
         out = [p for p in out if p["is_value"]]
     out.sort(key=lambda r: -r["ev"])
@@ -287,17 +317,20 @@ def _rolling_legs(db, snap: dict, min_prob: float, vb, base: dict,
 
 
 def _market_period_legs(db, snap: dict, min_prob: float, base: dict,
-                        now: datetime) -> List[dict]:
-    """Периодные ноги NBA из extra_lines: p = честная линия Shin (рынок,
-    не модель) — де-байас не применяется (калибровка построена на модельных
-    p). Порог p ≥ min_prob и EV ≥ +1%: без перевеса нога не показывается."""
+                        now: datetime, sport: str = "nba") -> List[dict]:
+    """Периодные ноги NBA/футбола из extra_lines: p = честная линия Shin
+    (рынок, не модель) — де-байас не применяется (калибровка построена на
+    модельных p). Порог p ≥ min_prob и EV ≥ +1%: без перевеса нога не
+    показывается. У футбола RU-цен половин нет → ru NULL → ног нет (справка
+    без EV живёт в itb-reference)."""
     from . import extra_markets as em
+    sp_key = "basketball" if sport == "nba" else "football"
     try:
         rows = db.execute(
-            "SELECT * FROM extra_lines WHERE sport='basketball' AND home=? AND away=? "
+            "SELECT * FROM extra_lines WHERE sport=? AND home=? AND away=? "
             "AND ru IS NOT NULL AND fair IS NOT NULL AND taken_at <= ? "
             "ORDER BY taken_at DESC",
-            (snap["home"], snap["away"], now.isoformat())).fetchall()
+            (sp_key, snap["home"], snap["away"], now.isoformat())).fetchall()
     except sqlite3.OperationalError:
         return []
     seen, out = set(), []
@@ -314,7 +347,7 @@ def _market_period_legs(db, snap: dict, min_prob: float, base: dict,
             continue
         out.append({**base,
                     "label": em._label(r["market"], r["side"], r["point"],
-                                       snap["home"], snap["away"]) + " (рынок)",
+                                       snap["home"], snap["away"], sport) + " (рынок)",
                     "market": r["market"], "side": r["side"], "point": r["point"],
                     "prob": p, "prob_adj": p, "price": r["ru"],
                     "fair": r["fair"], "ev": ev,
@@ -375,7 +408,7 @@ def render(picks: List[dict], min_ev: Optional[float] = None) -> str:
                      "(появятся после фикс-снимка 21:00 МСК и динамиков).")
         return "\n".join(lines)
     for p in rows:
-        icon = "🏒" if p["sport"] == "nhl" else "🏀"
+        icon = {"nhl": "🏒", "nba": "🏀", "football": "⚽"}.get(p["sport"], "🏒")
         ko = _dt(p["start"]).astimezone(MSK).strftime("%d.%m %H:%M")
         prob_line = (f"Вероятность: {p['prob'] * 100:.0f}% (рынок Shin, без де-байаса)"
                      if p.get("source") == "market" else
