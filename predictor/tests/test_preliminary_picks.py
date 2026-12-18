@@ -36,9 +36,9 @@ def _seed(db, now=None):
                "'home', '', 1.5, .70, .72, .08, '')")
     db.execute("INSERT INTO nhl_picks VALUES (1, 7, 'ТБ 5.5', 'totals', 'over', '5.5', "
                "1.9, .55, .60, .05, '')")          # ниже порога 68%
-    db.execute("INSERT INTO nhl_lines VALUES (2, 8, 'ml', 'home', '', .74, 1.4, 1.4)")
+    db.execute("INSERT INTO nhl_lines VALUES (2, 8, 'ml', 'home', '', .74, 1.42, 1.42)")
     db.execute("INSERT INTO nhl_picks VALUES (2, 8, 'Победа Вегас с ОТ', 'ml', 'home', "
-               "'', 1.4, .74, .75, .05, '')")
+               "'', 1.42, .74, .75, .065, '')")
     db.execute("INSERT INTO nba_snapshots (id, taken_at, game_id, home, away, start) "
                "VALUES (1, ?, 1, 'Бостон', 'Майами', ?)", (now.isoformat(), start))
     db.execute("INSERT INTO nba_picks VALUES (1, 1, 'Победа Бостон', 'ml', 'home', '', "
@@ -108,20 +108,21 @@ def test_is_value_split_and_value_only(tmp_path):
     start = (NOW + timedelta(hours=5)).isoformat()
     db.execute("INSERT INTO nhl_snapshots (id, taken_at, game_id, home, away, start) "
                "VALUES (1, ?, 7, 'H', 'A', ?)", (NOW.isoformat(), start))
-    # p=0.72: кэф 1.3792 → EV≈−0.007 (не валуй); кэф 1.4583 → EV≈+0.05 (валуй)
+    # p=0.72: кэф 1.3792 → EV≈−0.007 (не валуй); кэф 1.53 → EV≈+0.10 (валуй,
+    # порог отбора +5% с 18.12)
     db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'ml', 'home', '', .70, 1.3792, 1.3792)")
     db.execute("INSERT INTO nhl_picks VALUES (1, 7, 'Победа H', 'ml', 'home', '', "
                "1.3792, .70, .72, -.007, '')")
-    db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'totals', 'over', '5.5', .70, 1.4583, 1.4583)")
+    db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'totals', 'over', '5.5', .70, 1.53, 1.53)")
     db.execute("INSERT INTO nhl_picks VALUES (1, 7, 'ТБ 5.5', 'totals', 'over', '5.5', "
-               "1.4583, .70, .72, .05, '')")
+               "1.53, .70, .72, .10, '')")
     db.commit()
     picks = pp.collect_picks(db, now=NOW)
     by = {p["label"]: p for p in picks}
     assert by["Победа H"]["is_value"] is False
     assert abs(by["Победа H"]["ev"] - (-0.007)) < 1e-3
     assert by["ТБ 5.5"]["is_value"] is True
-    assert abs(by["ТБ 5.5"]["ev"] - 0.05) < 1e-3
+    assert abs(by["ТБ 5.5"]["ev"] - 0.1016) < 1e-3
     vo = pp.collect_picks(db, now=NOW, value_only=True)
     assert [p["label"] for p in vo] == ["ТБ 5.5"]
     # де-байас не трогает 72% (порог верхнего бакета 80%)
@@ -129,6 +130,44 @@ def test_is_value_split_and_value_only(tmp_path):
     text = pp.render(picks, min_ev=pp.BOT_MIN_EV)
     assert "ставим только валуи" in text and "Победа H" not in text
     assert "💎 валуй" in pp.render(picks)
+
+
+def test_threshold_5pct_and_overconfidence(tmp_path):
+    """Порог отбора +5% (18.12): EV+3% не попадает; EV+6% при модели 72%
+    попадает; модель 78% при рынке 68% (EV+14.7%) — overconfidence, не валуй.
+    Числа согласованы: implied = 1/кэф, EV = p·кэф − 1 (пример ТЗ «+6% при
+    рынке 74%» арифметически невозможен: EV = 0.72/0.74 − 1 < 0)."""
+    db, path = _db(tmp_path)
+    start = (NOW + timedelta(hours=5)).isoformat()
+    db.execute("INSERT INTO nhl_snapshots (id, taken_at, game_id, home, away, start) "
+               "VALUES (1, ?, 7, 'H', 'A', ?)", (NOW.isoformat(), start))
+    cases = [("ml", "home", "", .70, 1.4714, "EV3"),        # +3.0%
+             ("totals", "over", "5.5", .72, 1.4706, "EV6"),  # +5.9%, implied 68%
+             ("spreads", "home", "-1.5", .78, 1.4706, "OC")]  # +14.7%, модель 78%
+    for i, (mk, side, pt, model, price, tag) in enumerate(cases):
+        db.execute("INSERT INTO nhl_lines VALUES (1, 7, ?, ?, ?, .70, ?, ?)",
+                   (mk, side, pt, price, price))
+        db.execute("INSERT INTO nhl_picks VALUES (1, 7, ?, ?, ?, ?, ?, ?, ?, ?, '')",
+                   (tag, mk, side, pt, price, model, model, model * price - 1))
+    db.execute("INSERT INTO extra_lines (sport, game_id, taken_at, market, side, point, "
+               "fair, ru, ev, home, away, start) VALUES ('basketball', 'hX', ?, "
+               "'totals_h1', 'over', '109.5', .78, 1.4706, .147, 'H', 'A', ?)",
+               (NOW.isoformat(), start))
+    db.execute("INSERT INTO nba_snapshots (id, taken_at, game_id, home, away, start) "
+               "VALUES (1, ?, 9, 'H', 'A', ?)", (NOW.isoformat(), start))
+    db.commit()
+    full = pp.collect_picks(db, now=NOW)
+    by = {p["label"]: p for p in full}
+    assert by["EV3"]["is_value"] is False                  # ниже порога +5%
+    assert by["EV6"]["is_value"] is True                   # 72% ≤ 75% — не overconf
+    assert by["OC"]["is_value"] is False                   # 78% > 75%, рынок 68%
+    mkt = next(p for p in full if p["source"] == "market")
+    assert mkt["is_value"] is False                        # рыночная нога тоже под фильтром
+    vo = pp.collect_picks(db, now=NOW, value_only=True)
+    assert [p["label"] for p in vo] == ["EV6"]
+    text = pp.render(full, min_ev=pp.BOT_MIN_EV)
+    assert "EV6" in text and "OC" not in text and "EV3" not in text
+    assert "overconfidence" in pp.render(full)
 
 
 def test_dashboard_section_and_endpoint_wiring(tmp_path):

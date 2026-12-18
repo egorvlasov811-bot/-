@@ -5,7 +5,7 @@
 snapshot-all/journal run). Периодные ноги NHL дополнительно оцениваются
 rolling-слоем (rolling_form.leg_estimate) по extra_lines; периодные ноги
 NBA/футбола — по честной линии Shin из extra_lines (source='market', без
-де-байаса, только p≥68% и EV≥+1%; у футбола RU-цен половин нет → ног пока
+де-байаса, только p≥68% и EV≥+5% без overconfidence; у футбола RU-цен половин нет → ног пока
 нет, справка без EV — в itb-reference). Только чтение БД —
 0 запросов к API (ни платных, ни бесплатных): дашборд/бот не дёргают сеть.
 
@@ -32,7 +32,15 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
 MIN_PROB = 0.68
-BOT_MIN_EV = 0.01
+BOT_MIN_EV = 0.05            # отбор валуев: EV ≥ +5% (после де-байаса)
+OVERCONF_P = 0.75            # модель уверена >75%…
+OVERCONF_IMPLIED = 0.70      # …а рынок даёт <70% (1/кэф) → overconfidence
+
+
+def _overconfident(p_adj: float, price) -> bool:
+    """Модель p>75% при implied рынка <70%: расхождение слишком велико,
+    чтобы верить модели — нога не валуй (is_value=False)."""
+    return bool(price) and p_adj > OVERCONF_P and 1.0 / price < OVERCONF_IMPLIED
 MSK = timezone(timedelta(hours=3))
 FIXED_HOUR_MSK = 21
 PREMATCH_LO_H, PREMATCH_HI_H = 1.0, 2.0
@@ -204,8 +212,9 @@ def collect_picks(db, sport: Optional[str] = None, min_prob: float = MIN_PROB,
                   value_only: bool = False) -> List[dict]:
     """Ноги модели ≥ min_prob (до де-байаса) по последним снимкам будущих
     матчей. hours_before=2 — только матчи со стартом через 1–2 часа.
-    is_value = EV ≥ +1% (после де-байаса): вероятная нога без EV — не сигнал
-    к ставке; value_only=True оставляет только валуи."""
+    is_value = EV ≥ +5% (после де-байаса) И не overconfidence (модель >75%
+    при рынке <70%): вероятная нога без EV — не сигнал к ставке;
+    value_only=True оставляет только валуи."""
     from . import value_bets as vb
     now = now or datetime.now(timezone.utc)
     sports = {k: v for k, v in SPORTS.items()
@@ -247,7 +256,9 @@ def collect_picks(db, sport: Optional[str] = None, min_prob: float = MIN_PROB,
                             "side": r["side"], "point": r["point"],
                             "prob": p_raw, "prob_adj": p_adj, "price": price,
                             "fair": r["fair"], "ev": ev,
-                            "is_value": ev >= BOT_MIN_EV, "source": "journal"})
+                            "is_value": ev >= BOT_MIN_EV
+                            and not _overconfident(p_adj, price),
+                            "source": "journal"})
             if sp == "nhl":
                 out += _rolling_legs(db, snap, min_prob, vb, base, now)
             elif sp == "nba":
@@ -311,7 +322,8 @@ def _rolling_legs(db, snap: dict, min_prob: float, vb, base: dict,
                     "side": r["side"], "point": r["point"],
                     "prob": p_raw, "prob_adj": p_adj, "price": r["ru"],
                     "fair": r["fair"], "ev": ev,
-                    "is_value": ev >= BOT_MIN_EV,
+                    "is_value": ev >= BOT_MIN_EV
+                    and not _overconfident(p_adj, r["ru"]),
                     "source": "rolling", "rolling": est})
     return out
 
@@ -320,9 +332,10 @@ def _market_period_legs(db, snap: dict, min_prob: float, base: dict,
                         now: datetime, sport: str = "nba") -> List[dict]:
     """Периодные ноги NBA/футбола из extra_lines: p = честная линия Shin
     (рынок, не модель) — де-байас не применяется (калибровка построена на
-    модельных p). Порог p ≥ min_prob и EV ≥ +1%: без перевеса нога не
-    показывается. У футбола RU-цен половин нет → ru NULL → ног нет (справка
-    без EV живёт в itb-reference)."""
+    модельных p). Порог p ≥ min_prob и EV ≥ +5%: без перевеса нога не
+    показывается; overconfidence (p>75% при рынке <70%) → is_value=False.
+    У футбола RU-цен половин нет → ru NULL → ног нет (справка без EV живёт
+    в itb-reference)."""
     from . import extra_markets as em
     sp_key = "basketball" if sport == "nba" else "football"
     try:
@@ -351,7 +364,8 @@ def _market_period_legs(db, snap: dict, min_prob: float, base: dict,
                     "market": r["market"], "side": r["side"], "point": r["point"],
                     "prob": p, "prob_adj": p, "price": r["ru"],
                     "fair": r["fair"], "ev": ev,
-                    "is_value": True, "source": "market"})
+                    "is_value": not _overconfident(p, r["ru"]),
+                    "source": "market"})
     return out
 
 
@@ -399,7 +413,9 @@ def _f_line(f: dict, key: str) -> str:
 
 
 def render(picks: List[dict], min_ev: Optional[float] = None) -> str:
-    rows = [p for p in picks if min_ev is None or p["ev"] >= min_ev]
+    # в режиме фильтра (бот/CLI) overconfidence-ноги не попадают в список
+    rows = [p for p in picks if (min_ev is None or p["ev"] >= min_ev)
+            and (min_ev is None or not _overconfident(p["prob_adj"], p["price"]))]
     lines = [f"🎯 Предварительные ставки (порог {MIN_PROB * 100:.0f}%):"]
     if min_ev is not None:
         lines.append("⚠️ ставим только валуи; вероятные без EV — не для банка")
@@ -418,8 +434,12 @@ def render(picks: List[dict], min_ev: Optional[float] = None) -> str:
                   p["label"],
                   f"{prob_line} | EV {p['ev'] * 100:+.1f}% | кэф {p['price']:.2f}",
                   (f"💎 валуй EV {p['ev'] * 100:+.1f}%" if p["is_value"] else
-                   "только вероятная (" + ("EV≤0" if p["ev"] <= 0 else "EV<+1%")
-                   + ") — не для банка"),
+                   ("⚠️ overconfidence (модель >75%, рынок <70%) — не для банка"
+                    if p["ev"] >= BOT_MIN_EV
+                    and _overconfident(p["prob_adj"], p["price"]) else
+                    "только вероятная (" + ("EV≤0" if p["ev"] <= 0 else
+                                           f"EV<+{BOT_MIN_EV * 100:.0f}%")
+                    + ") — не для банка")),
                   "Факторы:"]
         f = p["features"]
         lines.append(f"🏥 Травмы: {_f_line(f, 'injuries')}")

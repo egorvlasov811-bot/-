@@ -128,7 +128,7 @@
 <button onclick="setPrelimFilter('nba')">🏀 NBA</button>
 <button onclick="setPrelimFilter('football')">⚽ Футбол</button>
 <button onclick="fetchPreliminary(2)" title="только матчи со стартом через 1–2 часа (вратари подтверждены, свежие снимки)">🔄 Обновить за 1–2 ч до матча</button>
-<button id="prelim-value" onclick="togglePrelimValue()" title="вероятные ноги без EV ≥ +1% — не для банка">💎 только валуи (EV≥+1%): ВКЛ</button>
+<button id="prelim-value" onclick="togglePrelimValue()" title="вероятные ноги без EV ≥ +5% или с overconfidence — не для банка">💎 только валуи (EV≥+5%): ВКЛ</button>
 <span class="muted" id="prelim-status"></span>
 </p>
 <div id="prelim"></div>
@@ -694,7 +694,7 @@ function setPrelimFilter(f) { prelimFilter = f; renderPrelim(); }
 function togglePrelimValue() {
   prelimValueOnly = !prelimValueOnly;
   document.getElementById("prelim-value").textContent =
-    "💎 только валуи (EV≥+1%): " + (prelimValueOnly ? "ВКЛ" : "ВЫКЛ");
+    "💎 только валуи (EV≥+5%): " + (prelimValueOnly ? "ВКЛ" : "ВЫКЛ");
   renderPrelim();
 }
 async function fetchPreliminary(hours) {
@@ -759,7 +759,7 @@ function renderPrelim() {
         <div class="sel-match">${p.home} — ${p.away}</div>
         <div class="sel-bet">▸ ${p.label}</div>
         <div class="prob">${prob} · <span class="${cls(p.ev)}">EV ${(p.ev * 100).toFixed(1)}%</span></div>
-        ${p.is_value ? `<span class="badge prem">💎 валуй EV ${(p.ev * 100).toFixed(1)}%</span>` : `<span class="badge shadow">только вероятная (${p.ev <= 0 ? "EV≤0" : "EV<+1%"}) — не для банка</span>`}
+        ${p.is_value ? `<span class="badge prem">💎 валуй EV ${(p.ev * 100).toFixed(1)}%</span>` : (p.ev >= 0.05 && p.prob_adj > 0.75 && 1 / p.price < 0.70 ? `<span class="badge over">⚠️ overconfidence (модель >75%, рынок <70%) — не для банка</span>` : `<span class="badge shadow">только вероятная (${p.ev <= 0 ? "EV≤0" : "EV<+5%"}) — не для банка</span>`)}
         ${gd.home || gd.away ? `<span class="badge">${(gd.home || gd.away).startsWith("⚠️") ? "⚠️ вратарь: аномалия — проверь вызов/трейд/травму" : "⏳ вратарь: прогноз DF — подтвердится за 1–2 ч до матча"}</span>` : ""}
         ${["home", "away"].filter(s => ig[s]).map(s => ig[s].kind === "out" ? `<span class="badge">⛔ травма звезды — не для банка</span>` : `<span class="badge">⚠️ звезда под вопросом</span>`).join("")}
         <div class="muted">кэф ${num(p.price)}${p.after_fixed ? "" : " · снимок до фикс 21:00"}</div>
@@ -767,7 +767,7 @@ function renderPrelim() {
         ${prelimFactors(p.features).map(([k, v]) => `<div class="muted">${k}: ${v}</div>`).join("")}
       </div></div></div>`;
   }).join("") : (prelimData.length
-    ? "<span class='muted'>валуев (EV≥+1%) нет — вероятные ноги скрыты фильтром «только валуи»</span>"
+    ? "<span class='muted'>валуев (EV≥+5% без overconfidence) нет — вероятные ноги скрыты фильтром «только валуи»</span>"
     : "<span class='muted'>ног ≥68% пока нет — появятся после фикс-снимка 21:00 МСК и динамиков</span>");
 }
 setInterval(() => fetchPreliminary(prelimHours), 5 * 60 * 1000);
