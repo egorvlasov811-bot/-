@@ -21,6 +21,17 @@ def _no_external_network(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolated_default_db(tmp_path, monkeypatch):
+    """Вызовы без db (stake.recommend/vbank/дашборд без пути) не читают рабочую
+    footy.db: иначе калибровочные сдвиги live-БД (и их кэш на 5 мин) делают
+    тесты зависимыми от состояния прода — падают после каждого накопления
+    результатов. Тесты со своей БД патчат DEFAULT_DB/shifts_cached сами."""
+    from footy import journal, model_audit as ma
+    monkeypatch.setattr(journal, "DEFAULT_DB", str(tmp_path / "default.db"))
+    monkeypatch.setattr(ma, "_SHIFTS_CACHE", {"ts": 0.0, "shifts": {}})
+
+
+@pytest.fixture(autouse=True)
 def _no_ru_books(monkeypatch):
     """Тесты не ходят в Пари/Фонбет: линии российских контор выключены."""
     monkeypatch.setenv("FOOTY_RU_BOOKS", "")

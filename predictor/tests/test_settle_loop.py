@@ -96,6 +96,35 @@ def test_evening_settle_real_manual_and_risk_log(tmp_path, monkeypatch):
     assert r["actual_result"] == "won" and r["clv"] is not None
 
 
+def test_evening_settle_refreshes_results_before_closing(tmp_path, monkeypatch):
+    """Регрессия 18.12: settle сам обновляет nhl_results (не зависит от
+    digest/bot/CLI) — иначе сыгранные матчи не закрывают реальные ставки."""
+    from footy import hockey_journal as hj, basketball_journal as bj
+    path = str(tmp_path / "sl.db")
+    db, ids, fake_grade = _seed(path)
+    db.execute("INSERT INTO nhl_snapshots VALUES (2, ?, 9, 'Boston Bruins', "
+               "'Toronto Maple Leafs', ?)", (KO, KO))
+    bid = rb.add_bet(db, date=YDAY, sport="nhl",
+                     match="Boston Bruins vs Toronto Maple Leafs", market="ml",
+                     side="home", point="", stake_pct=0.005, odds=1.9,
+                     fair_prob=0.55)
+    calls = []
+
+    def fake_hj_update(d, data, now=None):
+        calls.append("nhl")
+        d.execute("INSERT OR REPLACE INTO nhl_results (game_id, hg, ag, last_period) "
+                  "VALUES (9, 4, 2, 'REG')")
+        d.commit()
+        return 1
+
+    monkeypatch.setattr(picks, "grade", fake_grade)
+    monkeypatch.setattr(hj, "update_results", fake_hj_update)
+    monkeypatch.setattr(bj, "update_results", lambda d, data, now=None: 0)
+    rep = settle_loop.evening_settle(db, date=YDAY, now=NOW)
+    assert calls == ["nhl"]
+    assert rep["real_settled"] == [{"id": bid, "result": "won", "clv": None}]
+
+
 def test_evening_settle_no_results_leaves_open(tmp_path, monkeypatch):
     path = str(tmp_path / "sl.db")
     db, ids, _ = _seed(path)

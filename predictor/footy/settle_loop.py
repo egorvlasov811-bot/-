@@ -90,6 +90,23 @@ def _real_result(db, row) -> Optional[str]:
     return {1: "won", 0: "void", -1: "lost"}.get(o)
 
 
+def _refresh_results(db) -> None:
+    """Свежие счёты в nhl_results/nba_results перед закрытием реальных ставок:
+    settle не должен зависеть от того, отработали ли digest/bot/CLI.
+    Бесплатные API (NHL сводки/ESPN), сбой не ломает settle."""
+    from . import hockey_journal as hj, basketball_journal as bj
+    from .data.nhl import NhlData
+    from .basketball_service import BasketballService
+    try:
+        hj.update_results(db, NhlData())
+    except Exception as e:
+        print(f"settle NHL results: {e}")
+    try:
+        bj.update_results(db, BasketballService().data)
+    except Exception as e:
+        print(f"settle NBA results: {e}")
+
+
 def evening_settle(db, date: Optional[str] = None,
                    now: Optional[datetime] = None) -> dict:
     """Вечерний settle-прогон за день (деф. вчерашний по МСК). Идемпотентен."""
@@ -98,6 +115,7 @@ def evening_settle(db, date: Optional[str] = None,
     now = now or datetime.now(timezone.utc)
     day = _target_day(date, now)
     graded = picks.grade(db, now=now)      # бесплатные API + advice_journal.sync
+    _refresh_results(db)
 
     settled_real = []
     try:

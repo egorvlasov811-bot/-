@@ -141,12 +141,18 @@ class NhlData:
         self.today = today
 
     def day(self, d: date) -> List[NhlGame]:
-        """Матчи дня (по дате NHL). Прошлые дни — из дискового кэша."""
+        """Матчи дня (по дате NHL). Прошлые дни — из дискового кэша, но только
+        если день снят ПОСЛЕ окончания матчей: кэш с PRE/FUT-играми иначе
+        навсегда прячет финальные счёты от update_results/settle."""
         path = os.path.join(self.dir, f"{d.isoformat()}.json")
         fresh = d >= self.today() - timedelta(days=1)
         if os.path.isfile(path) and (not fresh or time.time() - os.path.getmtime(path) < 600):
             with open(path, encoding="utf-8") as f:
-                return parse_games(json.load(f))
+                games = parse_games(json.load(f))
+            pending = any(g.state in ("FUT", "PRE", "LIVE", "CRIT")
+                          for g in games if g.game_type in (2, 3))
+            if fresh or not pending:
+                return games
         try:
             data = self.get(f"{BASE}/score/{d.isoformat()}")
         except Exception:
