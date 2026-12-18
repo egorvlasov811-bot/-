@@ -282,18 +282,17 @@ def render_report(rep: dict) -> str:
             lines.append(f"{mark} {_esc(r['match'])}: {r['market']} {r['side']} "
                          f"{r['point'] or ''} @{r['odds']:.2f}{pnl}{clv}")
     if rep.get("lag"):
-        lines += ["", "⚡ *Lag-сигналы* (Pinnacle ушла, Пари ещё нет; только прематч):"]
+        from .pari_lag import start_label
+        lines += ["", "⚡ *Lag-сигналы* (Pinnacle ушла, Пари ещё нет; прематч и первые 5 мин после старта):"]
         for s in rep["lag"]:
-            m = s.get("mins_to_start", 10 ** 9)
-            when = (f" ⏰ скоро старт (через {m} мин)" if 0 <= m < 30
-                    else f" · старт через {m} мин")
+            when = start_label(s.get("mins_to_start", 10 ** 9))
             lines.append(f"• {s.get('start_human', '')} · {_esc(s['home'])} — "
                          f"{_esc(s['away'])}: {s['market']} "
                          f"{s['side']} {s['point']} кэф {s['odds0']:.2f}→{s['odds1']:.2f} "
                          f"за {s['gap_min']} мин, Пари {s['price']:.2f} "
                          f"EV {s['ev'] * 100:+.1f}%{when}")
     if rep.get("lag_started"):
-        lines += ["", "▶ *Матч идёт* (лаг-сигнал скрыт — детектор только прематч):"]
+        lines += ["", "▶ *Матч идёт ≥5 мин* (лаг-сигнал скрыт):"]
         for r in rep["lag_started"]:
             lines.append(f"• {_esc(r['home'])} — {_esc(r['away'])}: "
                          f"матч идёт ({-r['mins_to_start']} мин после старта)")

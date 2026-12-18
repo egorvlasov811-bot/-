@@ -86,9 +86,8 @@ def render_signal(s: dict) -> str:
         ko = start.astimezone(MSK).strftime("%d.%m %H:%M")
     except (ValueError, AttributeError):
         ko = s.get("start", "")[:16]
-    m = s.get("mins_to_start", 10 ** 9)
-    soon = (f" | ⏰ скоро старт (через {m} мин)" if 0 <= m < 30
-            else f" | старт через {m} мин")   # find() — только прематч
+    from .pari_lag import start_label
+    soon = " |" + start_label(s.get("mins_to_start", 10 ** 9))
     return (f"⚡ [{SPORT_TAG.get(s['sport'], s['sport'])}] {ru(s['home'])} — {ru(s['away'])}: "
             f"{label} @{s['price']:.2f} (Пари) | Pinnacle {s['odds0']:.2f}→{s['odds1']:.2f} "
             f"за {s['gap_min']}м | EV {s['ev'] * 100:+.0f}% | старт {ko} МСК{soon}")

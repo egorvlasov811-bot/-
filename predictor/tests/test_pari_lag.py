@@ -85,10 +85,10 @@ def test_junction_fixed21_dyn22_gap60_caught(tmp_path):
     assert len(sig) == 1 and sig[0]["gap_min"] == 60
 
 
-def test_start_window_prematch_only_and_started_rows(tmp_path):
-    """Детектор только прематч: вчера/через 25 ч/начался → сигналов нет;
-    через 3 ч → есть («старт через 180 мин»); начавшийся ≤ 2 ч назад —
-    серая строка started() без кэфов/EV («Матч идёт»)."""
+def test_start_window_5min_grace_and_started_rows(tmp_path):
+    """Окно now−5 мин…now+24 ч: вчера/через 25 ч/начался 1 ч назад → сигналов
+    нет; через 2 ч → есть; начался 3 мин назад → есть («начался 3 мин назад»);
+    ровно 5 мин → есть, 6 мин → серая строка started() без кэфов/EV."""
     path = str(tmp_path / "past.db")
     _seed(path)                                   # start = NOW + 3 ч
     assert _find(path, now=NOW + timedelta(hours=28)) == []   # вчера
@@ -97,8 +97,17 @@ def test_start_window_prematch_only_and_started_rows(tmp_path):
     assert len(sig) == 1
     assert sig[0]["start"] and sig[0]["start_human"].startswith("матч ")
     assert sig[0]["mins_to_start"] == 180
-    assert "старт через 180 мин" in pari_lag.render(sig)
+    assert "старт через 3 ч" in pari_lag.render(sig)
     assert "скоро старт" not in pari_lag.render(sig)
+    # начался 3 мин назад — свежий сигнал
+    fresh_now = NOW + timedelta(hours=3, minutes=3)
+    fresh = _find(path, now=fresh_now)
+    assert len(fresh) == 1 and fresh[0]["mins_to_start"] == -3
+    assert "начался 3 мин назад" in pari_lag.render(fresh)
+    assert pari_lag.started(path, now=fresh_now) == []        # ещё не серая
+    # граница 5 мин включительно, 6 мин — уже серая строка
+    assert len(_find(path, now=NOW + timedelta(hours=3, minutes=5))) == 1
+    assert _find(path, now=NOW + timedelta(hours=3, minutes=6)) == []
     # начался 1 ч назад: сигнала НЕТ, серая строка есть
     live_now = NOW + timedelta(hours=4)
     assert _find(path, now=live_now) == []
