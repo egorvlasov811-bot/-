@@ -172,7 +172,7 @@
 <details class="zone">
 <summary><h2>📚 Все время по рынкам и сторонам <span class="desc">закрытые виртуальные билеты (песочница + банк). Проход = выиграно / (выиграно + проиграно); возвраты и аннулированные отдельно; «Итог» — P&amp;L в вирт. ₽ (одинары — по stake ноги, экспрессы целиком)</span> <span class="pill g" id="mv-closed">— закрыто</span></h2></summary>
 <div class="card"><table id="markets"><tr><th>Рынок</th><th>+ / − / возврат / аннул</th><th>Проход</th><th>Ср. кф</th><th>Модель</th><th>Итог</th></tr></table></div>
-<h2 style="margin-top:22px">⚡ Lag-сигналы <span class="desc">Pinnacle сдвинулась на ≥0.02 кэфа за 15–120 мин между снимками (стык фикс 21:00 МСК → динамик — до 180), цена Пари прежняя — временный перевес</span></h2>
+<h2 style="margin-top:22px">⚡ Lag-сигналы <span class="desc">Pinnacle сдвинулась на ≥0.02 кэфа за 15–120 мин между снимками (стык фикс 21:00 МСК → динамик — до 180), цена Пари прежняя — временный перевес; только прематч: «Старт через X мин» (зелёный), начавшиеся — серая строка «Матч идёт» без сигнала</span></h2>
 <pre id="lag">—</pre>
 </details>
 
@@ -499,11 +499,16 @@ function renderDailyReport(rep) {
         <b>${r.match}</b> · ${r.market} ${r.side} ${r.point || ""} @${num(r.odds)}</span>
         <span class="price ${cls(r.pnl)}">${r.pnl != null ? (r.pnl >= 0 ? "+" : "") + (r.pnl*100).toFixed(2) + "% банка" : ""}
         ${r.clv != null ? `<span class="muted">· CLV ${(r.clv*100).toFixed(2)}%</span>` : ""}</span></div>`).join("") : "") +
-    ((rep.lag || []).length ? `<div class="muted" style="margin:8px 0 4px">⚡ lag-сигналы (Pinnacle ушла, Пари ещё нет)</div>` +
+    ((rep.lag || []).length ? `<div class="muted" style="margin:8px 0 4px">⚡ lag-сигналы (Pinnacle ушла, Пари ещё нет; только прематч)</div>` +
       rep.lag.map(s => `<div class="open-bet"><span>${s.sport === "hockey" ? "🏒" : "🏀"}
         <b>${s.home} — ${s.away}</b> · ${s.start_human || ""} · ${s.market} ${s.side} ${s.point}
-        <span class="muted">кэф ${num(s.odds0)}→${num(s.odds1)} за ${s.gap_min} мин · Пари ${num(s.price)}${(s.mins_to_start != null && s.mins_to_start < 30) ? " · ⏰ скоро старт" : ""}</span></span>
-        <span class="price ${cls(s.ev)}">EV ${(s.ev*100).toFixed(1)}%</span></div>`).join("") : "");
+        <span class="muted">кэф ${num(s.odds0)}→${num(s.odds1)} за ${s.gap_min} мин · Пари ${num(s.price)}</span>
+        <span class="badge value">${s.mins_to_start < 30 ? `⏰ скоро старт (через ${s.mins_to_start} мин)` : `Старт через ${s.mins_to_start} мин`}</span></span>
+        <span class="price ${cls(s.ev)}">EV ${(s.ev*100).toFixed(1)}%</span></div>`).join("") : "") +
+    ((rep.lag_started || []).length ? `<div class="muted" style="margin:8px 0 4px">▶ матч идёт (лаг-сигнал скрыт — детектор только прематч)</div>` +
+      rep.lag_started.map(r => `<div class="open-bet" style="cursor:default;opacity:.6"><span>${r.sport === "hockey" ? "🏒" : "🏀"}
+        <b>${r.home} — ${r.away}</b> <span class="badge shadow" style="cursor:default">Матч идёт (${-r.mins_to_start} мин)</span>
+        <span class="muted">— не сигнал, ставить нельзя</span></span></div>`).join("") : "");
 }
 
 function render(d) {
@@ -640,14 +645,20 @@ function render(d) {
     ((MA.overconfident_buckets || []).length ? `<div class="neg">⚠️ overconfident-бакеты: ${MA.overconfident_buckets.map(b => b.bucket).join(", ")}</div>` : "") +
     (MA.calibrated ? (MA.calibration_params || []).map(p => `<div class="muted">калибровка ${p.sport}: a=${p.a.toFixed(3)} b=${p.b.toFixed(3)} n=${p.n}</div>`).join("")
       : `<div class="muted">адаптивная калибровка не применялась (мало рассчитанных ставок или нет отрицательных CLV-когорт n≥30)</div>`);
-  document.getElementById("lag").textContent = err(L) ||
-    (L.length ? L.slice(0, 10).map(s =>
-      `${s.sport === 'hockey' ? '🏒' : '🏀'} ${s.start_human || ""} · ${s.home} — ${s.away}: ${s.market} ${s.side} ${s.point} ` +
-      `кэф ${num(s.odds0)}→${num(s.odds1)} (${s.shift >= 0 ? "+" : ""}${num(s.shift)}) за ${s.gap_min} мин, ` +
-      `Пари ${s.price.toFixed(2)} EV ${(s.ev*100).toFixed(1)}%` +
-      ((s.mins_to_start != null && s.mins_to_start < 0) ? ` ▶ матч идёт (${-s.mins_to_start} мин)` :
-        (s.mins_to_start != null && s.mins_to_start < 30) ? " ⏰ скоро старт" : "")).join("\n")
-     : "lag-сигналов нет сегодня — Пари успевает за Pinnacle (окно 15–120 мин, стык фикс/динамик до 180; матчи от −2 ч до +24 ч)");
+  const LS = d.lag_started || [];
+  const lagIcon = s => ({hockey: "🏒", basketball: "🏀", football: "⚽"}[s.sport] || "🏒");
+  document.getElementById("lag").innerHTML = err(L) ||
+    ((L.length || LS.length) ? [
+      ...L.slice(0, 10).map(s =>
+        `${lagIcon(s)} ${s.start_human || ""} · ${s.home} — ${s.away}: ${s.market} ${s.side} ${s.point} ` +
+        `кэф ${num(s.odds0)}→${num(s.odds1)} (${s.shift >= 0 ? "+" : ""}${num(s.shift)}) за ${s.gap_min} мин, ` +
+        `Пари ${s.price.toFixed(2)} EV ${(s.ev*100).toFixed(1)}% ` +
+        `<span class="badge value">${s.mins_to_start < 30 ? `⏰ скоро старт (через ${s.mins_to_start} мин)` : `Старт через ${s.mins_to_start} мин`}</span>`),
+      ...LS.map(r =>
+        `<span class="muted">${lagIcon(r)} ${r.home} — ${r.away}: ` +
+        `<span class="badge shadow" style="cursor:default" title="лаг-сигнал скрыт: детектор только прематч">Матч идёт (${-r.mins_to_start} мин)</span> ` +
+        `— не сигнал, ставить нельзя</span>`)].join("\n")
+     : "lag-сигналов нет сегодня — Пари успевает за Pinnacle (окно 15–120 мин, стык фикс/динамик до 180; только прематч, до +24 ч)");
   // статистика
   document.getElementById("journals").innerHTML =
     journalCard("⚽ Футбол", d.football) + journalCard("🏒 NHL", d.nhl) + journalCard("🏀 NBA", d.nba);

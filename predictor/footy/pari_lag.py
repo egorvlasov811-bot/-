@@ -6,8 +6,11 @@
 Сдвиг измеряется по честному кэфу Pinnacle (1/fair после vig-removal —
 сырые кэфы Pinnacle в снимках не хранятся, честный кэф повторяет её линию
 без маржи). Сигнал: |Δкэф| ≥ MIN_ODDS_SHIFT (0.02), цена Пари прежняя
-(±PRICE_EPS), итоговый EV по свежему шансу ≥ MIN_EV. Для карточек,
-дашборда и утреннего отчёта — не автоставка.
+(±PRICE_EPS), итоговый EV по свежему шансу ≥ MIN_EV. Детектор работает
+ТОЛЬКО прематч (start > now, горизонт +24 ч); начавшиеся ≤ 2 ч назад
+матчи со свежей лаг-парой отдаёт started() — серые некликабельные строки
+«Матч идёт» без кэфов/EV (сигнал скрыт). Для карточек, дашборда и
+утреннего отчёта — не автоставка.
 """
 
 from __future__ import annotations
@@ -72,7 +75,7 @@ def _is_fixed(ts: str) -> bool:
 
 
 SOON_MIN = 30                # до старта < 30 мин — бейдж «скоро старт»
-PAST_H = 2                   # матч начался ≤ 2 ч назад — лаг ещё полезен
+PAST_H = 2                   # насколько назад смотреть начавшиеся матчи (серые строки)
 FUTURE_H = 24                # горизонт будущих матчей для лаг-сигналов
 
 
@@ -87,8 +90,39 @@ def find(db_path: Optional[str] = None, sports=("hockey", "basketball", "khl"),
          min_ev: float = MIN_EV, min_gap: float = MIN_GAP_MIN,
          max_gap: float = MAX_GAP_MIN,
          now: Optional[datetime] = None) -> List[dict]:
-    from . import journal
+    """Лаг-сигналы ТОЛЬКО прематч: now < start <= now + 24 ч. Начавшиеся
+    матчи сигналов не дают — для них started() (серые строки «Матч идёт»)."""
     now = now or datetime.now(timezone.utc)
+    return _scan(db_path, sports, min_ev, min_gap, max_gap, now,
+                 lo=now, hi=now + timedelta(hours=FUTURE_H), strict_lo=True)
+
+
+def started(db_path: Optional[str] = None, sports=("hockey", "basketball", "khl"),
+            min_ev: float = MIN_EV, min_gap: float = MIN_GAP_MIN,
+            max_gap: float = MAX_GAP_MIN,
+            now: Optional[datetime] = None) -> List[dict]:
+    """Начавшиеся ≤ 2 ч назад матчи со свежей лаг-парой: только идентификация
+    (спорт/команды/старт), БЕЗ кэфов/EV/цены — лаг-сигнал скрыт, в UI серая
+    некликабельная строка «Матч идёт»."""
+    now = now or datetime.now(timezone.utc)
+    rows = _scan(db_path, sports, min_ev, min_gap, max_gap, now,
+                 lo=now - timedelta(hours=PAST_H), hi=now, strict_lo=False,
+                 log_junction=False)
+    keys = ("sport", "game_id", "home", "away", "start", "start_human",
+            "mins_to_start")
+    seen, out = set(), []
+    for r in rows:                      # одна строка на матч, не на рынок
+        k = (r["sport"], r["game_id"])
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append({key: r[key] for key in keys})
+    return out
+
+
+def _scan(db_path, sports, min_ev, min_gap, max_gap, now, lo, hi,
+          strict_lo: bool, log_junction: bool = True) -> List[dict]:
+    from . import journal
     db = journal.connect(db_path or journal.DEFAULT_DB)
     out: List[dict] = []
     import sqlite3
@@ -109,21 +143,20 @@ def find(db_path: Optional[str] = None, sports=("hockey", "basketball", "khl"),
             for old, new in zip(rs, rs[1:]):
                 if old["taken_at"] == new["taken_at"]:
                     continue
-                # окно матча: начался ≤ 2 ч назад (Пари ещё могла не обновить
-                # линию) или стартует в ближайшие 24 ч; сыгранные давно — нет
+                # окно матча: прематч (find) или начавшиеся ≤ 2 ч назад
+                # (started); сыгранные давно — нет
                 try:
                     st = datetime.fromisoformat(new["start"].replace("Z", "+00:00"))
                 except (ValueError, AttributeError):
                     continue
-                if not (now - timedelta(hours=PAST_H) <= st
-                        <= now + timedelta(hours=FUTURE_H)):
+                if not ((lo < st if strict_lo else lo <= st) and st <= hi):
                     continue
                 gap = _dt_min(old["taken_at"], new["taken_at"])
                 # стык фикс→динамик (один снимок у 21:00 МСК, второй нет):
                 # окно до 180 мин; обычные пары динамик-динамик — до max_gap
                 junction = _is_fixed(old["taken_at"]) != _is_fixed(new["taken_at"])
-                hi = max(max_gap, JUNCTION_MAX_GAP_MIN) if junction else max_gap
-                if not (min_gap <= gap <= hi):
+                gap_hi = max(max_gap, JUNCTION_MAX_GAP_MIN) if junction else max_gap
+                if not (min_gap <= gap <= gap_hi):
                     continue
                 odds0, odds1 = 1 / old["fair"], 1 / new["fair"]
                 shift = odds1 - odds0
@@ -144,7 +177,7 @@ def find(db_path: Optional[str] = None, sports=("hockey", "basketball", "khl"),
                             "odds0": round(odds0, 3), "odds1": round(odds1, 3),
                             "shift": round(shift, 3), "gap_min": round(gap),
                             "price": new["ru"], "ev": ev, "taken_at": new["taken_at"]})
-                if junction and gap > MAX_GAP_MIN:
+                if junction and gap > MAX_GAP_MIN and log_junction:
                     _log()
                     logger.info("lag signal с gap %s мин (стык фикс/динамик): "
                                 "%s — %s [%s] %s %s %s", round(gap), new["home"],
@@ -157,15 +190,27 @@ def render(signals: List[dict]) -> str:
     if not signals:
         return ("Lag-сигналов нет сегодня — Пари успевает за Pinnacle "
                 "(окно 15–120 мин, стык фикс/динамик до 180; "
-                "матчи от −2 ч до +24 ч).")
+                "только прематч, до +24 ч).")
     lines = ["⚡ Lag-сигналы (Pinnacle сдвинулась ≥0.02 кэфа, Пари ещё нет; "
-             "матчи от −2 ч до +24 ч):"]
+             "только прематч):"]
     for s in signals[:10]:
         mins = s.get("mins_to_start", 10 ** 9)
-        soon = (" ⏰ скоро старт" if 0 <= mins < SOON_MIN else
-                f" ▶ матч идёт ({-mins} мин)" if mins < 0 else "")
+        when = (f" ⏰ скоро старт (через {mins} мин)" if 0 <= mins < SOON_MIN
+                else f" · старт через {mins} мин")
         lines.append(f"  {s.get('start_human', '')} · {s['home']} — {s['away']} "
                      f"[{s['sport']}]: {s['market']} {s['side']} {s['point']} "
                      f"кэф {s['odds0']:.2f}→{s['odds1']:.2f} ({s['shift']:+.2f}) за {s['gap_min']} мин, "
-                     f"Пари {s['price']:.2f} EV {s['ev'] * 100:+.1f}%{soon}")
+                     f"Пари {s['price']:.2f} EV {s['ev'] * 100:+.1f}%{when}")
+    return "\n".join(lines)
+
+
+def render_started(rows: List[dict]) -> str:
+    """Серые строки «Матч идёт»: начавшиеся матчи со свежей лаг-парой —
+    без кэфов/EV/цены, не сигнал и не кликабельно."""
+    if not rows:
+        return ""
+    lines = ["▶ Матч идёт (лаг-сигнал скрыт — детектор только прематч):"]
+    for r in rows[:10]:
+        lines.append(f"  {r['home']} — {r['away']} [{r['sport']}]: "
+                     f"матч идёт ({-r['mins_to_start']} мин после старта)")
     return "\n".join(lines)

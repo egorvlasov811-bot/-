@@ -85,9 +85,10 @@ def test_junction_fixed21_dyn22_gap60_caught(tmp_path):
     assert len(sig) == 1 and sig[0]["gap_min"] == 60
 
 
-def test_start_window_past_future_and_payload(tmp_path):
-    """Окно матча −2 ч…+24 ч: вчера → нет; через 3 ч → есть; 1 ч назад →
-    есть; через 25 ч → нет. Payload start/start_human; бейдж «скоро старт»."""
+def test_start_window_prematch_only_and_started_rows(tmp_path):
+    """Детектор только прематч: вчера/через 25 ч/начался → сигналов нет;
+    через 3 ч → есть («старт через 180 мин»); начавшийся ≤ 2 ч назад —
+    серая строка started() без кэфов/EV («Матч идёт»)."""
     path = str(tmp_path / "past.db")
     _seed(path)                                   # start = NOW + 3 ч
     assert _find(path, now=NOW + timedelta(hours=28)) == []   # вчера
@@ -96,14 +97,68 @@ def test_start_window_past_future_and_payload(tmp_path):
     assert len(sig) == 1
     assert sig[0]["start"] and sig[0]["start_human"].startswith("матч ")
     assert sig[0]["mins_to_start"] == 180
+    assert "старт через 180 мин" in pari_lag.render(sig)
     assert "скоро старт" not in pari_lag.render(sig)
-    live = _find(path, now=NOW + timedelta(hours=4))          # начался 1 ч назад
+    # начался 1 ч назад: сигнала НЕТ, серая строка есть
+    live_now = NOW + timedelta(hours=4)
+    assert _find(path, now=live_now) == []
+    live = pari_lag.started(path, now=live_now)
     assert len(live) == 1 and live[0]["mins_to_start"] == -60
-    assert "▶ матч идёт" in pari_lag.render(live)
+    assert "ev" not in live[0] and "price" not in live[0] and "odds1" not in live[0]
+    assert "Матч идёт" in pari_lag.render_started(live)
+    assert pari_lag.started(path, now=NOW) == []              # ещё прематч
+    assert pari_lag.started(path, now=NOW + timedelta(hours=6)) == []  # > 2 ч
     sig2 = _find(path, now=NOW + timedelta(hours=2, minutes=40))
     assert len(sig2) == 1 and sig2[0]["mins_to_start"] == 20
-    assert "⏰ скоро старт" in pari_lag.render(sig2)
+    assert "⏰ скоро старт (через 20 мин)" in pari_lag.render(sig2)
+    db = sqlite3.connect(path)          # второй рынок того же матча — не дубль
+    db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'totals', 'over', '5.5', .50, 2.0, 2.10)")
+    db.execute("INSERT INTO nhl_lines VALUES (2, 7, 'totals', 'over', '5.5', .52, 1.92, 2.10)")
+    db.commit()
+    db.close()
+    assert len(pari_lag.started(path, now=live_now)) == 1
     assert "нет сегодня" in pari_lag.render([])
+    assert "прематч" in pari_lag.render([])
+    assert pari_lag.render_started([]) == ""
+
+
+def test_scan_multiple_pairs_window_not_clobbered(tmp_path):
+    """Регрессия: окно матча (hi) не перезаписывалось окном gap'а между
+    парами — второй матч в том же скане тоже проходит фильтр окна."""
+    path = str(tmp_path / "multi.db")
+    _seed(path)
+    db = sqlite3.connect(path)
+    start = (NOW + timedelta(hours=3)).isoformat()
+    t0 = (NOW - timedelta(minutes=60)).isoformat()
+    db.execute("INSERT INTO nhl_snapshots VALUES (3, ?, 8, 'H2', 'A2', ?)", (t0, start))
+    db.execute("INSERT INTO nhl_snapshots VALUES (4, ?, 8, 'H2', 'A2', ?)",
+               (NOW.isoformat(), start))
+    db.execute("INSERT INTO nhl_lines VALUES (3, 8, 'ml', 'home', '', .50, 2.0, 2.10)")
+    db.execute("INSERT INTO nhl_lines VALUES (4, 8, 'ml', 'home', '', .52, 1.92, 2.10)")
+    db.commit()
+    db.close()
+    assert len(_find(path)) == 2
+
+
+def test_dashboard_and_report_wiring_prematch_split(tmp_path):
+    """UI: зелёный «Старт через X мин» для прематча, серая некликабельная
+    строка «Матч идёт» для начавшихся; payload lag_started без EV."""
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    html = (root / "footy" / "static" / "dashboard.html").read_text(encoding="utf-8")
+    assert "d.lag_started" in html and "Старт через" in html
+    assert "Матч идёт" in html and 'badge shadow' in html
+    dash = (root / "footy" / "dashboard.py").read_text(encoding="utf-8")
+    assert 'out["lag_started"]' in dash
+    from footy import settle_loop
+    rep = {"date": "2026-12-18", "lag": [], "lag_started": [
+        {"home": "H", "away": "A", "sport": "hockey", "mins_to_start": -45}],
+        "summary": {"n": 0, "won": 0, "lost": 0, "void": 0, "pending": 0,
+                    "winrate": None, "profit": 0.0, "avg_clv": None, "clv_n": 0,
+                    "needs_manual": 0},
+        "top_missed": [], "top_won": [], "real": []}
+    text = settle_loop.render_report(rep)
+    assert "Матч идёт" in text and "45 мин после старта" in text
 
 
 def test_dynamic_dynamic_window_stays_120(tmp_path, monkeypatch):

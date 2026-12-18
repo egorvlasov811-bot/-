@@ -613,6 +613,7 @@ def collect(db_path: Optional[str] = None) -> dict:
     out["daily_report"] = _safe(lambda: settle_loop.morning_report(db))
     from . import pari_lag
     out["lag"] = _safe(lambda: pari_lag.find(db_path or journal.DEFAULT_DB))
+    out["lag_started"] = _safe(lambda: pari_lag.started(db_path or journal.DEFAULT_DB))
 
     from . import sandbox
     out["lab"] = _safe(lambda: {"text": sandbox.lab_report(db)})

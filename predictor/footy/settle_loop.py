@@ -206,14 +206,15 @@ def morning_report(db, date: Optional[str] = None,
 
     top_missed = sorted(lost, key=lambda t: -(t["prob"] or 0))[:3]
     top_won = sorted(won, key=lambda t: -(t["ev"] if t["ev"] is not None else -9))[:3]
-    lag = []
+    lag, lag_started = [], []
     try:
         from . import pari_lag
         path = db.execute("PRAGMA database_list").fetchone()[2]
         lag = pari_lag.find(path)[:5]
+        lag_started = pari_lag.started(path)[:5]
     except Exception:
         pass
-    return {"date": day, "lag": lag,
+    return {"date": day, "lag": lag, "lag_started": lag_started,
             "summary": {"n": len(tips), "won": len(won), "lost": len(lost),
                         "void": len(void), "pending": len(pending),
                         "winrate": len(won) / decided if decided else None,
@@ -263,13 +264,19 @@ def render_report(rep: dict) -> str:
             lines.append(f"{mark} {_esc(r['match'])}: {r['market']} {r['side']} "
                          f"{r['point'] or ''} @{r['odds']:.2f}{pnl}{clv}")
     if rep.get("lag"):
-        lines += ["", "⚡ *Lag-сигналы* (Pinnacle ушла, Пари ещё нет):"]
+        lines += ["", "⚡ *Lag-сигналы* (Pinnacle ушла, Пари ещё нет; только прематч):"]
         for s in rep["lag"]:
-            soon = (" ⏰ скоро старт"
-                    if s.get("mins_to_start", 10 ** 9) < 30 else "")
+            m = s.get("mins_to_start", 10 ** 9)
+            when = (f" ⏰ скоро старт (через {m} мин)" if 0 <= m < 30
+                    else f" · старт через {m} мин")
             lines.append(f"• {s.get('start_human', '')} · {_esc(s['home'])} — "
                          f"{_esc(s['away'])}: {s['market']} "
                          f"{s['side']} {s['point']} кэф {s['odds0']:.2f}→{s['odds1']:.2f} "
                          f"за {s['gap_min']} мин, Пари {s['price']:.2f} "
-                         f"EV {s['ev'] * 100:+.1f}%{soon}")
+                         f"EV {s['ev'] * 100:+.1f}%{when}")
+    if rep.get("lag_started"):
+        lines += ["", "▶ *Матч идёт* (лаг-сигнал скрыт — детектор только прематч):"]
+        for r in rep["lag_started"]:
+            lines.append(f"• {_esc(r['home'])} — {_esc(r['away'])}: "
+                         f"матч идёт ({-r['mins_to_start']} мин после старта)")
     return "\n".join(lines)
