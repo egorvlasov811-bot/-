@@ -88,6 +88,31 @@ def test_morning_shadow_block_without_pnl(tmp_path):
     db.close()
 
 
+def test_shadow_report_endpoint(tmp_path):
+    import json
+    import threading
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+    from footy.web import make_handler
+    path = str(tmp_path / "e.db")
+    db = rb.connect(path)
+    rb.add_bet(db, date=DAY, sport="nhl", match="H vs A", market="ml", side="home",
+               stake_pct=0, odds=1.9, fair_prob=0.6, origin="shadow")
+    db.close()
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(None))
+    t = threading.Thread(target=httpd.serve_forever, daemon=True)
+    t.start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        with urllib.request.urlopen(base + f"/api/shadow-report?days=7&db={path}",
+                                    timeout=5) as r:
+            d = json.load(r)
+        assert d["n"] == 1 and d["rows"][0]["origin"] == "shadow"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
 def test_bank_aggregates_ignore_shadow(tmp_path):
     db = rb.connect(str(tmp_path / "b.db"))
     s = rb.add_bet(db, date=DAY, sport="nhl", match="S vs B", market="ml",
