@@ -405,3 +405,14 @@ def test_football_value_leagues_whitelist(tmp_path, monkeypatch):
     for comp in ("UEFA Champions League", "Premier League", "La Liga",
                  "Bundesliga", "Serie A", "Ligue 1", "Лига Чемпионов"):
         assert any(k in comp.lower() for k in vbank.FOOTBALL_VALUE_LEAGUES)
+
+
+def test_sand_min_odds_gate(tmp_path):
+    """Песочница: кэф < 1.3 не берётся даже при EV ≥ MIN_EV; 1.35 — берётся."""
+    db = vbank.connect(str(tmp_path / "b.db"))
+    _cand(db, "A", "П1", 1.05 / 1.25, 1.25)   # EV +5%, edge +4 п.п. — но кэф мал
+    assert vbank.decide(db, NOW) == 0
+    _cand(db, "B", "П1", 1.05 / 1.35, 1.35)   # EV +5%, кэф 1.35 — проходит
+    assert vbank.decide(db, NOW) == 1
+    cs = db.execute("SELECT price FROM coupons WHERE source='bank'").fetchall()
+    assert [c["price"] for c in cs] == [1.35]

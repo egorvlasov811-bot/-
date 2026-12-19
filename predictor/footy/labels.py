@@ -7,7 +7,9 @@ collect()["market_ru"]). Неизвестный ключ возвращаетс�
 from __future__ import annotations
 
 MARKET_RU = {
-    "handicap": "Форы", "spread": "Форы",
+    "handicap": "Форы", "spread": "Форы", "spreads": "Форы",
+    "regsp": "Форы (осн. время)", "regtot": "Тотал (осн. время)",
+    "regdc": "Двойной шанс (осн. время)", "reg1x2": "Исход (осн. время)",
     "team": "ИТБ/ИТМ",
     "goals": "Тоталы (общие)", "totals": "Тоталы (общие)",
     "btts": "Обе забьют",

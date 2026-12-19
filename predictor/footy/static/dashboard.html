@@ -821,7 +821,9 @@ function renderPrelim() {
         ${p.is_team_total && p.team_side === "away" ? '<span class="badge shadow">🏠 гостевая ИТБ (недокалибровано)</span>' : ""}
         ${gd.home || gd.away ? `<span class="badge">${(gd.home || gd.away).startsWith("⚠️") ? "⚠️ вратарь: аномалия — проверь вызов/трейд/травму" : "⏳ вратарь: прогноз DF — подтвердится за 1–2 ч до матча"}</span>` : ""}
         ${["home", "away"].filter(s => ig[s]).map(s => ig[s].kind === "out" ? `<span class="badge">⛔ травма звезды — не для банка</span>` : `<span class="badge">⚠️ звезда под вопросом</span>`).join("")}
-        ${(p.ot_rate_home != null || p.ot_rate_away != null) ? `<div class="muted">⏱️ OT rate: home ${p.ot_rate_home != null ? (p.ot_rate_home * 100).toFixed(0) + "%" : "—"}, away ${p.ot_rate_away != null ? (p.ot_rate_away * 100).toFixed(0) + "%" : "—"}</div>` : ""}
+        ${(p.ot_rate_home != null || p.ot_rate_away != null) ? `<div class="muted">⏱️ OT rate: home ${p.ot_rate_home != null ? (p.ot_rate_home * 100).toFixed(0) + "%" : "—"}, away ${p.ot_rate_away != null ? (p.ot_rate_away * 100).toFixed(0) + "%" : "—"}${(p.ot_rate_home > 0.25 || p.ot_rate_away > 0.25) ? " ⚠️ высокая доля OT" : ""}</div>` : ""}
+        ${p.pattern_winrate >= 0.6 ? `<div class="muted">📊 паттерн winrate: ${(p.pattern_winrate * 100).toFixed(0)}% (${p.pattern_n} ног)</div>` : ""}
+        ${p.is_period_market ? `<div class="muted">⏱️ периодный — не для премиума</div>` : ""}
         <div class="muted">кэф Пари ${num(p.price)}${p.best_price ? ` · лучшая ${num(p.best_price)}` : ""}${p.after_fixed ? "" : " · снимок до фикс 21:00"}</div>
       </div><div class="sel-side">
         ${prelimFactors(p.features).map(([k, v]) => `<div class="muted">${k}: ${v}</div>`).join("")}

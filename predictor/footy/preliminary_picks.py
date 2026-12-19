@@ -250,7 +250,7 @@ def collect_picks(db, sport: Optional[str] = None, min_prob: float = MIN_PROB,
     is_value = EV ≥ +8% (после де-байаса) И не overconfidence (модель >75%
     при рынке <70%): вероятная нога без EV — не сигнал к ставке;
     value_only=True оставляет только валуи."""
-    from . import value_bets as vb
+    from . import value_bets as vb, vbank
     now = now or datetime.now(timezone.utc)
     sports = {k: v for k, v in SPORTS.items()
               if sport is None or k == sport.lower()}
@@ -318,10 +318,20 @@ def collect_picks(db, sport: Optional[str] = None, min_prob: float = MIN_PROB,
                     "taken_at": snap["taken_at"],
                     "features": _features(db, "football", "snapshots", snap, now)}
             out += _market_period_legs(db, snap, min_prob, base, now, "football")
+    from . import settle_loop
+    pats = {(g["market"], g["side"]): g
+            for g in settle_loop.working_patterns(db, now=now)}
     for p in out:
         p["pdo_overheated"] = p["features"]["pdo_overheated"]
         p["ot_rate_home"] = p["features"]["ot_rate"]["home"]
         p["ot_rate_away"] = p["features"]["ot_rate"]["away"]
+        # обратная связь по рабочим паттернам (7 дней): только отображение,
+        # НЕ гейт — решение за человеком; EV/prob/is_value не зависят от него
+        pat = pats.get((p["market"], p["side"]))
+        p["pattern_winrate"] = pat["winrate"] if pat else None
+        p["pattern_n"] = pat["n"] if pat else None
+        # только отображение: периодные ноги остаются в справке, но не премиум
+        p["is_period_market"] = vbank.is_period_market(p["market"], p["label"])
     if value_only:
         out = [p for p in out if p["is_value"]]
     out.sort(key=lambda r: -r["ev"])
@@ -513,11 +523,18 @@ def render(picks: List[dict], min_ev: Optional[float] = None) -> str:
                     + ") — не для банка"))]
         if p.get("is_team_total") and p.get("team_side") == "away":
             lines.append("🏠 гостевая ИТБ (недокалибровано)")
+        if p.get("is_period_market"):
+            lines.append("⏱️ периодный — не для премиума")
         oh, oa = p.get("ot_rate_home"), p.get("ot_rate_away")
         if oh is not None or oa is not None:
             fh_ = f"{oh * 100:.0f}%" if oh is not None else "—"
             fa_ = f"{oa * 100:.0f}%" if oa is not None else "—"
-            lines.append(f"⏱️ OT rate: home {fh_}, away {fa_}")
+            lines.append(f"⏱️ OT rate: home {fh_}, away {fa_}"
+                         + (" ⚠️ высокая доля OT"
+                            if (oh or 0) > 0.25 or (oa or 0) > 0.25 else ""))
+        if (p.get("pattern_winrate") or 0) >= 0.60:
+            lines.append(f"📊 паттерн winrate: {p['pattern_winrate'] * 100:.0f}% "
+                         f"({p['pattern_n']} ног)")
         for side, team in (("home", p["home"]), ("away", p["away"])):
             if (p.get("pdo_overheated") or {}).get(side):
                 v = (p["features"].get("pdo_last10") or {}).get(side)

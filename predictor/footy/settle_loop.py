@@ -498,6 +498,56 @@ def render_picks_analytics(rep: dict) -> str:
     return "\n".join(lines)
 
 
+# ------------------------------------------------------------------ рабочие паттерны
+PATTERN_MIN_WR, PATTERN_MIN_ODDS, PATTERN_MIN_N = 0.60, 1.3, 5
+
+
+def working_patterns(db, days: int = 7, now: Optional[datetime] = None) -> List[dict]:
+    """Рабочие паттерны (market, side) советов «можно (маржа Пари)» за последние
+    days дней (МСК, включая сегодня): n/won/winrate по решённым (push=void)/
+    avg_odds/avg_ev. Отбор: winrate ≥ 60%, ср. кэф ≥ 1.3, n ≥ 5; сортировка по
+    winrate. Аналитика для отбора человеком — НЕ гейт ставок."""
+    from . import labels
+    now = now or datetime.now(timezone.utc)
+    today = now.astimezone(MSK).date()
+    legs: List[dict] = []
+    for i in range(days):
+        day = (today - timedelta(days=i)).isoformat()
+        for sp in ("nhl", "nba"):
+            legs += [l for l in _graded_picks(db, day, sp)
+                     if l["confidence"].startswith("можно")]
+    groups: Dict[tuple, List[dict]] = {}
+    for l in legs:
+        if l["outcome"] is None or not l["price"]:
+            continue
+        groups.setdefault((l["market"], l["side"]), []).append(l)
+    out = []
+    for (m, s), ls in groups.items():
+        g = _agg(ls)
+        if g["winrate"] is None or g["winrate"] < PATTERN_MIN_WR \
+                or g["avg_price"] < PATTERN_MIN_ODDS or g["n"] < PATTERN_MIN_N:
+            continue
+        g.update({"market": m, "side": s,
+                  "label": f"{labels.market_ru(m)} {_SIDE_RU.get(s, s)}"})
+        out.append(g)
+    out.sort(key=lambda g: (-g["winrate"], -g["n"]))
+    return out
+
+
+def render_patterns(pats: List[dict], days: int = 7,
+                    top: Optional[int] = None) -> str:
+    lines = [f"🎯 Рабочие паттерны (последние {days} дней):"]
+    if not pats:
+        lines.append("— пока нет (нужно n≥5, winrate≥60%, ср. кэф≥1.3)")
+        return "\n".join(lines)
+    for g in (pats[:top] if top else pats):
+        ev = f"EV {g['avg_ev'] * 100:+.1f}%" if g["avg_ev"] is not None else "EV —"
+        lines.append(f"• {g['label']}: {g['n']} ног, {g['won']} зашло "
+                     f"({g['winrate'] * 100:.0f}%), ср. кэф {g['avg_price']:.2f}, "
+                     f"{ev} ✅ работает")
+    return "\n".join(lines)
+
+
 def _esc(s: str) -> str:
     return str(s).replace("*", "\\*").replace("_", "\\_").replace("`", "\\`")
 
@@ -568,6 +618,11 @@ def morning_report(db, date: Optional[str] = None,
             conf_grades[sp] = grade_picks_by_confidence(db, day, sp)
     except Exception:
         pass
+    patterns = []
+    try:   # 🎯 рабочие паттерны «можно» за 7 дней — обратная связь для отбора
+        patterns = working_patterns(db, days=7, now=now)
+    except Exception:
+        pass
 
     top_missed = sorted(lost, key=lambda t: -(t["prob"] or 0))[:3]
     top_won = sorted(won, key=lambda t: -(t["ev"] if t["ev"] is not None else -9))[:3]
@@ -586,7 +641,7 @@ def morning_report(db, date: Optional[str] = None,
     except Exception:
         pass
     return {"date": day, "lag": lag, "lag_started": lag_started, "blend": blend,
-            "shadow": shadow, "conf_grades": conf_grades,
+            "shadow": shadow, "conf_grades": conf_grades, "patterns": patterns,
             "summary": {"n": len(tips), "won": len(won), "lost": len(lost),
                         "void": len(void), "pending": len(pending),
                         "winrate": len(won) / decided if decided else None,
@@ -652,6 +707,8 @@ def render_report(rep: dict) -> str:
                       else "CLV —")
                 lines.append(f"• {title} {g['confidence']}: {g['n']} ног, "
                              f"{g['won']} зашло ({wr}), {ev}, {cl}")
+    if rep.get("patterns") is not None:
+        lines += ["", render_patterns(rep["patterns"], days=7, top=5)]
     if rep.get("lag"):
         from .pari_lag import start_label
         lines += ["", "⚡ *Lag-сигналы* (Pinnacle ушла, Пари ещё нет; прематч и первые 5 мин после старта):"]

@@ -81,3 +81,29 @@ def test_html_period_badge():
     html = open(web.DASHBOARD, encoding="utf-8").read()
     assert "⏱️ периодный — не для премиума" in html
     assert "l.is_period_market" in html
+
+
+def test_preliminary_period_badge_display_only(tmp_path):
+    """Периодная нога остаётся в справке preliminary (бот/дашборд) с серым
+    бейджем и полем is_period_market; EV/prob не меняются, нога не фильтруется."""
+    from datetime import timedelta
+    from footy import preliminary_picks as pp
+    from test_preliminary_picks import NOW as PNOW, _db, _seed
+    db, _path = _db(tmp_path)
+    _seed(db)
+    start = (PNOW + timedelta(hours=5)).isoformat()
+    db.execute("INSERT INTO extra_lines (sport, game_id, taken_at, market, side, "
+               "point, fair, ru, ev, home, away, start) VALUES ('basketball', 'hN', "
+               "?, 'totals_h1', 'over', '109.5', .72, 1.5, .08, 'Бостон', 'Майами', ?)",
+               (PNOW.isoformat(), start))
+    db.commit()
+    legs = pp.collect_picks(db, sport="nba", now=PNOW)
+    leg = next(p for p in legs if p["market"] == "totals_h1")
+    assert leg["is_period_market"] is True
+    assert abs(leg["ev"] - (leg["prob"] * leg["price"] - 1)) < 1e-9   # EV не тронут
+    assert next(p for p in legs if p["market"] == "ml")["is_period_market"] is False
+    assert "⏱️ периодный — не для премиума" in pp.render(legs)
+    from footy import web
+    html = open(web.DASHBOARD, encoding="utf-8").read()
+    assert "p.is_period_market" in html
+    db.close()

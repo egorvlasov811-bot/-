@@ -69,3 +69,28 @@ def test_payload_and_ev_unchanged(tmp_path):
     from footy import web
     html = open(web.DASHBOARD, encoding="utf-8").read()
     assert "⏱️ OT rate: home" in html and "p.ot_rate_home" in html
+
+
+def test_high_ot_rate_badge(tmp_path):
+    """бейдж «⚠️ высокая доля OT» строго при > 0.25 (0.25 — без бейджа);
+    только отображение, EV не тронут."""
+    from test_preliminary_picks import NOW as PNOW, _db, _seed
+    db, _path = _db(tmp_path)
+    _seed(db)
+    db.executescript(team_form.SCHEMA)
+    db.execute("INSERT INTO nhl_team_form (team, taken_at, ot_rate) "
+               "VALUES ('Колорадо', ?, 0.3)", (PNOW.isoformat(),))
+    db.execute("INSERT INTO nhl_team_form (team, taken_at, ot_rate) "
+               "VALUES ('Айлендерс', ?, 0.25)", (PNOW.isoformat(),))
+    db.commit()
+    legs = pp.collect_picks(db, now=PNOW)
+    col = next(p for p in legs if p["home"] == "Колорадо" and p["market"] == "ml")
+    assert col["ev"] == col["prob_adj"] * col["price"] - 1   # shadow, не гейт
+    assert "⏱️ OT rate: home 30%, away 25% ⚠️ высокая доля OT" in pp.render(legs)
+    db.execute("UPDATE nhl_team_form SET ot_rate=0.25 WHERE team='Колорадо'")
+    db.commit()
+    assert "⚠️ высокая доля OT" not in pp.render(pp.collect_picks(db, now=PNOW))
+    from footy import web
+    html = open(web.DASHBOARD, encoding="utf-8").read()
+    assert "высокая доля OT" in html and "0.25" in html
+    db.close()

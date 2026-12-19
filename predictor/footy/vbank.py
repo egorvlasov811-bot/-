@@ -44,7 +44,9 @@ EXPRESS_EV = 0.06
 PRIOR = 15.0                 # сглаживание обучения: столько «ожидаемых» заходов
 P_LO, P_HI = 0.45, 0.90      # запись кандидатов (обучение); ставки — по SAND_*
 SAND_P, SAND_EDGE = 0.60, 0.03    # фильтр «Песка»: шанс ≥60%, edge ≥3 п.п.
-                                  # потолка кэфа нет; общие тоталы не исключены
+                                  # общие тоталы не исключены
+SAND_MIN_ODDS = float(os.environ.get("FOOTY_SAND_MIN_ODDS", "1.3"))
+# песочница: кэф >= 1.3, EV >= 5%; премиум: кэф >= 1.25, p >= 80%, EV > 0
 REPORT_DAYS = (0, 3)         # пн, чт
 # футбол в контурах со ставками: только Лига Чемпионов и топ-5 лиг
 FOOTBALL_VALUE_LEAGUES = ("champions", "лига чемпионов", "premier league",
@@ -475,7 +477,7 @@ def _sand_ok(c: dict) -> bool:
     """Фильтр «Песка» (институциональная схема): EV ≥ 3%, edge ≥ 3 п.п.,
     вероятность ≥ 60%. Потолка кэфа нет, общие тоталы не исключены."""
     p, price = c["padj"] or 0.0, c["price"] or 0.0
-    return p >= SAND_P and price > 1.0 and c["ev"] >= MIN_EV \
+    return p >= SAND_P and price >= SAND_MIN_ODDS and c["ev"] >= MIN_EV \
         and (p - 1 / price) >= SAND_EDGE
 
 

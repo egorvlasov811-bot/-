@@ -426,6 +426,18 @@ def cmd_shadow_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_pattern_report(args: argparse.Namespace) -> int:
+    """Рабочие паттерны (market, side) советов «можно» за период: аналитика
+    для отбора, не гейт ставок."""
+    _load_dotenv()
+    from . import hockey_journal as hj, settle_loop
+    db = hj.connect(args.db)
+    pats = settle_loop.working_patterns(db, days=args.days)
+    print(json.dumps(pats, ensure_ascii=False, indent=2)
+          if args.json else settle_loop.render_patterns(pats, days=args.days))
+    return 0
+
+
 def cmd_snapshot_all(args: argparse.Namespace) -> int:
     """Плановые снимки линий (фикс-агент 21:00 МСК + динамик за 1–3 ч до матча).
     NHL/NBA — The Odds API (~3 кредита на вид спорта), футбол — бесплатный
@@ -1599,6 +1611,13 @@ def build_parser() -> argparse.ArgumentParser:
                     help="период в днях (0 = за всё время, деф. 7)")
     sp.add_argument("--db", default=None)
     sp.set_defaults(func=cmd_shadow_report)
+
+    sp = sub.add_parser("pattern-report", parents=[common],
+                        help="рабочие паттерны (market, side) советов «можно»: "
+                             "winrate≥60%, кэф≥1.3, n≥5 — аналитика для отбора")
+    sp.add_argument("--days", type=int, default=7, help="период в днях (деф. 7)")
+    sp.add_argument("--db", default=None)
+    sp.set_defaults(func=cmd_pattern_report)
 
     sp = sub.add_parser("snapshot-all", parents=[common],
                         help="плановые снимки линий NHL/NBA/футбола "
