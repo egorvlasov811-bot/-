@@ -275,13 +275,11 @@ def _nhl_pick_outcome(p, r, reg) -> Optional[int]:
                                     r.get("ap2"), r.get("hp3"), r.get("ap3")))
 
 
-def grade_picks_by_confidence(db, day: str, sport: str) -> List[dict]:
-    """Грейдинг ВСЕХ советов модели из {sport}_picks за день по категориям
-    confidence: n/won/winrate/avg_ev/avg_clv. Аналитика (stake=0), не банк.
-    Нога берётся из последнего снимка дня по (game_id, market, side, point);
-    без результата — пропускается. NHL: osn. время = hp1+hp2+hp3 vs ap1+…;
-    закрытие — последний предматчевый fair из *_lines. NBA: счёт с ОТ,
-    закрытие — close_* из nba_results."""
+def _graded_picks(db, day: str, sport: str) -> List[dict]:
+    """Ноги советов дня из {sport}_picks (последний снимок по
+    (game_id, market, side, point)) с исходом и CLV; без результата —
+    outcome=None. NHL: osn. время = hp1+hp2+hp3 vs ap1+…, закрытие —
+    последний предматчевый fair из *_lines; NBA: счёт с ОТ, close_*."""
     from . import hockey_journal as hj, basketball_journal as bj
     s_t, p_t, r_t = (("nhl_snapshots", "nhl_picks", "nhl_results") if sport == "nhl"
                      else ("nba_snapshots", "nba_picks", "nba_results"))
@@ -295,40 +293,60 @@ def grade_picks_by_confidence(db, day: str, sport: str) -> List[dict]:
             f"AND p2.point=p.point AND substr(s2.start,1,10)=?)", (day, day)).fetchall()
     except Exception:
         return []
-    groups: Dict[str, dict] = {}
+    out = []
     for p in rows:
+        leg = {"game_id": p["game_id"], "label": p["label"], "market": p["market"],
+               "side": p["side"], "point": p["point"] or "", "price": p["price"],
+               "ev": p["ev"], "confidence": p["confidence"] or "—",
+               "outcome": None, "clv": None}
         r = db.execute(f"SELECT * FROM {r_t} WHERE game_id=?", (p["game_id"],)).fetchone()
-        if r is None:
+        if r is not None:
+            r = dict(r)
+            closing = None
+            if sport == "nhl":
+                hp = [r.get(k) for k in ("hp1", "hp2", "hp3")]
+                ap = [r.get(k) for k in ("ap1", "ap2", "ap3")]
+                reg = (sum(hp), sum(ap)) if all(x is not None for x in hp + ap) else None
+                leg["outcome"] = _nhl_pick_outcome(p, r, reg)
+                cf = hj._closing(db, p["game_id"], p["start"], p["taken_at"],
+                                 (p["market"], p["side"], p["point"]))
+                closing = 1.0 / cf if cf else None
+            else:
+                leg["outcome"] = bj.outcome(p["market"], p["side"], p["point"] or "",
+                                            r["hs"], r["as_"])
+                if p["market"] == "ml":
+                    closing = r.get("close_ml_h" if p["side"] == "home" else "close_ml_a")
+                elif p["market"] == "spreads":
+                    closing = r.get("close_spread")
+                elif p["market"] == "totals":
+                    closing = r.get("close_total")
+            if closing and closing > 1.0 and p["price"]:
+                leg["clv"] = p["price"] / closing - 1.0
+        out.append(leg)
+    return out
+
+
+def grade_picks_by_confidence(db, day: str, sport: str) -> List[dict]:
+    """Грейдинг ВСЕХ советов модели из {sport}_picks за день по категориям
+    confidence: n/won/winrate/avg_ev/avg_clv. Аналитика (stake=0), не банк.
+    Нога берётся из последнего снимка дня по (game_id, market, side, point);
+    без результата — пропускается. NHL: osn. время = hp1+hp2+hp3 vs ap1+…;
+    закрытие — последний предматчевый fair из *_lines. NBA: счёт с ОТ,
+    закрытие — close_* из nba_results."""
+    groups: Dict[str, dict] = {}
+    for leg in _graded_picks(db, day, sport):
+        o = leg["outcome"]
+        if o is None or not leg["price"]:
             continue
-        r = dict(r)
-        closing = None
-        if sport == "nhl":
-            hp = [r.get(k) for k in ("hp1", "hp2", "hp3")]
-            ap = [r.get(k) for k in ("ap1", "ap2", "ap3")]
-            reg = (sum(hp), sum(ap)) if all(x is not None for x in hp + ap) else None
-            o = _nhl_pick_outcome(p, r, reg)
-            cf = hj._closing(db, p["game_id"], p["start"], p["taken_at"],
-                             (p["market"], p["side"], p["point"]))
-            closing = 1.0 / cf if cf else None
-        else:
-            o = bj.outcome(p["market"], p["side"], p["point"] or "", r["hs"], r["as_"])
-            if p["market"] == "ml":
-                closing = r.get("close_ml_h" if p["side"] == "home" else "close_ml_a")
-            elif p["market"] == "spreads":
-                closing = r.get("close_spread")
-            elif p["market"] == "totals":
-                closing = r.get("close_total")
-        if o is None or not p["price"]:
-            continue
-        g = groups.setdefault(p["confidence"] or "—",
+        g = groups.setdefault(leg["confidence"],
                               {"n": 0, "won": 0, "lost": 0, "void": 0,
                                "ev": [], "clv": []})
         g["n"] += 1
         g[{1: "won", 0: "void", -1: "lost"}[o]] += 1
-        if p["ev"] is not None:
-            g["ev"].append(p["ev"])
-        if closing and closing > 1.0:
-            g["clv"].append(p["price"] / closing - 1.0)
+        if leg["ev"] is not None:
+            g["ev"].append(leg["ev"])
+        if leg["clv"] is not None:
+            g["clv"].append(leg["clv"])
     out = []
     for conf, g in sorted(groups.items(), key=lambda kv: -kv[1]["n"]):
         dec = g["won"] + g["lost"]
@@ -339,6 +357,145 @@ def grade_picks_by_confidence(db, day: str, sport: str) -> List[dict]:
                     "avg_clv": (sum(g["clv"]) / len(g["clv"])) if g["clv"] else None,
                     "clv_n": len(g["clv"])})
     return out
+
+
+# ------------------------------------------------------------------ аналитика категорий
+_CATEGORY = {"ml": "win", "reg1x2": "win", "regdc": "win",
+             "team": "team_total", "regsp": "spread", "spreads": "spread",
+             "regtot": "total", "totals": "total"}
+_CAT_RU = {"win": "Победы", "team_total": "Индивидуальные тоталы (ИТБ/ИТМ)",
+           "spread": "Форы", "total": "Тоталы", "other": "Прочее"}
+_SIDE_RU = {"home": "дома", "away": "на выезде", "over": "больше", "under": "меньше",
+            "home_over": "ИТБ дома", "away_over": "ИТБ на выезде",
+            "home_under": "ИТМ дома", "away_under": "ИТМ на выезде",
+            "draw": "ничья (осн.)", "1X": "1X (осн.)", "X2": "X2 (осн.)",
+            "12": "12 (осн.)"}
+# (категория, имя паттерна, предикат(side, point, price)) — топ-3 по числу ног
+_PATTERNS = [
+    ("team_total", "ИТБ фаворита дома (кэф < 1.5)",
+     lambda s, p, pr: s == "home_over" and pr < 1.5),
+    ("team_total", "ИТБ аутсайдера на выезде (кэф > 2.0)",
+     lambda s, p, pr: s == "away_over" and pr > 2.0),
+    ("team_total", "ИТБ дома", lambda s, p, pr: s == "home_over"),
+    ("team_total", "ИТБ на выезде", lambda s, p, pr: s == "away_over"),
+    ("team_total", "ИТМ дома", lambda s, p, pr: s == "home_under"),
+    ("team_total", "ИТМ на выезде", lambda s, p, pr: s == "away_under"),
+    ("spread", "минусовая фора на фаворита дома",
+     lambda s, p, pr: s == "home" and p < 0),
+    ("spread", "плюсовая фора на аутсайдера",
+     lambda s, p, pr: s == "away" and p > 0),
+    ("spread", "плюсовая фора дома", lambda s, p, pr: s == "home" and p > 0),
+    ("spread", "минусовая фора на выезде", lambda s, p, pr: s == "away" and p < 0),
+    ("total", "тотал меньше", lambda s, p, pr: s == "under"),
+    ("total", "тотал больше", lambda s, p, pr: s == "over"),
+    ("win", "победа дома", lambda s, p, pr: s == "home"),
+    ("win", "победа на выезде", lambda s, p, pr: s == "away"),
+    ("win", "ничья (осн.)", lambda s, p, pr: s == "draw"),
+    ("win", "1X (осн.)", lambda s, p, pr: s == "1X"),
+    ("win", "X2 (осн.)", lambda s, p, pr: s == "X2"),
+    ("win", "12 (осн.)", lambda s, p, pr: s == "12"),
+]
+
+
+def _verdict(winrate: Optional[float]) -> str:
+    if winrate is None:
+        return "— нет решённых ног"
+    if winrate > 0.60:
+        return "✅ работает"
+    if winrate >= 0.40:
+        return "⚠️ нейтрально"
+    return "❌ не работает"
+
+
+def _agg(legs: List[dict]) -> dict:
+    g = {"n": 0, "won": 0, "lost": 0, "void": 0, "prices": [], "ev": [], "clv": []}
+    for l in legs:
+        g["n"] += 1
+        g[{1: "won", 0: "void", -1: "lost"}[l["outcome"]]] += 1
+        g["prices"].append(l["price"])
+        if l["ev"] is not None:
+            g["ev"].append(l["ev"])
+        if l["clv"] is not None:
+            g["clv"].append(l["clv"])
+    dec = g["won"] + g["lost"]
+    avg = lambda xs: sum(xs) / len(xs) if xs else None
+    return {"n": g["n"], "won": g["won"], "lost": g["lost"], "void": g["void"],
+            "winrate": (g["won"] / dec) if dec else None,
+            "avg_price": avg(g["prices"]), "avg_ev": avg(g["ev"]),
+            "avg_clv": avg(g["clv"]), "verdict": _verdict((g["won"] / dec) if dec else None)}
+
+
+def picks_analytics(db, day: str, sport: str = "nhl",
+                    confidence: str = "можно") -> dict:
+    """Аналитика ног confidence за день: группы категория×side (winrate по
+    решённым, push=void), топ-3 паттерна на категорию и отбор «работает и
+    даёт edge» (winrate > 60% и ср. кэф ≥ 1.25). Аналитика, не банк."""
+    legs = [l for l in _graded_picks(db, day, sport)
+            if l["confidence"].startswith(confidence)]
+    done = [l for l in legs if l["outcome"] is not None and l["price"]]
+    groups: Dict[tuple, List[dict]] = {}
+    for l in done:
+        groups.setdefault((_CATEGORY.get(l["market"], "other"), l["side"]), []).append(l)
+    order = {"win": 0, "team_total": 1, "spread": 2, "total": 3, "other": 4}
+    greps = []
+    for (cat, side), ls in groups.items():
+        g = _agg(ls)
+        g.update({"category": cat, "side": side})
+        greps.append(g)
+    greps.sort(key=lambda g: (order[g["category"]], -g["n"]))
+    patterns: Dict[str, list] = {}
+    for cat, name, pred in _PATTERNS:
+        ls = [l for l in done if _CATEGORY.get(l["market"], "other") == cat
+              and pred(l["side"], float(l["point"] or 0), l["price"])]
+        if ls:
+            g = _agg(ls)
+            g["name"] = name
+            patterns.setdefault(cat, []).append(g)
+    for cat in patterns:
+        patterns[cat].sort(key=lambda g: (-g["n"], -(g["winrate"] or 0)))
+        patterns[cat] = patterns[cat][:3]
+    recs = [g for g in greps if g["winrate"] is not None and g["winrate"] > 0.60
+            and g["avg_price"] >= 1.25]
+    return {"day": day, "sport": sport, "confidence": confidence,
+            "n": len(legs), "pending": len(legs) - len(done),
+            "groups": greps, "patterns": patterns, "recommendations": recs}
+
+
+def render_picks_analytics(rep: dict) -> str:
+    pc = lambda x: "—" if x is None else f"{x * 100:.0f}%"
+    pe = lambda x: "—" if x is None else f"{x * 100:+.1f}%"
+    lines = [f"📊 Аналитика советов «{rep['confidence']}…» — {rep['sport'].upper()} "
+             f"за {rep['day']}",
+             f"Ног: {rep['n']}, с результатом: {rep['n'] - rep['pending']}, "
+             f"без результата: {rep['pending']}. Push=void; winrate — по решённым ногам."]
+    for cat in ("win", "team_total", "spread", "total", "other"):
+        gs = [g for g in rep["groups"] if g["category"] == cat]
+        if not gs:
+            continue
+        lines += ["", f"{_CAT_RU[cat]}:"]
+        for g in gs:
+            lines.append(
+                f"  {_SIDE_RU.get(g['side'], g['side'])}: {g['n']} ног, {g['won']} зашло "
+                f"({pc(g['winrate'])}), ср. кэф {g['avg_price']:.2f}, EV {pe(g['avg_ev'])}, "
+                f"CLV {pe(g['avg_clv'])} → {g['verdict']}"
+                + (f" (void {g['void']})" if g["void"] else ""))
+        for g in rep["patterns"].get(cat, []):
+            lines.append(
+                f"    · {g['name']}: {g['n']} ног, {g['won']} зашло ({pc(g['winrate'])}), "
+                f"кэф {g['avg_price']:.2f} → {g['verdict']}")
+    lines += ["", "🎯 Работает и даёт edge (winrate > 60% и ср. кэф ≥ 1.25):"]
+    if rep["recommendations"]:
+        for g in rep["recommendations"]:
+            lines.append(f"  {_CAT_RU[g['category']]} · {_SIDE_RU.get(g['side'], g['side'])}: "
+                         f"{g['won']}/{g['won'] + g['lost']} ({pc(g['winrate'])}), "
+                         f"кэф {g['avg_price']:.2f}")
+    else:
+        lines.append("  — пока нет")
+    lines += ["", "Нога = последний снимок дня по (матч, рынок, сторона, линия). "
+              "Осн. время (reg*/team) — по сумме периодов; totals/spreads/ml — с ОТ. "
+              "CLV < 0 = кэф хуже закрытия: winrate сам по себе не доказывает edge. "
+              "Малые выборки: выводы предварительные."]
+    return "\n".join(lines)
 
 
 def _esc(s: str) -> str:
