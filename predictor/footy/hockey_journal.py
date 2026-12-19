@@ -209,8 +209,7 @@ def outcome(market: str, side: str, point: str, hg: int, ag: int,
         goals = team_periods[(p - 1) * 2 + (0 if team == "team1" else 1)]
         if goals is None:
             return None
-        over = goals > float(point)
-        return 1 if over == (ou == "over") else -1
+        return sgn(goals - float(point)) * (1 if ou == "over" else -1)
     if market.startswith("spreads_p"):
         if not team_periods or len(team_periods) < 6:
             return None
@@ -225,8 +224,7 @@ def outcome(market: str, side: str, point: str, hg: int, ag: int,
         p, ou = side.split("_")
         if not periods or len(periods) < 3 or periods[int(p) - 1] is None:
             return None
-        over = periods[int(p) - 1] > float(point)
-        return 1 if over == (ou == "over") else -1
+        return sgn(periods[int(p) - 1] - float(point)) * (1 if ou == "over" else -1)
     if market in ("reg1x2", "regdc", "regtot", "regsp", "team"):
         if last_period in ("OT", "SO"):
             hg, ag = (hg - 1, ag) if hg > ag else (hg, ag - 1)
@@ -243,20 +241,20 @@ def outcome(market: str, side: str, point: str, hg: int, ag: int,
             return sgn((hg - ag if side == "home" else ag - hg) + x)
         team, ou = side.split("_")
         return sgn((hg if team == "home" else ag) - x) * (1 if ou == "over" else -1)
-    r = settle(market, side, point, hg, ag)
-    return None if r is None else (1 if r else -1)
+    return settle(market, side, point, hg, ag)
 
 
-def settle(market: str, side: str, point: str, hg: int, ag: int) -> Optional[bool]:
-    """Исход ставки по итоговому счёту (ОТ и буллитный гол включены — как у контор)."""
+def settle(market: str, side: str, point: str, hg: int, ag: int) -> Optional[int]:
+    """+1 выигрыш, 0 возврат (линия точно в счёт), −1 проигрыш; None — не наш
+    рынок. Итоговый счёт (ОТ и буллитный гол включены — как у контор)."""
+    sgn = lambda x: (x > 0) - (x < 0)
     if market == "ml":
-        return hg > ag if side == "home" else ag > hg
+        return 1 if (hg > ag if side == "home" else ag > hg) else -1
     if market == "totals":
-        line = float(point)
-        return (hg + ag > line) if side == "over" else (hg + ag < line)
+        return sgn(hg + ag - float(point)) * (1 if side == "over" else -1)
     if market == "spreads":
         diff = (hg - ag) if side == "home" else (ag - hg)
-        return diff + float(point) > 0
+        return sgn(diff + float(point))
     return None
 
 
@@ -299,12 +297,11 @@ def report(db: sqlite3.Connection) -> dict:
         if p["market"] == "ptot":
             o = outcome(p["market"], p["side"], p["point"], p["hg"], p["ag"],
                         None, (p["p1"], p["p2"], p["p3"]))
-            won = None if o is None else o > 0
         else:
-            won = settle(p["market"], p["side"], p["point"], p["hg"], p["ag"])
-        if won is None or not p["price"]:
+            o = settle(p["market"], p["side"], p["point"], p["hg"], p["ag"])
+        if o is None or not p["price"]:
             continue
-        r = p["price"] - 1 if won else -1.0
+        r = p["price"] - 1 if o > 0 else 0.0 if o == 0 else -1.0
         pnl.append(r)
         cf0 = p["confidence"] or ""
         c = "средняя" if cf0.startswith("средняя") else "можно (маржа)" if \

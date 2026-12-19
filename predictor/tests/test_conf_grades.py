@@ -93,6 +93,30 @@ def test_groups_and_clv_and_morning_block(tmp_path):
     db.close()
 
 
+def test_side_keys_spreads_ot_and_push_branches(tmp_path):
+    """Регрессия на SQL-ошибки (19.12): regdc sides=1X/X2/12 (не home/away);
+    spreads = (hg−ag)+point / (ag−hg)+point с ОТ (не сумма голов обеих сторон);
+    team under-ветки и целые линии = push/void, не проигрыш."""
+    db = _db(tmp_path, 3, 4, "OT", (1, 1, 1), (1, 1, 1))   # осн. 3:3, с ОТ 3:4
+    cases = [
+        ("regdc", "1X", "", 1), ("regdc", "X2", "", 1), ("regdc", "12", "", -1),
+        ("spreads", "away", "1.5", 1), ("spreads", "home", "-1.5", -1),
+        ("spreads", "home", "1", 0),
+        ("team", "home_under", "3", 0), ("team", "home_under", "3.5", 1),
+        ("team", "away_over", "3.5", -1),
+        ("totals", "over", "7", 0), ("totals", "under", "7", 0),   # 3+4=7, с ОТ
+        ("ptot", "1_over", "2", 0),                               # p1=2 гола
+        ("team_totals_p1", "team1_over", "1", 0),                 # hp1=1
+    ]
+    for m, s, pt, _ in cases:
+        _pick(db, m, s, pt, "можно (маржа Пари)")
+    got = {(l["market"], l["side"], l["point"]): l["outcome"]
+           for l in settle_loop._graded_picks(db, DAY, "nhl")}
+    for m, s, pt, want in cases:
+        assert got[(m, s, pt)] == want, (m, s, pt, got[(m, s, pt)], want)
+    db.close()
+
+
 def test_bot_report_still_top2_only(tmp_path):
     db = _db(tmp_path, 3, 1, "REG", (1, 1, 1), (0, 1, 0))
     _pick(db, "ml", "home", "", "валуй", top=1)

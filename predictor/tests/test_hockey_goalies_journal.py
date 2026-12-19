@@ -97,12 +97,16 @@ def test_no_goalie_info_message(tmp_path):
 
 
 def test_settle_markets():
-    assert hj.settle("ml", "home", "", 4, 3) is True
-    assert hj.settle("totals", "over", "5.5", 4, 2) is True
-    assert hj.settle("totals", "under", "5.5", 4, 2) is False
-    assert hj.settle("spreads", "home", "-1.5", 4, 2) is True
-    assert hj.settle("spreads", "away", "1.5", 4, 3) is True
-    assert hj.settle("spreads", "away", "1.5", 5, 3) is False
+    assert hj.settle("ml", "home", "", 4, 3) == 1
+    assert hj.settle("totals", "over", "5.5", 4, 2) == 1
+    assert hj.settle("totals", "under", "5.5", 4, 2) == -1
+    assert hj.settle("spreads", "home", "-1.5", 4, 2) == 1
+    assert hj.settle("spreads", "away", "1.5", 4, 3) == 1
+    assert hj.settle("spreads", "away", "1.5", 5, 3) == -1
+    # целая линия точно в счёт — возврат, не проигрыш (19.12)
+    assert hj.settle("totals", "over", "6", 4, 2) == 0
+    assert hj.settle("totals", "under", "6", 4, 2) == 0
+    assert hj.settle("spreads", "home", "-2", 4, 2) == 0
 
 
 def test_journal_record_results_report_clv(tmp_path):
