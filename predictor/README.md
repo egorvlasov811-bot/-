@@ -670,6 +670,15 @@ python -m footy clv-report [--days 30] [--sport nhl] [--json]
   НЕ действует — там микро-кэфы допустимы; в `/preliminary` и дашборде 🎯
   добавлена справочная строка про премиум-контур. Келли, overconfidence,
   PDO-бейдж и fair/Shin не менялись.
+- **Периодные рынки вне премиума (19.12)**: `vbank.is_period_market` (суффиксы
+  ключа `_p1/_p2/_p3/_h1/_h2/_q1…_q4`, периодные ключи `ptot/pteam/pspread`,
+  слова «период/половина/четверть» в названии ноги) → нога не проходит
+  `premium_decide`/`_premium_sgp` и зеркало `_premium_board`
+  (`is_premium=False`, поле payload `is_period_market`, серый бейдж
+  «⏱️ периодный — не для премиума», причина в антилисте). **Периодные рынки
+  исключены из премиум-отбора до калибровки модели**; в справке (`extra_lines`,
+  `itb_reference`, `preliminary_picks`), бэктесте и песочнице (`vbank.decide`)
+  остаются без изменений. fair/Shin/EV, blend и PDO не тронуты.
 - **Пороги отбора (18.12, вечерняя правка)**: «Песок» `vbank.MIN_EV = 0.05`
   (было 0.03), preliminary `preliminary_picks.BOT_MIN_EV = 0.08` (было 0.05),
   премиум `vbank.PREMIUM_MIN_P = 0.80` (днём снижался до 0.75). Тексты
@@ -1006,6 +1015,11 @@ CLI `python -m footy preliminary [--sport nhl|nba] [--min-prob 0.68]
   «⚠️ PDO перегрет ({команда}, last10={значение})» в дашборде и строка
   «⚠️ PDO перегрет у {команда}: last10={значение}» в боте `/preliminary`;
   NULL → флага нет. EV/вероятности не меняются.
+- **OT rate (19.12, shadow)**: `nhl_team_form.ot_rate` — доля матчей команды
+  в OT/SO за сезон (`team_form.ot_rates` из `nhl_results`, home+away, 0 API);
+  заполняется при `team_form.fill`, в preliminary — `features.ot_rate` и
+  payload `ot_rate_home/ot_rate_away`, строка «⏱️ OT rate: home X%, away Y%»
+  в дашборде и боте. **Display-only: в EV/prob/гейты не входит** (как PDO).
 - **Признак home/away у ИТБ (18.12, shadow)**: `parse_home_away(bet, home, away)`
   → `(is_team_total, team_side)` в payload ног (preliminary + премиум-борд):
   ИТБ/ИТМ = инд. тотал, сторона по имени команды в тексте (футбольная

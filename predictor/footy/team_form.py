@@ -78,7 +78,7 @@ CREATE TABLE IF NOT EXISTS nhl_team_form (
   pdo REAL, last5_shots REAL, last5_pdo REAL, last10_pdo REAL,
   b2b_flag INTEGER, travel_km REAL,
   gsax60 REAL, goalie TEXT,
-  mp_goalie TEXT, goalie_disagree TEXT,
+  mp_goalie TEXT, goalie_disagree TEXT, ot_rate REAL,
   PRIMARY KEY (team, taken_at)
 );
 """
@@ -90,6 +90,28 @@ def _ensure_columns(db: sqlite3.Connection) -> None:
     for col in ("mp_goalie", "goalie_disagree"):
         if col not in have:
             db.execute(f"ALTER TABLE nhl_team_form ADD COLUMN {col} TEXT")
+    if "ot_rate" not in have:
+        db.execute("ALTER TABLE nhl_team_form ADD COLUMN ot_rate REAL")
+
+
+def ot_rates(db: sqlite3.Connection) -> dict:
+    """Доля овертаймов команды за сезон (home+away) из nhl_results:
+    COUNT(last_period IN ('OT','SO')) / COUNT(*). Только чтение БД, 0 API.
+    Shadow: отображение, не расчёт EV/prob."""
+    try:
+        rows = db.execute(
+            "SELECT s.home, s.away, r.last_period FROM nhl_results r "
+            "JOIN (SELECT game_id, MAX(id) mid FROM nhl_snapshots GROUP BY game_id) x "
+            "ON x.game_id = r.game_id JOIN nhl_snapshots s ON s.id = x.mid").fetchall()
+    except sqlite3.OperationalError:
+        return {}
+    tot, ot = {}, {}
+    for r in rows:
+        for team in (r["home"], r["away"]):
+            tot[team] = tot.get(team, 0) + 1
+            if (r["last_period"] or "") in ("OT", "SO"):
+                ot[team] = ot.get(team, 0) + 1
+    return {t: ot.get(t, 0) / n for t, n in tot.items() if n}
 
 
 def _season_start(d: date) -> date:
@@ -149,6 +171,7 @@ def fill(db: sqlite3.Connection, entries: List[dict],
     d1 = max(max(datetime.fromisoformat(s.replace("Z", "+00:00")).date() for s in starts),
              now.date())
     games = sorted(nhl.range(d0, d1), key=lambda g: g.start)
+    otr = ot_rates(db)   # доля OT/SO за сезон из nhl_results (shadow)
     n = 0
     for e in entries:
         prev = (datetime.fromisoformat(e["start"].replace("Z", "+00:00")).date()
@@ -183,11 +206,12 @@ def fill(db: sqlite3.Connection, entries: List[dict],
             db.execute(
                 "INSERT OR REPLACE INTO nhl_team_form (team, taken_at, shots_for, "
                 "shots_against, xg, xga, pdo, last5_shots, last5_pdo, last10_pdo, "
-                "b2b_flag, travel_km, gsax60, goalie, mp_goalie, goalie_disagree) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "b2b_flag, travel_km, gsax60, goalie, mp_goalie, goalie_disagree, "
+                "ot_rate) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (team, now.isoformat(), season["shots_for"], season["shots_against"],
                  None, None, season["pdo"], last5["shots_for"], last5["pdo"],
-                 last10["pdo"], b2b, travel, gsax60, goalie, mp_goalie, dis))
+                 last10["pdo"], b2b, travel, gsax60, goalie, mp_goalie, dis,
+                 otr.get(team)))
             n += 1
     db.commit()
     return n

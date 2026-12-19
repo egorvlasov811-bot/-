@@ -51,6 +51,30 @@ FOOTBALL_VALUE_LEAGUES = ("champions", "лига чемпионов", "premier l
                           "la liga", "bundesliga", "serie a", "ligue 1")
 PREMIUM_START = 10000.0      # премиум-контур: отдельный счёт, ноги от 80%
 PREMIUM_MIN_P = 0.80         # 18.12: возвращён к 0.80 (днём был снижен до 0.75)
+PERIOD_MARKET_SUFFIXES = ("_p1", "_p2", "_p3", "_h1", "_h2",
+                          "_q1", "_q2", "_q3", "_q4")
+PERIOD_LABEL_WORDS = ("период", "половин", "четверт")
+
+
+def is_period_market(market: str = "", label: str = "", key=None) -> bool:
+    """Периодный рынок (19.12): суффиксы ключа _p1…_q4, периодные ключи
+    ptot/pteam/pspread или слова «период/половина/четверть» в названии ноги.
+    Такие ноги исключены из премиум-отбора до калибровки модели; справка,
+    бэктест и песочница их не теряют."""
+    m = market or ""
+    if any(s in m for s in PERIOD_MARKET_SUFFIXES):
+        return True
+    k0 = (key[0] if key else "") or ""
+    if any(s in k0 for s in PERIOD_MARKET_SUFFIXES) or k0 in ("ptot", "pteam", "pspread"):
+        return True
+    return any(w in (label or "") for w in PERIOD_LABEL_WORDS)
+
+
+def _cand_period(r) -> bool:
+    ref = json.loads(r.get("ref") or "{}")
+    return is_period_market(ref.get("market", ""), r.get("bet", ""), ref.get("key"))
+
+
 PREMIUM_MIN_ODDS = float(os.environ.get("FOOTY_PREMIUM_MIN_ODDS", "1.25"))
 # 18.12: микро-кэфы 1.09–1.12 не интересны премиуму/пре-премиуму; на одинары
 # «Песка» и ordinary preliminary не действует
@@ -580,6 +604,8 @@ def premium_decide(db, now: Optional[datetime] = None) -> int:
         "SELECT * FROM vbank_cands WHERE kickoff BETWEEN ? AND ? AND padj >= ? "
         "AND price IS NOT NULL AND price >= ? AND src='ru'",
         (lo, hi, PREMIUM_MIN_P, PREMIUM_MIN_ODDS)).fetchall()]
+    # периодные рынки — не для премиума до калибровки модели (19.12)
+    rows = [r for r in rows if not _cand_period(r)]
     # гейт reliability: бакеты, где модель завышает p (Δ≤−3 п.п., n≥30) и CLV
     # real_bets не подтверждён — ноги не для банка (только отображение в UI)
     from . import model_audit as ma
@@ -636,6 +662,8 @@ def _premium_sgp(db, rows: List[dict]) -> int:
     by_match: Dict[tuple, Dict[str, dict]] = {}
     for c in rows:
         if c.get("src") != "ru":      # премиум — только по цене Пари/Фонбет
+            continue
+        if _cand_period(c):           # периодные — не для премиума (19.12)
             continue
         if c["price"] < PREMIUM_MIN_ODDS:
             continue

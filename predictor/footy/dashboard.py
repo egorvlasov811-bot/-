@@ -281,7 +281,8 @@ def _premium_board(db, rules=()) -> dict:
         ref = json.loads(r["ref"] or "{}")
         gk_ok = r["sport"] != "hockey" or bool(ref.get("conf"))
         gate = ma.gate_for(rules, p)
-        premium = (has_ru and p >= vbank.PREMIUM_MIN_P and price >= need
+        period = vbank.is_period_market(ref.get("market", ""), r["bet"], ref.get("key"))
+        premium = (has_ru and not period and p >= vbank.PREMIUM_MIN_P and price >= need
                    and price >= vbank.PREMIUM_MIN_ODDS and gk_ok and not gate)
         from .preliminary_picks import parse_home_away
         tt, tside = parse_home_away(r["bet"], r["home"], r["away"])
@@ -289,9 +290,13 @@ def _premium_board(db, rules=()) -> dict:
                           "premium": premium, "need": need, "src": r["src"],
                           "best_price": ref_best[k]["price"] if k in ref_best else None,
                           "is_team_total": tt, "team_side": tside,
+                          "is_period_market": period,
                           "badge": ma.badge_for(rules, p)})
         mm = f"{r['home']}–{r['away']}"
-        if gate:
+        if period:
+            m["anti"].append(f"{mm}: периодный рынок — не для премиума "
+                             f"до калибровки модели ({r['bet']})")
+        elif gate:
             m["anti"].append(f"{mm}: переоценка модели (бакет {gate['bucket']}, "
                              f"Δ{gate['delta_pp']:+.1f}, песочница n={gate['n']}) "
                              f"— не для банка ({r['bet']})")

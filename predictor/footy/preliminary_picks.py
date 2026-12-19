@@ -217,6 +217,10 @@ def _features(db, sport: str, s_t: str, snap: dict, now: datetime) -> dict:
         "pdo_overheated": {"home": overheat(fh), "away": overheat(fa)},
         "pdo_last10": {"home": (fh or {}).get("last10_pdo"),
                        "away": (fa or {}).get("last10_pdo")},
+        # ot_rate — display-only shadow (доля OT/SO за сезон из nhl_results);
+        # в EV/prob/гейты не входит, как и PDO
+        "ot_rate": {"home": (fh or {}).get("ot_rate"),
+                    "away": (fa or {}).get("ot_rate")},
         "shots": pair({"season": "shots_for", "last5": "last5_shots"}),
         "travel": pair({"km": "travel_km"}),
         "referees": None,      # судьи: нет разрешённого источника, отложено
@@ -316,6 +320,8 @@ def collect_picks(db, sport: Optional[str] = None, min_prob: float = MIN_PROB,
             out += _market_period_legs(db, snap, min_prob, base, now, "football")
     for p in out:
         p["pdo_overheated"] = p["features"]["pdo_overheated"]
+        p["ot_rate_home"] = p["features"]["ot_rate"]["home"]
+        p["ot_rate_away"] = p["features"]["ot_rate"]["away"]
     if value_only:
         out = [p for p in out if p["is_value"]]
     out.sort(key=lambda r: -r["ev"])
@@ -507,6 +513,11 @@ def render(picks: List[dict], min_ev: Optional[float] = None) -> str:
                     + ") — не для банка"))]
         if p.get("is_team_total") and p.get("team_side") == "away":
             lines.append("🏠 гостевая ИТБ (недокалибровано)")
+        oh, oa = p.get("ot_rate_home"), p.get("ot_rate_away")
+        if oh is not None or oa is not None:
+            fh_ = f"{oh * 100:.0f}%" if oh is not None else "—"
+            fa_ = f"{oa * 100:.0f}%" if oa is not None else "—"
+            lines.append(f"⏱️ OT rate: home {fh_}, away {fa_}")
         for side, team in (("home", p["home"]), ("away", p["away"])):
             if (p.get("pdo_overheated") or {}).get(side):
                 v = (p["features"].get("pdo_last10") or {}).get(side)
