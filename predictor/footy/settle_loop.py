@@ -21,7 +21,7 @@ from __future__ import annotations
 import logging
 import os
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Dict, List, Optional
 
 MSK = timezone(timedelta(hours=3))
 LOG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -249,6 +249,98 @@ def _record_team_totals(db) -> int:
     return n
 
 
+def _nhl_pick_outcome(p, r, reg) -> Optional[int]:
+    """Исход совета NHL: reg-рынки по СУММЕ ПЕРИОДОВ (осн. время), если она
+    известна; иначе эвристика hj.outcome (минус гол ОТ/буллитов). Остальные
+    рынки — как у контор (с ОТ), периодные — по голам периодов."""
+    from . import hockey_journal as hj
+    market, side, point = p["market"], p["side"], p["point"] or ""
+    if reg and market in ("reg1x2", "regdc", "regtot", "regsp", "team"):
+        hg, ag = reg
+        sgn = lambda x: (x > 0) - (x < 0)
+        if market == "reg1x2":
+            return 1 if {"home": 1, "draw": 0, "away": -1}[side] == sgn(hg - ag) else -1
+        if market == "regdc":
+            return 1 if {"1X": hg >= ag, "X2": ag >= hg, "12": hg != ag}[side] else -1
+        x = float(point)
+        if market == "regtot":
+            return sgn(hg + ag - x) * (1 if side == "over" else -1)
+        if market == "regsp":
+            return sgn((hg - ag if side == "home" else ag - hg) + x)
+        team, ou = side.split("_")
+        return sgn((hg if team == "home" else ag) - x) * (1 if ou == "over" else -1)
+    return hj.outcome(market, side, point, r["hg"], r["ag"], r.get("last_period"),
+                      periods=(r.get("p1"), r.get("p2"), r.get("p3")),
+                      team_periods=(r.get("hp1"), r.get("ap1"), r.get("hp2"),
+                                    r.get("ap2"), r.get("hp3"), r.get("ap3")))
+
+
+def grade_picks_by_confidence(db, day: str, sport: str) -> List[dict]:
+    """Грейдинг ВСЕХ советов модели из {sport}_picks за день по категориям
+    confidence: n/won/winrate/avg_ev/avg_clv. Аналитика (stake=0), не банк.
+    Нога берётся из последнего снимка дня по (game_id, market, side, point);
+    без результата — пропускается. NHL: osn. время = hp1+hp2+hp3 vs ap1+…;
+    закрытие — последний предматчевый fair из *_lines. NBA: счёт с ОТ,
+    закрытие — close_* из nba_results."""
+    from . import hockey_journal as hj, basketball_journal as bj
+    s_t, p_t, r_t = (("nhl_snapshots", "nhl_picks", "nhl_results") if sport == "nhl"
+                     else ("nba_snapshots", "nba_picks", "nba_results"))
+    try:
+        rows = db.execute(
+            f"SELECT p.*, s.start, s.taken_at FROM {p_t} p "
+            f"JOIN {s_t} s ON s.id = p.snapshot_id "
+            f"WHERE substr(s.start,1,10)=? AND p.snapshot_id = ("
+            f"SELECT MAX(p2.snapshot_id) FROM {p_t} p2 JOIN {s_t} s2 ON s2.id=p2.snapshot_id "
+            f"WHERE p2.game_id=p.game_id AND p2.market=p.market AND p2.side=p.side "
+            f"AND p2.point=p.point AND substr(s2.start,1,10)=?)", (day, day)).fetchall()
+    except Exception:
+        return []
+    groups: Dict[str, dict] = {}
+    for p in rows:
+        r = db.execute(f"SELECT * FROM {r_t} WHERE game_id=?", (p["game_id"],)).fetchone()
+        if r is None:
+            continue
+        r = dict(r)
+        closing = None
+        if sport == "nhl":
+            hp = [r.get(k) for k in ("hp1", "hp2", "hp3")]
+            ap = [r.get(k) for k in ("ap1", "ap2", "ap3")]
+            reg = (sum(hp), sum(ap)) if all(x is not None for x in hp + ap) else None
+            o = _nhl_pick_outcome(p, r, reg)
+            cf = hj._closing(db, p["game_id"], p["start"], p["taken_at"],
+                             (p["market"], p["side"], p["point"]))
+            closing = 1.0 / cf if cf else None
+        else:
+            o = bj.outcome(p["market"], p["side"], p["point"] or "", r["hs"], r["as_"])
+            if p["market"] == "ml":
+                closing = r.get("close_ml_h" if p["side"] == "home" else "close_ml_a")
+            elif p["market"] == "spreads":
+                closing = r.get("close_spread")
+            elif p["market"] == "totals":
+                closing = r.get("close_total")
+        if o is None or not p["price"]:
+            continue
+        g = groups.setdefault(p["confidence"] or "—",
+                              {"n": 0, "won": 0, "lost": 0, "void": 0,
+                               "ev": [], "clv": []})
+        g["n"] += 1
+        g[{1: "won", 0: "void", -1: "lost"}[o]] += 1
+        if p["ev"] is not None:
+            g["ev"].append(p["ev"])
+        if closing and closing > 1.0:
+            g["clv"].append(p["price"] / closing - 1.0)
+    out = []
+    for conf, g in sorted(groups.items(), key=lambda kv: -kv[1]["n"]):
+        dec = g["won"] + g["lost"]
+        out.append({"confidence": conf, "n": g["n"], "won": g["won"],
+                    "lost": g["lost"], "void": g["void"],
+                    "winrate": (g["won"] / dec) if dec else None,
+                    "avg_ev": (sum(g["ev"]) / len(g["ev"])) if g["ev"] else None,
+                    "avg_clv": (sum(g["clv"]) / len(g["clv"])) if g["clv"] else None,
+                    "clv_n": len(g["clv"])})
+    return out
+
+
 def _esc(s: str) -> str:
     return str(s).replace("*", "\\*").replace("_", "\\_").replace("`", "\\`")
 
@@ -313,6 +405,12 @@ def morning_report(db, date: Optional[str] = None,
         shadow = rb.shadow_report(db, date=day, now=now)
     except Exception:
         pass
+    conf_grades = {}
+    try:   # 👁️ все советы дня по категориям confidence (аналитика, не банк)
+        for sp in ("nhl", "nba"):
+            conf_grades[sp] = grade_picks_by_confidence(db, day, sp)
+    except Exception:
+        pass
 
     top_missed = sorted(lost, key=lambda t: -(t["prob"] or 0))[:3]
     top_won = sorted(won, key=lambda t: -(t["ev"] if t["ev"] is not None else -9))[:3]
@@ -331,7 +429,7 @@ def morning_report(db, date: Optional[str] = None,
     except Exception:
         pass
     return {"date": day, "lag": lag, "lag_started": lag_started, "blend": blend,
-            "shadow": shadow,
+            "shadow": shadow, "conf_grades": conf_grades,
             "summary": {"n": len(tips), "won": len(won), "lost": len(lost),
                         "void": len(void), "pending": len(pending),
                         "winrate": len(won) / decided if decided else None,
@@ -386,6 +484,17 @@ def render_report(rep: dict) -> str:
     if rep.get("shadow") is not None:
         from . import real_bets as rb
         lines += ["", rb.render_shadow(rep["shadow"])]
+    cg = rep.get("conf_grades") or {}
+    if any(cg.values()):
+        lines += ["", "👁️ *Советы модели по категориям* (все советы дня, аналитика без P&L):"]
+        for sp, title in (("nhl", "NHL"), ("nba", "NBA")):
+            for g in cg.get(sp) or []:
+                wr = f"{g['winrate'] * 100:.0f}%" if g["winrate"] is not None else "—"
+                ev = f"EV {g['avg_ev'] * 100:+.1f}%" if g["avg_ev"] is not None else "EV —"
+                cl = (f"CLV {g['avg_clv'] * 100:+.1f}%" if g["avg_clv"] is not None
+                      else "CLV —")
+                lines.append(f"• {title} {g['confidence']}: {g['n']} ног, "
+                             f"{g['won']} зашло ({wr}), {ev}, {cl}")
     if rep.get("lag"):
         from .pari_lag import start_label
         lines += ["", "⚡ *Lag-сигналы* (Pinnacle ушла, Пари ещё нет; прематч и первые 5 мин после старта):"]

@@ -113,7 +113,7 @@ def test_preliminary_micro_odds_unchanged(tmp_path):
     db.execute("INSERT INTO nhl_snapshots (id, taken_at, game_id, home, away, start) "
                "VALUES (3, ?, 9, 'Микро', 'Кэф', ?)", (PNOW.isoformat(), start))
     db.execute("INSERT INTO nhl_lines VALUES (3, 9, 'ml', 'home', '', .93, 1.09, 1.09)")
-    db.execute("INSERT INTO nhl_picks VALUES (3, 9, 'Победа Микро с ОТ', 'ml', 'home', "
+    db.execute("INSERT INTO nhl_picks (snapshot_id, game_id, label, market, side, point, price, prob, model, ev, confidence) VALUES (3, 9, 'Победа Микро с ОТ', 'ml', 'home', "
                "'', 1.09, .93, .93, .0137, '')")
     db.commit()
     picks = pp.collect_picks(db, now=PNOW)

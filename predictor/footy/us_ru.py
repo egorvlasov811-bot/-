@@ -151,12 +151,15 @@ def repick(v, conf_of, min_ev: float = 0.01, min_prob: float = 0.35,
         margin = shading.get((sport, grp))
         play_ev = -min(max(-margin, 0.02), 0.07) if margin is not None else PLAYABLE_EV
         if ev >= min_ev and b.prob >= min_prob:
-            good.append((b, conf_of(b, ev)))
+            b.conf_label = conf_of(b, ev)   # все советы пишутся в picks (19.12)
+            good.append((b, b.conf_label))
         elif ev >= play_ev and PLAYABLE_PROB <= b.prob <= 0.9:
             b.play_ok = True      # shadow-аналитика: «можно» сохраняется все, не только топ-2
-            ok.append((b, "можно (маржа Пари)"))
+            b.conf_label = "можно (маржа Пари)"
+            ok.append((b, b.conf_label))
         else:
             b.lean_ok = True      # «не брать» (EV ниже маржи Пари) — тоже в shadow-аналитику
+            b.conf_label = "не брать (маржа Пари)"
     good.sort(key=lambda x: -(x[0].prob * x[0].ru))
     ok.sort(key=lambda x: -(x[0].prob * x[0].ru))
     v.picks = good[:2] + ([] if good else ok[:2])

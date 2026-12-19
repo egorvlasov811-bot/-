@@ -34,7 +34,8 @@ CREATE TABLE IF NOT EXISTS nhl_lines (
 );
 CREATE TABLE IF NOT EXISTS nhl_picks (
   snapshot_id INTEGER, game_id INTEGER, label TEXT, market TEXT, side TEXT,
-  point TEXT, price REAL, prob REAL, model REAL, ev REAL, confidence TEXT
+  point TEXT, price REAL, prob REAL, model REAL, ev REAL, confidence TEXT,
+  advice_top INTEGER DEFAULT 0   -- 1 = топ-2 совета бота; остальные — аналитика
 );
 CREATE TABLE IF NOT EXISTS nhl_results (
   game_id INTEGER PRIMARY KEY, hg INTEGER, ag INTEGER, last_period TEXT,
@@ -70,6 +71,10 @@ def connect(path: Optional[str] = None) -> sqlite3.Connection:
     for c in ("hp1", "ap1", "hp2", "ap2", "hp3", "ap3"):
         if c not in cols:    # голы по командам и периодам (периодные ИТБ)
             db.execute(f"ALTER TABLE nhl_results ADD COLUMN {c} INTEGER")
+    cols = {r[1] for r in db.execute("PRAGMA table_info(nhl_picks)")}
+    if "advice_top" not in cols:   # все советы в picks; топ-2 бота помечены (19.12)
+        db.execute("ALTER TABLE nhl_picks ADD COLUMN advice_top INTEGER DEFAULT 0")
+        db.execute("UPDATE nhl_picks SET advice_top=1")   # старые строки были топ-2
     return db
 
 
@@ -106,11 +111,17 @@ def record(db: sqlite3.Connection, v, now: Optional[datetime] = None) -> Optiona
         db.execute("INSERT INTO nhl_lines (snapshot_id, game_id, market, side, point, fair, "
                    "best, ru) VALUES (?,?,?,?,?,?,?,?)",
                    (sid, g.id, *_key(b), b.prob, b.best, getattr(b, "ru", None)))
-    for b, c in v.picks:      # цена — та, по которой советовали (Пари, иначе зарубежная)
-        pr = getattr(b, "pick_price", None) or b.best
-        db.execute("INSERT INTO nhl_picks VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+    top_map = {id(b): c for b, c in v.picks}
+    for b in v.bets:          # все советы с confidence (19.12); топ-2 бота = advice_top 1
+        c = getattr(b, "conf_label", None) or top_map.get(id(b))
+        if not c:
+            continue        # не совет (не прошёл фильтры repick)
+        pr = getattr(b, "pick_price", None) or getattr(b, "ru", None) or b.best
+        db.execute("INSERT INTO nhl_picks (snapshot_id, game_id, label, market, side, "
+                   "point, price, prob, model, ev, confidence, advice_top) "
+                   "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                    (sid, g.id, b.label, *_key(b), pr, b.prob, b.model,
-                    b.prob * pr - 1 if pr else None, c))
+                    b.prob * pr - 1 if pr else None, c, int(id(b) in top_map)))
     db.commit()
     return sid
 
@@ -282,7 +293,7 @@ def report(db: sqlite3.Connection) -> dict:
         "JOIN nhl_snapshots s ON s.id = p.snapshot_id JOIN nhl_results r USING (game_id) "
         "WHERE p.snapshot_id = (SELECT MIN(p2.snapshot_id) FROM nhl_picks p2 "
         "WHERE p2.game_id = p.game_id AND p2.market = p.market AND p2.side = p.side "
-        "AND p2.point = p.point)").fetchall()
+        "AND p2.point = p.point) AND p.advice_top = 1").fetchall()
     pnl, clv, by_conf = [], [], {}
     for p in picks:
         if p["market"] == "ptot":

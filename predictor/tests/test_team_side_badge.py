@@ -27,11 +27,11 @@ def test_payload_fields_and_away_not_filtered(tmp_path):
     _seed(db)
     db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'team', 'away_over', '2.5', "
                ".75, 1.5, 1.5)")
-    db.execute("INSERT INTO nhl_picks VALUES (1, 7, 'Айлендерс ИТБ 2.5', 'team', "
+    db.execute("INSERT INTO nhl_picks (snapshot_id, game_id, label, market, side, point, price, prob, model, ev, confidence) VALUES (1, 7, 'Айлендерс ИТБ 2.5', 'team', "
                "'away_over', '2.5', 1.5, .75, .75, .125, '')")
     db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'team', 'home_over', '3', "
                ".75, 1.5, 1.5)")
-    db.execute("INSERT INTO nhl_picks VALUES (1, 7, 'Колорадо ИТБ 3', 'team', "
+    db.execute("INSERT INTO nhl_picks (snapshot_id, game_id, label, market, side, point, price, prob, model, ev, confidence) VALUES (1, 7, 'Колорадо ИТБ 3', 'team', "
                "'home_over', '3', 1.5, .75, .75, .125, '')")
     db.commit()
     legs = pp.collect_picks(db, now=PNOW)

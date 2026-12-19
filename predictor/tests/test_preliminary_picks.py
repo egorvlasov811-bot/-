@@ -32,19 +32,19 @@ def _seed(db, now=None):
                ((now - timedelta(days=1)).isoformat(),
                 (now - timedelta(days=1)).isoformat()))
     db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'ml', 'home', '', .70, 1.5, 1.5)")
-    db.execute("INSERT INTO nhl_picks VALUES (1, 7, 'Победа Колорадо с ОТ', 'ml', "
+    db.execute("INSERT INTO nhl_picks (snapshot_id, game_id, label, market, side, point, price, prob, model, ev, confidence) VALUES (1, 7, 'Победа Колорадо с ОТ', 'ml', "
                "'home', '', 1.5, .70, .72, .08, '')")
-    db.execute("INSERT INTO nhl_picks VALUES (1, 7, 'ТБ 5.5', 'totals', 'over', '5.5', "
+    db.execute("INSERT INTO nhl_picks (snapshot_id, game_id, label, market, side, point, price, prob, model, ev, confidence) VALUES (1, 7, 'ТБ 5.5', 'totals', 'over', '5.5', "
                "1.9, .55, .60, .05, '')")          # ниже порога 68%
     db.execute("INSERT INTO nhl_lines VALUES (2, 8, 'ml', 'home', '', .74, 1.42, 1.42)")
-    db.execute("INSERT INTO nhl_picks VALUES (2, 8, 'Победа Вегас с ОТ', 'ml', 'home', "
+    db.execute("INSERT INTO nhl_picks (snapshot_id, game_id, label, market, side, point, price, prob, model, ev, confidence) VALUES (2, 8, 'Победа Вегас с ОТ', 'ml', 'home', "
                "'', 1.42, .74, .75, .065, '')")
     db.execute("INSERT INTO nba_snapshots (id, taken_at, game_id, home, away, start) "
                "VALUES (1, ?, 1, 'Бостон', 'Майами', ?)", (now.isoformat(), start))
     # цена Пари в lines.ru: journal-ноги считают EV строго по ней (18.12)
     db.execute("INSERT INTO nba_lines (snapshot_id, game_id, market, side, point, "
                "fair, best, ru) VALUES (1, 1, 'ml', 'home', '', .70, 1.6, 1.6)")
-    db.execute("INSERT INTO nba_picks VALUES (1, 1, 'Победа Бостон', 'ml', 'home', '', "
+    db.execute("INSERT INTO nba_picks (snapshot_id, game_id, label, market, side, point, price, prob, model, ev, confidence) VALUES (1, 1, 'Победа Бостон', 'ml', 'home', '', "
                "1.6, .70, .70, .12, '')")
     db.commit()
 
@@ -114,10 +114,10 @@ def test_is_value_split_and_value_only(tmp_path):
     # p=0.72: кэф 1.3792 → EV≈−0.007 (не валуй); кэф 1.53 → EV≈+0.10 (валуй,
     # порог отбора +5% с 18.12)
     db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'ml', 'home', '', .70, 1.3792, 1.3792)")
-    db.execute("INSERT INTO nhl_picks VALUES (1, 7, 'Победа H', 'ml', 'home', '', "
+    db.execute("INSERT INTO nhl_picks (snapshot_id, game_id, label, market, side, point, price, prob, model, ev, confidence) VALUES (1, 7, 'Победа H', 'ml', 'home', '', "
                "1.3792, .70, .72, -.007, '')")
     db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'totals', 'over', '5.5', .70, 1.53, 1.53)")
-    db.execute("INSERT INTO nhl_picks VALUES (1, 7, 'ТБ 5.5', 'totals', 'over', '5.5', "
+    db.execute("INSERT INTO nhl_picks (snapshot_id, game_id, label, market, side, point, price, prob, model, ev, confidence) VALUES (1, 7, 'ТБ 5.5', 'totals', 'over', '5.5', "
                "1.53, .70, .72, .10, '')")
     db.commit()
     picks = pp.collect_picks(db, now=NOW)
@@ -151,7 +151,7 @@ def test_threshold_5pct_and_overconfidence(tmp_path):
     for i, (mk, side, pt, model, price, tag) in enumerate(cases):
         db.execute("INSERT INTO nhl_lines VALUES (1, 7, ?, ?, ?, .70, ?, ?)",
                    (mk, side, pt, price, price))
-        db.execute("INSERT INTO nhl_picks VALUES (1, 7, ?, ?, ?, ?, ?, ?, ?, ?, '')",
+        db.execute("INSERT INTO nhl_picks (snapshot_id, game_id, label, market, side, point, price, prob, model, ev, confidence) VALUES (1, 7, ?, ?, ?, ?, ?, ?, ?, ?, '')",
                    (tag, mk, side, pt, price, model, model, model * price - 1))
     db.execute("INSERT INTO extra_lines (sport, game_id, taken_at, market, side, point, "
                "fair, ru, ev, home, away, start) VALUES ('basketball', 'hX', ?, "

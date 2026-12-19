@@ -32,7 +32,7 @@ def _db(tmp_path):
     db.execute("INSERT INTO nhl_snapshots (id, taken_at, game_id, home, away, start) "
                "VALUES (1, ?, 7, ?, ?, ?)", (NOW.isoformat(), HOME, AWAY, START))
     db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'ml', 'home', '', .70, 1.5, 1.5)")
-    db.execute("INSERT INTO nhl_picks VALUES (1, 7, 'Победа NJD', 'ml', 'home', '', "
+    db.execute("INSERT INTO nhl_picks (snapshot_id, game_id, label, market, side, point, price, prob, model, ev, confidence) VALUES (1, 7, 'Победа NJD', 'ml', 'home', '', "
                "1.5, .70, .72, .08, '')")
     db.execute("INSERT INTO nhl_top_scorers (team, player) VALUES (?,?)",
                (HOME, "Star Player"))

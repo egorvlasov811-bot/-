@@ -17,22 +17,22 @@ def _db(tmp_path):
     # основная ИТБ хозяев 2.5: p .646, кэф 1.85 → EV +19.5% → 💎
     db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'team', 'home_over', '2.5', "
                ".69, NULL, 1.85)")
-    db.execute("INSERT INTO nhl_picks VALUES (1, 7, 'NJD ИТБ 2.5', 'team', "
+    db.execute("INSERT INTO nhl_picks (snapshot_id, game_id, label, market, side, point, price, prob, model, ev, confidence) VALUES (1, 7, 'NJD ИТБ 2.5', 'team', "
                "'home_over', '2.5', 1.85, .69, .646, .195, '')")
     # ИТБ гостей 3: p .72, кэф 1.30 → EV -6.4% → ◽ только вероятная
     db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'team', 'away_over', '3', "
                ".70, NULL, 1.30)")
-    db.execute("INSERT INTO nhl_picks VALUES (1, 7, 'TOR ИТБ 3', 'team', "
+    db.execute("INSERT INTO nhl_picks (snapshot_id, game_id, label, market, side, point, price, prob, model, ev, confidence) VALUES (1, 7, 'TOR ИТБ 3', 'team', "
                "'away_over', '3', 1.30, .70, .72, -.064, '')")
     # ИТБ гостей 2.5: p .85, кэф 1.10 → EV -6.5% → ⚠️ переоценка
     db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'team', 'away_over', '2.5', "
                ".84, NULL, 1.10)")
-    db.execute("INSERT INTO nhl_picks VALUES (1, 7, 'TOR ИТБ 2.5', 'team', "
+    db.execute("INSERT INTO nhl_picks (snapshot_id, game_id, label, market, side, point, price, prob, model, ev, confidence) VALUES (1, 7, 'TOR ИТБ 2.5', 'team', "
                "'away_over', '2.5', 1.10, .84, .85, -.065, '')")
     # ИТБ хозяев 3.5 без цены → «цена не установлена»
     db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'team', 'home_over', '3.5', "
                ".49, NULL, NULL)")
-    db.execute("INSERT INTO nhl_picks VALUES (1, 7, 'NJD ИТБ 3.5', 'team', "
+    db.execute("INSERT INTO nhl_picks (snapshot_id, game_id, label, market, side, point, price, prob, model, ev, confidence) VALUES (1, 7, 'NJD ИТБ 3.5', 'team', "
                "'home_over', '3.5', NULL, .49, .50, NULL, '')")
     # линия без модельного пика → честная линия «(рынок)», без бейджа модели
     db.execute("INSERT INTO nhl_lines VALUES (1, 7, 'team', 'home_over', '4', "
@@ -98,7 +98,7 @@ def test_value_only_and_no_price_compat(tmp_path):
                (NOW.isoformat(), (NOW + timedelta(hours=6)).isoformat()))
     db.execute("INSERT INTO nhl_lines VALUES (2, 8, 'team', 'home_over', '2.5', "
                ".6, NULL, NULL)")
-    db.execute("INSERT INTO nhl_picks VALUES (2, 8, 'BOS ИТБ 2.5', 'team', "
+    db.execute("INSERT INTO nhl_picks (snapshot_id, game_id, label, market, side, point, price, prob, model, ev, confidence) VALUES (2, 8, 'BOS ИТБ 2.5', 'team', "
                "'home_over', '2.5', NULL, .6, .70, NULL, '')")
     db.commit()
     ms = ir.collect(db, now=NOW)
@@ -119,7 +119,7 @@ def test_nba_three_blocks_and_market_lines(tmp_path):
                (NOW.isoformat(), home, away, start))
     db.execute("INSERT INTO nba_lines VALUES (1, 9, 'team', ?, '110.5', .7, NULL, 1.8)",
                (f"{home}_over",))
-    db.execute("INSERT INTO nba_picks VALUES (1, 9, 'BOS ИТБ 110.5', 'team', ?, "
+    db.execute("INSERT INTO nba_picks (snapshot_id, game_id, label, market, side, point, price, prob, model, ev, confidence) VALUES (1, 9, 'BOS ИТБ 110.5', 'team', ?, "
                "'110.5', 1.8, .7, .72, .296, '')", (f"{home}_over",))
     db.execute("INSERT INTO extra_lines (sport, game_id, taken_at, market, side, point, "
                "fair, ru, ev, home, away, start) VALUES "
