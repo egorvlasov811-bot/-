@@ -27,15 +27,20 @@ def _bet(label, prob, ru, key, play_ok=False):
 def test_shadow_recorded_stake_zero(tmp_path, monkeypatch):
     db = rb.connect(str(tmp_path / "s.db"))
     monkeypatch.setattr("footy.us_ru.sharp", lambda v, b: True)
+    lean = _bet("ТМ 4.5", 0.40, 1.80, ("totals", "under", "4.5"))  # EV −28% «не брать»
+    lean.lean_ok = True
     v = _view([
         _bet("Фора A +1.5", 0.62, 1.62, ("spreads", "away", "+1.5"), play_ok=True),
         _bet("ТБ 5.5", 0.66, 1.55, ("totals", "over", "5.5")),   # EV +2.3% < 8%
         _bet("Победа H", 0.80, 1.50, ("ml", "home")),            # EV +20% — не shadow
+        lean,
     ])
     n = rb.record_shadow(db, v, "nhl", NOW)
-    assert n == 2
+    assert n == 3
     rows = db.execute("SELECT * FROM real_bets WHERE origin='shadow'").fetchall()
-    assert len(rows) == 2
+    assert len(rows) == 3
+    assert any(r["ev"] < 0 and r["market"] == "totals" and r["side"] == "under"
+               for r in rows)                       # «не брать» сохранён
     assert all(r["stake_pct"] == 0 and r["pnl"] in (0, None) for r in rows)
     assert all(r["note"] == "shadow: не для ставки" for r in rows)
     # дедуп: повторный хук не дублирует

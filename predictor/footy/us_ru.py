@@ -155,6 +155,8 @@ def repick(v, conf_of, min_ev: float = 0.01, min_prob: float = 0.35,
         elif ev >= play_ev and PLAYABLE_PROB <= b.prob <= 0.9:
             b.play_ok = True      # shadow-аналитика: «можно» сохраняется все, не только топ-2
             ok.append((b, "можно (маржа Пари)"))
+        else:
+            b.lean_ok = True      # «не брать» (EV ниже маржи Пари) — тоже в shadow-аналитику
     good.sort(key=lambda x: -(x[0].prob * x[0].ru))
     ok.sort(key=lambda x: -(x[0].prob * x[0].ru))
     v.picks = good[:2] + ([] if good else ok[:2])

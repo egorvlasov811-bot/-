@@ -664,10 +664,10 @@ def render_list(db, status: Optional[str] = None) -> str:
 
 def record_shadow(db, v, sport: str, now: Optional[datetime] = None) -> int:
     """Shadow-ставки (19.12): все советы модели, не попавшие в банк/валуи —
-    вердикт «можно (маржа Пари)» или 0 < EV < BOT_MIN_EV — пишутся в real_bets
-    с origin='shadow', stake_pct=0: закрываются evening-settle по счёту и CLV,
-    но не влияют на банк, P&L, STOP и экспозицию. Дедуп по (date, match, market,
-    side, point)."""
+    «можно (маржа Пари)», «не брать» (EV ниже маржи Пари, в т.ч. EV<0) или
+    0 < EV < BOT_MIN_EV — пишутся в real_bets с origin='shadow', stake_pct=0:
+    закрываются evening-settle по счёту и CLV, но не влияют на банк, P&L, STOP
+    и экспозицию. Дедуп по (date, match, market, side, point)."""
     from . import preliminary_picks as pp, us_ru
     now = now or datetime.now(timezone.utc)
     g = v.game
@@ -679,7 +679,8 @@ def record_shadow(db, v, sport: str, now: Optional[datetime] = None) -> int:
         if not price or not us_ru.sharp(v, b):
             continue
         ev = b.prob * price - 1
-        if not (getattr(b, "play_ok", False) or 0 < ev < pp.BOT_MIN_EV):
+        if not (getattr(b, "play_ok", False) or getattr(b, "lean_ok", False)
+                or 0 < ev < pp.BOT_MIN_EV):
             continue
         key = getattr(b, "key", None) or ()
         mk = (key[0] if key else picks.group_of(b.label)).strip().lower()

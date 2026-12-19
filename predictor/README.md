@@ -695,7 +695,9 @@ python -m footy clv-report [--days 30] [--sport nhl] [--json]
 
 `real_bets.origin = 'shadow'` — записи всех советов модели, которые не попали
 в банк/валуи: вердикт «можно (маржа Пари)» (`us_ru.repick`, потеря не больше
-маржи Пари) или `0 < EV < BOT_MIN_EV` (порог валуя preliminary, сейчас +8%).
+маржи Пари), «не брать» (EV ниже маржи Пари, в т.ч. EV<0 — полная картина
+для утреннего разбора ручных ставок) или `0 < EV < BOT_MIN_EV` (порог валуя
+preliminary, сейчас +8%).
 Пишутся хуком снимков (`hockey_journal/basketball_journal.snapshot_all` →
 `real_bets.record_shadow`) со **stake_pct=0**, note «shadow: не для ставки»;
 дедуп по (date, match, market, side, point).
