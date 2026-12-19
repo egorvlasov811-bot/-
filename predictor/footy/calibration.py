@@ -30,7 +30,7 @@ A_RANGE = (0.5, 1.5)
 B_RANGE = (-0.3, 0.3)
 SPORTS = ("NHL", "NBA", "KHL")
 # адаптивный blend (18.12): вес модели в смеси с Shin-рынком, учится по rolling CLV
-BLEND_DEFAULT = 0.5        # дефолт при пустой таблице
+BLEND_DEFAULT = 1.0        # дефолт при пустой таблице: нет данных = чистая модель
 # коридор обновлений [0.3, 1.0]: модель не исчезает, но может вернуть вес
 # при подтверждённом CLV; верх 1.0 = сид NHL/NBA не схлопывается первым шагом
 BLEND_MIN = float(os.environ.get("FOOTY_BLEND_MIN", "0.3"))
@@ -43,15 +43,26 @@ BLEND_WINDOW = 30          # rolling-окно CLV (последние ставк
 # football — MARKET_WEIGHT 0.9 рынка = 0.1 модели; поведение не меняется
 # до первого CLV-обновления с n≥10 (вес ползёт от сида внутри [0.3, 1.0])
 SEED_BLEND = {"NHL": 1.0, "NBA": 1.0, "KHL": 1.0, "FOOTBALL": 0.1}
+# специфичные сиды (19.12): winrate real_bets home_over 6/7 vs away_over 2/5;
+# regsp — высокая доля OT, наблюдаем с весом 0.8. side=None = весь рынок.
+SEED_MARKET_BLEND = {("NHL", "team", "home_over"): 1.0,
+                     ("NHL", "team", "away_over"): 0.7,
+                     ("NBA", "team", "home_over"): 1.0,
+                     ("NHL", "regsp", None): 0.8}
 _SPORT_ALIAS = {"HOCKEY": "NHL", "BASKETBALL": "NBA", "SOCCER": "FOOTBALL"}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS calibration_params (
-  sport TEXT PRIMARY KEY, a REAL NOT NULL, b REAL NOT NULL,
+  sport TEXT NOT NULL, a REAL NOT NULL, b REAL NOT NULL,
   n INTEGER NOT NULL, clv_mean REAL, max_shift_pp REAL, updated_at TEXT,
-  blend REAL, blend_n INTEGER, blend_clv_mean REAL
+  blend REAL, blend_n INTEGER, blend_clv_mean REAL,
+  market TEXT, side TEXT
 );
 """
+# UNIQUE по (sport, market, side) с IFNULL: в SQLite NULL в обычном UNIQUE
+# не конфликтует сам с собой, sport-level строк стало бы несколько
+_UNIQUE_IDX = ("CREATE UNIQUE INDEX IF NOT EXISTS calibration_params_unique "
+               "ON calibration_params(sport, IFNULL(market,''), IFNULL(side,''))")
 
 
 def enabled() -> bool:
@@ -61,9 +72,48 @@ def enabled() -> bool:
 def connect(path: Optional[str] = None) -> sqlite3.Connection:
     from . import journal
     db = journal.connect(path or journal.DEFAULT_DB)
-    db.executescript(SCHEMA)
-    _migrate_blend(db)
+    _ensure(db)
     return db
+
+
+def _ensure(db: sqlite3.Connection) -> None:
+    db.executescript(SCHEMA)
+    _migrate_market_side(db)
+    _ensure_blend_cols(db)
+    _migrate_blend(db)
+
+
+def _migrate_market_side(db: sqlite3.Connection) -> None:
+    """Переход со sport PRIMARY KEY на (sport, market, side): rebuild таблицы
+    один раз (SQLite не умеет DROP PRIMARY KEY), старые строки → sport-level
+    fallback. Сиды специфичных строк — только отсутствующие (steady-state
+    без записи: иначе WAL write-lock внутри чужой транзакции)."""
+    cols = {r[1] for r in db.execute("PRAGMA table_info(calibration_params)")}
+    if "market" not in cols:
+        db.executescript("""
+            CREATE TABLE calibration_params_ms (
+              sport TEXT NOT NULL, a REAL NOT NULL, b REAL NOT NULL,
+              n INTEGER NOT NULL, clv_mean REAL, max_shift_pp REAL, updated_at TEXT,
+              blend REAL, blend_n INTEGER, blend_clv_mean REAL,
+              market TEXT, side TEXT
+            );
+            INSERT INTO calibration_params_ms
+              SELECT sport, a, b, n, clv_mean, max_shift_pp, updated_at,
+                     blend, blend_n, blend_clv_mean, NULL, NULL
+              FROM calibration_params;
+            DROP TABLE calibration_params;
+            ALTER TABLE calibration_params_ms RENAME TO calibration_params;
+        """)
+    db.execute(_UNIQUE_IDX)
+    have = {(r[0], r[1], r[2]) for r in db.execute(
+        "SELECT sport, market, side FROM calibration_params")}
+    missing = [(sp, m, s, w) for (sp, m, s), w in SEED_MARKET_BLEND.items()
+               if (sp, m, s) not in have]
+    if missing:
+        db.executemany("INSERT OR IGNORE INTO calibration_params "
+                       "(sport, a, b, n, blend, market, side) VALUES (?,?,?,0,?,?,?)",
+                       [(sp, 1.0, 0.0, w, m, s) for sp, m, s, w in missing])
+        db.commit()
 
 
 def _ensure_blend_cols(db: sqlite3.Connection) -> None:
@@ -79,7 +129,8 @@ def _migrate_blend(db: sqlite3.Connection) -> None:
     # сид только отсутствующих строк: в steady-state ни одной записи —
     # иначе connect() внутри analyze берёт WAL write-lock и сам себя
     # блокирует, если вызывающий держит незакоммиченную транзакцию
-    have = {r[0] for r in db.execute("SELECT sport FROM calibration_params")}
+    have = {r[0] for r in db.execute("SELECT sport FROM calibration_params "
+                                     "WHERE market IS NULL AND side IS NULL")}
     missing = [(sp, w) for sp, w in SEED_BLEND.items() if sp not in have]
     if missing:
         db.executemany("INSERT OR IGNORE INTO calibration_params (sport, a, b, n, blend) "
@@ -185,13 +236,16 @@ def fit(db, sport: str, days: int = 0, limit: int = 100,
     clvs = [r["clv"] for r in rows if r["clv"] is not None]
     clv_mean = sum(clvs) / len(clvs) if clvs else None
     # upsert, не REPLACE: колонки blend/blend_n/blend_clv_mean должны пережить fit
+    _ensure(db)
     db.execute("INSERT INTO calibration_params "
-               "(sport, a, b, n, clv_mean, max_shift_pp, updated_at) VALUES (?,?,?,?,?,?,?) "
-               "ON CONFLICT(sport) DO UPDATE SET a=excluded.a, b=excluded.b, n=excluded.n, "
+               "(sport, a, b, n, clv_mean, max_shift_pp, updated_at, market, side) "
+               "VALUES (?,?,?,?,?,?,?,?,?) "
+               "ON CONFLICT(sport, IFNULL(market,''), IFNULL(side,'')) DO UPDATE SET "
+               "a=excluded.a, b=excluded.b, n=excluded.n, "
                "clv_mean=excluded.clv_mean, max_shift_pp=excluded.max_shift_pp, "
                "updated_at=excluded.updated_at",
                (sport, a, b, len(rows), clv_mean, shift,
-                now.isoformat(timespec="seconds")))
+                now.isoformat(timespec="seconds"), None, None))
     db.commit()
     return {"sport": sport, "fitted": True, "a": a, "b": b, "n": len(rows),
             "clv_mean": clv_mean, "max_shift_pp": shift,
@@ -223,7 +277,8 @@ def render_recalibration(reps: List[dict]) -> str:
 
 def get_params(db, sport: str) -> Optional[tuple]:
     try:
-        r = db.execute("SELECT a, b FROM calibration_params WHERE sport=?",
+        r = db.execute("SELECT a, b FROM calibration_params WHERE sport=? "
+                       "AND market IS NULL AND side IS NULL",
                        (sport.upper(),)).fetchone()
     except sqlite3.OperationalError:
         return None
@@ -291,8 +346,8 @@ def maybe_recalibrate(db, now: Optional[datetime] = None) -> List[dict]:
             n = db.execute("SELECT COUNT(*) FROM real_bets WHERE sport=? AND "
                            "actual_result IN ('won','lost') AND fair_prob IS NOT NULL",
                            (sp,)).fetchone()[0]
-            row = db.execute("SELECT n FROM calibration_params WHERE sport=?",
-                             (sp,)).fetchone()
+            row = db.execute("SELECT n FROM calibration_params WHERE sport=? "
+                             "AND market IS NULL AND side IS NULL", (sp,)).fetchone()
         except sqlite3.OperationalError:
             continue
         base = row["n"] if row else 0
@@ -302,45 +357,63 @@ def maybe_recalibrate(db, now: Optional[datetime] = None) -> List[dict]:
 
 
 # ------------------------------------------------------------------ адаптивный blend
-def get_blend(sport: str, db=None) -> float:
-    """Вес модели в смеси с Shin-рынком; пустая таблица/запись → BLEND_DEFAULT.
-    Сид миграции хранит текущие эффективные веса (NHL/NBA 1.0, football 0.1)."""
+def get_blend(sport: str, db=None, market: Optional[str] = None,
+              side: Optional[str] = None) -> float:
+    """Вес модели в смеси с Shin-рынком. Цепочка fallback (19.12):
+    (sport, market, side) → (sport, market, NULL) → (sport, NULL, NULL) →
+    BLEND_DEFAULT. Старые вызовы get_blend(sport) живут через sport-level."""
     db = db or connect()
+    key = _sport_key(sport)
+    levels = []
+    if market is not None or side is not None:
+        levels.append((market, side))
+    if market is not None:
+        levels.append((market, None))
+    levels.append((None, None))
     try:
-        r = db.execute("SELECT blend FROM calibration_params WHERE sport=?",
-                       (_sport_key(sport),)).fetchone()
+        for m, s in levels:
+            r = db.execute("SELECT blend FROM calibration_params "
+                           "WHERE sport=? AND market IS ? AND side IS ?",
+                           (key, m, s)).fetchone()
+            if r and r["blend"] is not None:
+                return float(r["blend"])
     except sqlite3.OperationalError:
         return BLEND_DEFAULT
-    return float(r["blend"]) if r and r["blend"] is not None else BLEND_DEFAULT
+    return BLEND_DEFAULT
 
 
 def update_calibration(sport: str, clv_values: List[float], db=None,
-                       now: Optional[datetime] = None) -> dict:
+                       now: Optional[datetime] = None,
+                       market: Optional[str] = None,
+                       side: Optional[str] = None) -> dict:
     """blend_new = clamp(blend_old + BLEND_LR·clv_mean): отрицательный CLV
     снижает вес модели (больше доверия рынку), положительный — повышает.
-    n < BLEND_MIN_N → без обновления (шум малой выборки)."""
+    n < BLEND_MIN_N → без обновления (шум малой выборки).
+    market/side=None обновляет sport-level fallback, иначе — свою строку."""
     now = now or datetime.now(timezone.utc)
     key = _sport_key(sport)
     vals = [float(v) for v in clv_values if v is not None]
     n = len(vals)
     if n < BLEND_MIN_N:
-        return {"sport": key, "updated": False, "n": n,
+        return {"sport": key, "market": market, "side": side,
+                "updated": False, "n": n,
                 "reason": f"мало данных: n={n} < {BLEND_MIN_N}"}
     mean = sum(vals) / n
     db = db or connect()
-    db.executescript(SCHEMA)      # соединение могло прийти без таблицы (settle)
-    _ensure_blend_cols(db)
-    old = get_blend(key, db)
+    _ensure(db)      # соединение могло прийти без таблицы/миграции (settle)
+    old = get_blend(key, db, market, side)
     new = min(max(old + BLEND_LR * mean, BLEND_RANGE[0]), BLEND_RANGE[1])
     db.execute("INSERT INTO calibration_params "
-               "(sport, a, b, n, blend, blend_n, blend_clv_mean, updated_at) "
-               "VALUES (?,?,?,0,?,?,?,?) ON CONFLICT(sport) DO UPDATE SET "
+               "(sport, a, b, n, blend, blend_n, blend_clv_mean, updated_at, "
+               "market, side) VALUES (?,?,?,?,?,?,?,?,?,?) "
+               "ON CONFLICT(sport, IFNULL(market,''), IFNULL(side,'')) DO UPDATE SET "
                "blend=excluded.blend, blend_n=excluded.blend_n, "
                "blend_clv_mean=excluded.blend_clv_mean, updated_at=excluded.updated_at",
-               (key, 1.0, 0.0, new, n, mean, now.isoformat(timespec="seconds")))
+               (key, 1.0, 0.0, 0, new, n, mean, now.isoformat(timespec="seconds"),
+                market, side))
     db.commit()
-    return {"sport": key, "updated": True, "old": old, "new": new,
-            "clv_mean": mean, "n": n}
+    return {"sport": key, "market": market, "side": side,
+            "updated": True, "old": old, "new": new, "clv_mean": mean, "n": n}
 
 
 def blend_board(db) -> List[dict]:
@@ -349,7 +422,8 @@ def blend_board(db) -> List[dict]:
     for sp in ("NHL", "NBA", "FOOTBALL"):
         try:
             r = db.execute("SELECT blend, blend_n, blend_clv_mean FROM "
-                           "calibration_params WHERE sport=?", (sp,)).fetchone()
+                           "calibration_params WHERE sport=? "
+                           "AND market IS NULL AND side IS NULL", (sp,)).fetchone()
         except sqlite3.OperationalError:
             r = None
         out.append({"sport": sp,
@@ -362,17 +436,19 @@ def blend_board(db) -> List[dict]:
 
 def blend_hockey(v) -> None:
     """Мнение модели NHL против Shin-линии того же исхода (b.prob):
-    b.model и ключи v.model смешиваются с весом get_blend('NHL').
+    b.model и ключи v.model смешиваются с весом своей ноги
+    get_blend('NHL', market, side) (fallback market-level → sport-level).
     Честная линия и EV не трогаются; w=1.0 — текущее поведение (no-op)."""
     if not enabled():
         return
-    w = get_blend("NHL")
-    if w >= 1.0:
-        return
     try:
+        db = connect()
         m = v.model
         for b in v.bets:
             if b.model is None or b.prob is None or not b.key:
+                continue
+            w = get_blend("NHL", db, b.key[0], b.key[1])   # вес своей ноги
+            if w >= 1.0:
                 continue
             bm = w * b.model + (1 - w) * b.prob
             b.model = bm
@@ -392,7 +468,9 @@ def blend_hockey(v) -> None:
 
 def blend_basketball(v) -> None:
     """p_home NBA смешивается с Shin ml-линией; margin пересчитывается,
-    чтобы p_cover/p_over сдвинулись согласованно (как apply_basketball)."""
+    чтобы p_cover/p_over сдвинулись согласованно (как apply_basketball).
+    Вес sport-level: p_home — глобальное мнение модели, кормящее все рынки,
+    контекста конкретной ноги здесь нет."""
     if not enabled():
         return
     w = get_blend("NBA")

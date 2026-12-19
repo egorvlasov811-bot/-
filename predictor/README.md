@@ -741,6 +741,25 @@ Winrate без CLV не доказывает edge: если средний кэ�
 `pattern_winrate` не влияет на EV/prob/is_value, ставки банка и премиум-гейты;
 решение о ставке остаётся за человеком (полуавтомат).
 
+## OT-коррекция мнения модели (19.12)
+
+`value.apply_ot_correction(fair, ot_rate_home, ot_rate_away, market, side, point)`
+— точечный **override shadow-правила** (решение пользователя 19.12): ot_rate
+команд из `nhl_team_form` входит в расчёт ТОЛЬКО для двух рынков, уязвимых
+к ничьей основного времени: `regsp` с point=0 и `regdc` side='12'.
+`ot_prob = ot_rate_home + ot_rate_away`; при `ot_prob > 0.4`:
+`fair *= 1 − 0.15·(ot_prob − 0.4)/0.6` (максимум −15% при ot_prob=1.0).
+Коррекция применяется к модельному мнению (fair_prob/prob/padj) ДО гейтов
+и де-байаса: preliminary (EV ноги), `vbank.decide` и `premium_decide`
+(в премиуме p-гейт проверяется после коррекции), зеркало `_premium_board`.
+Честная линия Shin и цены контор не трогаются; остальные рынки, PDO,
+overconfidence и blend — без изменений. Оговорка: фора 0 (осн. время) —
+push при ничьей, мультипликативное снижение win-prob не моделирует возврат
+явно; это эвристика, а не калибровка. Payload: `ot_correction_applied` /
+`ot_correction_factor`; бот и дашборд — «⚠️ OT-коррекция: fair снижен на X%».
+Тесты: `tests/test_ot_correction.py` (формула/порог/потолок, EV и payload
+preliminary, флип гейтов песочницы и премиума, флаг зеркала).
+
 ## Сервер
 
 `./deploy/deploy.sh [ssh-хост]` (деф. `tgpanel-backup`): код в `/opt/footy/app`,
@@ -992,13 +1011,23 @@ python -m footy snapshot-scheduler           # проверка окна 1–3 �
   (строка формулы в ТЗ имела обратный знак). Миграция сеет текущие
   эффективные веса модели: NHL/NBA 1.0 (blend сегодня нет), football 0.1
   (прежний MARKET_WEIGHT 0.9 рынка) — поведение не меняется до первого
-  обновления с n≥10. Потребление: NHL — мнение модели (`b.model`, ключи
+  обновления с n≥10. **Гранулярность (19.12)**: blend хранится по строкам
+  `(sport, market, side)`; lookup `get_blend(sport, market, side)` с цепочкой
+  fallback: специфичная строка → `(sport, market, NULL)` → `(sport, NULL, NULL)`
+  → дефолт 1.0 (нет данных = чистая модель; было 0.5). UNIQUE-индекс
+  `calibration_params_unique` по `(sport, IFNULL(market,''), IFNULL(side,''))`
+  (в SQLite NULL в обычном UNIQUE не конфликтует сам с собой); старая таблица
+  со sport PRIMARY KEY пересоздаётся миграцией, старые строки становятся
+  sport-level fallback. Сиды: (NHL, team, home_over)=1.0, (NHL, team,
+  away_over)=0.7 (winrate real_bets 6/7 против 2/5), (NBA, team, home_over)=1.0,
+  (NHL, regsp, NULL)=0.8 (высокая доля OT — наблюдаем). Потребление: NHL — мнение модели (`b.model`, ключи
   `v.model`) против Shin-вероятности того же исхода (`blend_hockey`, гейт
   MODEL_SLACK и уверенность); NBA — `p_home`+margin против Shin ml
   (`blend_basketball`, p_cover/p_over сдвигаются согласованно); football —
   вес рынка в `blend_lambdas` = 1−get_blend. Честная линия/Shin и EV не
-  меняются. evening-settle обновляет blend по спортам и логирует
-  «Calibration update: NHL blend 0.50→0.45 (CLV mean -3.9%, n=15)»;
+  меняются. evening-settle группирует CLV по `(market, side)` и обновляет
+  специфичные строки, затем sport-level по всем CLV вида спорта; логирует
+  «Calibration update: NHL team away_over blend 0.70→0.69 (CLV mean -10.0%, n=12)»;
   дашборд «🎯 Калибровка модели» (blend/CLV/n по спортам) и утренний отчёт
   («NHL blend: 0.45 (CLV -3.9%, n=15)»). Выключатель общий
   `FOOTY_ADAPTIVE_CALIBRATION=0`.

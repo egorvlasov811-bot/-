@@ -107,6 +107,16 @@ def _refresh_results(db) -> None:
         print(f"settle NBA results: {e}")
 
 
+def _log_blend(sp: str, rep: dict, mk, sd) -> None:
+    label = " ".join(x for x in (sp, mk, sd) if x)
+    if rep["updated"]:
+        logger.info("Calibration update: %s blend %.2f→%.2f "
+                    "(CLV mean %+.1f%%, n=%s)",
+                    label, rep["old"], rep["new"], rep["clv_mean"] * 100, rep["n"])
+    else:
+        logger.info("Calibration: %s blend без изменений (%s)", label, rep["reason"])
+
+
 def evening_settle(db, date: Optional[str] = None,
                    now: Optional[datetime] = None) -> dict:
     """Вечерний settle-прогон за день (деф. вчерашний по МСК). Идемпотентен."""
@@ -166,20 +176,25 @@ def evening_settle(db, date: Optional[str] = None,
     try:   # адаптивный blend по rolling CLV (последние BLEND_WINDOW ставок)
         from . import calibration
         for sp in ("NHL", "NBA", "FOOTBALL"):
-            clvs = [r["clv"] for r in db.execute(
-                "SELECT clv FROM real_bets WHERE sport=? AND "
+            rows = db.execute(
+                "SELECT clv, market, side FROM real_bets WHERE sport=? AND "
                 "actual_result IN ('won','lost') AND clv IS NOT NULL "
                 "AND origin != 'shadow' "
-                "ORDER BY date DESC, id DESC LIMIT ?", (sp, calibration.BLEND_WINDOW))]
+                "ORDER BY date DESC, id DESC LIMIT ?",
+                (sp, calibration.BLEND_WINDOW)).fetchall()
+            clvs = [r["clv"] for r in rows]
+            groups: Dict[tuple, list] = {}
+            for r in rows:
+                groups.setdefault((r["market"], r["side"]), []).append(r["clv"])
+            # специфичные (market, side) строки + sport-level fallback по всем CLV
+            for (mk, sd), gclvs in sorted(groups.items(), key=lambda kv: str(kv[0])):
+                rep = calibration.update_calibration(sp, gclvs, db=db, now=now,
+                                                     market=mk, side=sd)
+                blend_updates.append(rep)
+                _log_blend(sp, rep, mk, sd)
             rep = calibration.update_calibration(sp, clvs, db=db, now=now)
             blend_updates.append(rep)
-            if rep["updated"]:
-                logger.info("Calibration update: %s blend %.2f→%.2f "
-                            "(CLV mean %+.1f%%, n=%s)",
-                            sp, rep["old"], rep["new"], rep["clv_mean"] * 100, rep["n"])
-            else:
-                logger.info("Calibration: %s blend без изменений (%s)",
-                            sp, rep["reason"])
+            _log_blend(sp, rep, None, None)
     except Exception as e:
         logger.error("blend calibration: %s", e)
     try:   # разрез home/away по ИТБ — для пересмотра после 10+ ставок с CLV

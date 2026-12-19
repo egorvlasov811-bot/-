@@ -13,7 +13,8 @@ NOW = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
 
 
 def _raw_db(tmp_path):
-    """Таблица без миграции/сида: get_blend обязан вернуть дефолт 0.5."""
+    """Таблица без миграции/сида: get_blend обязан вернуть дефолт 1.0
+    (19.12: нет данных = чистая модель, было 0.5)."""
     db = sqlite3.connect(str(tmp_path / "raw.db"))
     db.row_factory = sqlite3.Row
     db.executescript(cal.SCHEMA)
@@ -22,28 +23,31 @@ def _raw_db(tmp_path):
 
 def test_default_blend_empty_table(tmp_path):
     db = _raw_db(tmp_path)
-    assert cal.get_blend("hockey", db) == 0.5
-    assert cal.get_blend("NBA", db) == 0.5
-    assert cal.get_blend("football", db) == 0.5
+    assert cal.get_blend("hockey", db) == 1.0
+    assert cal.get_blend("NBA", db) == 1.0
+    assert cal.get_blend("football", db) == 1.0
 
 
 def test_negative_clv_lowers_blend(tmp_path):
     db = _raw_db(tmp_path)
     rep = cal.update_calibration("NHL", [-0.05] * 15, db=db, now=NOW)
-    assert rep["updated"] and abs(rep["new"] - 0.495) < 1e-9
-    assert abs(cal.get_blend("nhl", db) - 0.495) < 1e-9
+    assert rep["updated"] and abs(rep["new"] - 0.995) < 1e-9
+    assert abs(cal.get_blend("nhl", db) - 0.995) < 1e-9
 
 
 def test_positive_clv_raises_blend(tmp_path):
     db = _raw_db(tmp_path)
+    db.execute("INSERT INTO calibration_params (sport, a, b, n, blend) "
+               "VALUES ('NBA', 1.0, 0.0, 0, 0.5)")
+    db.commit()
     rep = cal.update_calibration("NBA", [0.10] * 15, db=db, now=NOW)
     assert rep["updated"] and abs(rep["new"] - 0.51) < 1e-9
 
 
 def test_clamp_extreme_clv(tmp_path):
     db = _raw_db(tmp_path)
-    assert cal.update_calibration("NHL", [-5.0] * 15, db=db, now=NOW)["new"] == 0.3
-    assert cal.update_calibration("NBA", [5.0] * 15, db=db, now=NOW)["new"] == 1.0
+    assert cal.update_calibration("NHL", [-50.0] * 15, db=db, now=NOW)["new"] == 0.3
+    assert cal.update_calibration("NBA", [50.0] * 15, db=db, now=NOW)["new"] == 1.0
 
 
 def test_seed_no_collapse_first_update(tmp_path):
@@ -76,8 +80,8 @@ def test_env_bounds(tmp_path, monkeypatch):
     try:
         assert cal.BLEND_RANGE == (0.4, 0.8)
         db = _raw_db(tmp_path)
-        assert cal.update_calibration("NHL", [5.0] * 15, db=db, now=NOW)["new"] == 0.8
-        assert cal.update_calibration("NBA", [-5.0] * 15, db=db, now=NOW)["new"] == 0.4
+        assert cal.update_calibration("NHL", [50.0] * 15, db=db, now=NOW)["new"] == 0.8
+        assert cal.update_calibration("NBA", [-50.0] * 15, db=db, now=NOW)["new"] == 0.4
     finally:
         monkeypatch.delenv("FOOTY_BLEND_MAX")
         monkeypatch.delenv("FOOTY_BLEND_MIN")
@@ -88,7 +92,7 @@ def test_small_n_no_update(tmp_path):
     db = _raw_db(tmp_path)
     rep = cal.update_calibration("NHL", [-0.05] * 5, db=db, now=NOW)
     assert not rep["updated"] and "мало данных" in rep["reason"]
-    assert cal.get_blend("NHL", db) == 0.5
+    assert cal.get_blend("NHL", db) == 1.0
 
 
 def test_seed_preserves_current_weights(tmp_path):
@@ -119,7 +123,8 @@ def test_blend_hockey_mixes_model_only(tmp_path, monkeypatch):
     monkeypatch.setenv("FOOTY_ADAPTIVE_CALIBRATION", "1")
     db = cal.connect(str(tmp_path / "h.db"))
     cal.update_calibration("NHL", [-0.05] * 15, db=db, now=NOW)
-    db.execute("UPDATE calibration_params SET blend=0.495 WHERE sport='NHL'")
+    db.execute("UPDATE calibration_params SET blend=0.495 WHERE sport='NHL' "
+               "AND market IS NULL AND side IS NULL")
     db.commit()                                   # выученный вес внутри коридора
     monkeypatch.setattr(cal, "connect", lambda path=None: db)
     v = SimpleNamespace(model={"ml_home": 0.8, "ml_away": 0.2, "over_5.5": 0.7},
@@ -133,7 +138,8 @@ def test_blend_hockey_mixes_model_only(tmp_path, monkeypatch):
     assert abs(v.model["ml_home"] - v.bets[0].model) < 1e-9
     assert abs(v.model["over_5.5"] - (w * 0.7 + (1 - w) * 0.5)) < 1e-9
     assert v.bets[0].prob == 0.6 and v.bets[1].prob == 0.5   # Shin-линия не тронута
-    db.execute("UPDATE calibration_params SET blend=1.0 WHERE sport='NHL'")
+    db.execute("UPDATE calibration_params SET blend=1.0 WHERE sport='NHL' "
+               "AND market IS NULL AND side IS NULL")
     db.commit()
     v2 = SimpleNamespace(model={"ml_home": 0.8},
                          bets=[SimpleNamespace(model=0.8, prob=0.6, key=("ml", "home"))])
@@ -146,7 +152,8 @@ def test_blend_basketball_recomputes_margin(tmp_path, monkeypatch):
     monkeypatch.setenv("FOOTY_ADAPTIVE_CALIBRATION", "1")
     db = cal.connect(str(tmp_path / "b.db"))
     cal.update_calibration("NBA", [-0.05] * 15, db=db, now=NOW)
-    db.execute("UPDATE calibration_params SET blend=0.495 WHERE sport='NBA'")
+    db.execute("UPDATE calibration_params SET blend=0.495 WHERE sport='NBA' "
+               "AND market IS NULL AND side IS NULL")
     db.commit()
     monkeypatch.setattr(cal, "connect", lambda path=None: db)
     v = SimpleNamespace(model={"p_home": 0.8, "sigma": 10.0, "margin": 8.4},
@@ -168,17 +175,22 @@ def test_settle_updates_blend_from_rolling_clv(tmp_path):
                          odds=1.9, fair_prob=0.6)
         rb.settle_bet(db, bid, "won", closing=2.0)   # CLV −5%
     out = settle_loop.evening_settle(db, now=NOW)
-    nhl = next(r for r in out["blend_updates"] if r["sport"] == "NHL")
+    nhl = next(r for r in out["blend_updates"]
+               if r["sport"] == "NHL" and r["market"] is None)
     assert nhl["updated"] and nhl["n"] == 12
-    # свежая база без сида: 0.5 + 0.1·(−0.05) = 0.495; в проде сид 1.0 → 0.996
-    assert abs(nhl["new"] - 0.495) < 1e-9
+    # свежая база без сида: 1.0 + 0.1·(−0.05) = 0.995; в проде сид 1.0 → 0.996
+    assert abs(nhl["new"] - 0.995) < 1e-9
+    spec = next(r for r in out["blend_updates"]
+                if r["sport"] == "NHL" and r["market"] == "ml")
+    assert spec["side"] == "home" and spec["updated"] and spec["n"] == 12
     assert all(not r["updated"] for r in out["blend_updates"] if r["sport"] != "NHL")
 
 
 def test_dashboard_and_report_display(tmp_path):
     db = cal.connect(str(tmp_path / "d.db"))
     cal.update_calibration("NHL", [-0.05] * 15, db=db, now=NOW)
-    db.execute("UPDATE calibration_params SET blend=0.495 WHERE sport='NHL'")
+    db.execute("UPDATE calibration_params SET blend=0.495 WHERE sport='NHL' "
+               "AND market IS NULL AND side IS NULL")
     db.commit()
     d = dashboard.collect(str(tmp_path / "d.db"))
     row = next(r for r in d["blend_calibration"] if r["sport"] == "NHL")

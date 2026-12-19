@@ -92,6 +92,30 @@ def min_price(prob: float, edge: float = MIN_PRICE_EDGE) -> float:
     return math.ceil((1.0 + edge) / prob * 100 - 1e-9) / 100
 
 
+def apply_ot_correction(fair, ot_rate_home, ot_rate_away, market, side, point):
+    """OT-коррекция мнения модели (19.12, точечный override shadow-правила):
+    только regsp point=0 и regdc side='12' — рынки, где ничья основного
+    времени критична. ot_prob = сумма OT-rate команд; при ot_prob > 0.4
+    fair *= 1 − 0.15·(ot_prob−0.4)/0.6 (максимум −15% при ot_prob=1.0).
+    Возвращает (fair_new, factor); factor=1.0 — коррекции нет.
+    Честную линию Shin/цены не трогает — только модельное мнение."""
+    if fair is None:
+        return fair, 1.0
+    try:
+        p = float(point or 0)
+    except (TypeError, ValueError):
+        p = None
+    vulnerable = (market == "regsp" and p == 0) or \
+        (market == "regdc" and side == "12")
+    if not vulnerable:
+        return fair, 1.0
+    ot_prob = (ot_rate_home or 0.0) + (ot_rate_away or 0.0)
+    if ot_prob <= 0.4:
+        return fair, 1.0
+    factor = 1.0 - 0.15 * (ot_prob - 0.4) / 0.6
+    return fair * factor, factor
+
+
 def edge(prob: float, decimal_odds: float) -> float:
     """Перевес модели над сырой вероятностью коэффициента (в долях)."""
     return prob - implied_prob(decimal_odds)

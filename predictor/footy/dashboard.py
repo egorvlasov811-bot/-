@@ -270,6 +270,8 @@ def _premium_board(db, rules=()) -> dict:
         if k not in tgt or (r["price"] or 0) > (tgt[k]["price"] or 0):
             tgt[k] = r
     matches: dict = {}
+    ot_cache: dict = {}
+    ot_now = vbank._now()
     for k in list(best) + [k for k in ref_best if k not in best]:
         r = best.get(k) or ref_best[k]
         has_ru = k in best
@@ -277,6 +279,8 @@ def _premium_board(db, rules=()) -> dict:
                                {"home": r["home"], "away": r["away"], "start": r["kickoff"],
                                 "sport": r["sport"], "legs": [], "anti": []})
         p, price = r["padj"] or 0.0, r["price"]
+        ot_factor = vbank._ot_correct(db, dict(r), ot_now, ot_cache)
+        p *= ot_factor                      # зеркало коррекции decide/premium
         need = min_price(p)
         ref = json.loads(r["ref"] or "{}")
         gk_ok = r["sport"] != "hockey" or bool(ref.get("conf"))
@@ -291,6 +295,8 @@ def _premium_board(db, rules=()) -> dict:
                           "best_price": ref_best[k]["price"] if k in ref_best else None,
                           "is_team_total": tt, "team_side": tside,
                           "is_period_market": period,
+                          "ot_correction_applied": ot_factor < 1.0,
+                          "ot_correction_factor": ot_factor,
                           "badge": ma.badge_for(rules, p)})
         mm = f"{r['home']}–{r['away']}"
         if period:

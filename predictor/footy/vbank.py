@@ -481,6 +481,40 @@ def _sand_ok(c: dict) -> bool:
         and (p - 1 / price) >= SAND_EDGE
 
 
+def _ot_correct(db, c, now, cache) -> float:
+    """Фактор OT-коррекции кандидата (regsp0/regdc12): ot_rate команд из
+    nhl_team_form на now; кэш на вызов. 1.0 — коррекции нет."""
+    from . import team_form
+    from .value import apply_ot_correction
+    if (c.get("sport") or "football") != "hockey":
+        return 1.0
+    ref = json.loads(c.get("ref") or "{}")
+    k = ref.get("key") or []
+    market = ref.get("market") or (k[0] if k else "")
+    side = k[1] if len(k) > 1 else ""
+    point = k[2] if len(k) > 2 else ""
+    rates = []
+    for team in (c["home"], c["away"]):
+        if team not in cache:
+            row = team_form.latest(db, team, now)
+            cache[team] = row["ot_rate"] if row else None
+        rates.append(cache[team])
+    _, factor = apply_ot_correction(c["padj"], rates[0], rates[1],
+                                    market, side, point)
+    return factor
+
+
+def _apply_ot(db, cands, now) -> None:
+    """Коррекция мнения модели ДО гейтов: padj и ev пересчитываются in place."""
+    cache: Dict[str, object] = {}
+    for c in cands:
+        f = _ot_correct(db, c, now, cache)
+        if f < 1.0:
+            c["padj"] = (c["padj"] or 0.0) * f
+            if c["price"]:
+                c["ev"] = c["padj"] * c["price"] - 1
+
+
 def decide(db, now: Optional[datetime] = None, sport: Optional[str] = None) -> int:
     """Одинары «Песка» (EV ≥ MIN_EV), затем same-game двойники (только joint)
     и кросс-матч экспрессы из оставшихся плюсовых ног."""
@@ -491,6 +525,7 @@ def decide(db, now: Optional[datetime] = None, sport: Optional[str] = None) -> i
     raw = [dict(r) for r in db.execute(
         "SELECT * FROM vbank_cands WHERE used=0 AND kickoff > ?",
         (now.isoformat(),)).fetchall()]
+    _apply_ot(db, raw, now)
     raw = [c for c in raw if not _has_bet(db, c["home"], c["away"], c["day"])
            and goalies_ok(c) and (sport is None or (c.get("sport") or "football") == sport)]
     cands = [c for c in raw if _sand_ok(c)]
@@ -603,11 +638,14 @@ def premium_decide(db, now: Optional[datetime] = None) -> int:
     # строго цена Пари/Фонбет (src='ru'): src='best' завышает EV и занижает
     # implied для overconfidence; best — только справка в дашборде
     rows = [dict(r) for r in db.execute(
-        "SELECT * FROM vbank_cands WHERE kickoff BETWEEN ? AND ? AND padj >= ? "
+        "SELECT * FROM vbank_cands WHERE kickoff BETWEEN ? AND ? "
         "AND price IS NOT NULL AND price >= ? AND src='ru'",
-        (lo, hi, PREMIUM_MIN_P, PREMIUM_MIN_ODDS)).fetchall()]
+        (lo, hi, PREMIUM_MIN_ODDS)).fetchall()]
     # периодные рынки — не для премиума до калибровки модели (19.12)
     rows = [r for r in rows if not _cand_period(r)]
+    # OT-коррекция до гейта p ≥ PREMIUM_MIN_P (иначе сниженная нога проскочит)
+    _apply_ot(db, rows, now)
+    rows = [c for c in rows if (c["padj"] or 0.0) >= PREMIUM_MIN_P]
     # гейт reliability: бакеты, где модель завышает p (Δ≤−3 п.п., n≥30) и CLV
     # real_bets не подтверждён — ноги не для банка (только отображение в UI)
     from . import model_audit as ma

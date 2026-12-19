@@ -389,7 +389,7 @@ function renderBoard(pb) {
       <div class="win">
         <b class="nowrap">${sportIcon(w.sport)} ${w.home} 🏠 – ${w.away}</b>
         <div class="muted">${hhmm(w.start)} МСК · <span class="rel" data-open="${w.window_open}"></span></div>
-        ${(w.legs || []).map(l => `<div class="leg">▸ ${l.bet} – ${l.src === "ru" ? "Пари " : "лучшая "}${num(l.price)}${l.best_price ? ` · лучшая ${num(l.best_price)}` : ""} · ${(l.prob*100).toFixed(0)}%${l.premium ? '<span class="badge prem">💎 премиум</span>' : ""}${l.is_team_total && l.team_side === "away" ? '<span class="badge shadow">🏠 гостевая ИТБ (недокалибровано)</span>' : ""}${l.is_period_market ? '<span class="badge shadow">⏱️ периодный — не для премиума</span>' : ""}${l.stake_rec ? ` · 💰 стейк ${l.stake_rec.text}` : ""}${l.badge ? `<div class="muted" style="color:#9ca3af">◽ ${l.badge}</div>` : ""}</div>`).join("")}
+        ${(w.legs || []).map(l => `<div class="leg">▸ ${l.bet} – ${l.src === "ru" ? "Пари " : "лучшая "}${num(l.price)}${l.best_price ? ` · лучшая ${num(l.best_price)}` : ""} · ${(l.prob*100).toFixed(0)}%${l.premium ? '<span class="badge prem">💎 премиум</span>' : ""}${l.is_team_total && l.team_side === "away" ? '<span class="badge shadow">🏠 гостевая ИТБ (недокалибровано)</span>' : ""}${l.is_period_market ? '<span class="badge shadow">⏱️ периодный — не для премиума</span>' : ""}${l.ot_correction_applied ? `<span class="badge shadow">⚠️ OT-коррекция: fair снижен на ${((1 - l.ot_correction_factor) * 100).toFixed(0)}%</span>` : ""}${l.stake_rec ? ` · 💰 стейк ${l.stake_rec.text}` : ""}${l.badge ? `<div class="muted" style="color:#9ca3af">◽ ${l.badge}</div>` : ""}</div>`).join("")}
         ${w.combo ? `<div class="combo">🔗 ${w.combo}</div>` : ""}
         ${((w.extra || {}).legs || []).length ? `<div class="muted" style="margin-top:6px">доп. рынки Pinnacle (ИТБ/периоды, коридор 1.2–1.8 · EV ≥ +1%):</div>` +
           w.extra.legs.map(x => `<div class="leg">${sportIcon(w.sport)} ${x.label} · честный ${num(x.fair_pinnacle)} · Пари ${bk(x.pari)} / Фонбет ${bk(x.fonbet)} / Марафон ${bk(x.marathon)} → лучш. ${num(x.best_price)} (${RU_BOOK[x.best_book] || "—"}) · <span class="${cls(x.ev)}">EV ${(x.ev*100).toFixed(1)}%</span></div>`).join("") : ""}
@@ -824,6 +824,7 @@ function renderPrelim() {
         ${(p.ot_rate_home != null || p.ot_rate_away != null) ? `<div class="muted">⏱️ OT rate: home ${p.ot_rate_home != null ? (p.ot_rate_home * 100).toFixed(0) + "%" : "—"}, away ${p.ot_rate_away != null ? (p.ot_rate_away * 100).toFixed(0) + "%" : "—"}${(p.ot_rate_home > 0.25 || p.ot_rate_away > 0.25) ? " ⚠️ высокая доля OT" : ""}</div>` : ""}
         ${p.pattern_winrate >= 0.6 ? `<div class="muted">📊 паттерн winrate: ${(p.pattern_winrate * 100).toFixed(0)}% (${p.pattern_n} ног)</div>` : ""}
         ${p.is_period_market ? `<div class="muted">⏱️ периодный — не для премиума</div>` : ""}
+        ${p.ot_correction_applied ? `<div class="muted">⚠️ OT-коррекция: fair снижен на ${((1 - p.ot_correction_factor) * 100).toFixed(0)}%</div>` : ""}
         <div class="muted">кэф Пари ${num(p.price)}${p.best_price ? ` · лучшая ${num(p.best_price)}` : ""}${p.after_fixed ? "" : " · снимок до фикс 21:00"}</div>
       </div><div class="sel-side">
         ${prelimFactors(p.features).map(([k, v]) => `<div class="muted">${k}: ${v}</div>`).join("")}

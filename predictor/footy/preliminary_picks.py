@@ -251,6 +251,7 @@ def collect_picks(db, sport: Optional[str] = None, min_prob: float = MIN_PROB,
     при рынке <70%): вероятная нога без EV — не сигнал к ставке;
     value_only=True оставляет только валуи."""
     from . import value_bets as vb, vbank
+    from .value import apply_ot_correction
     now = now or datetime.now(timezone.utc)
     sports = {k: v for k, v in SPORTS.items()
               if sport is None or k == sport.lower()}
@@ -287,6 +288,9 @@ def collect_picks(db, sport: Optional[str] = None, min_prob: float = MIN_PROB,
                 if not price:
                     continue
                 p_raw = r["model"]
+                ot = feats["ot_rate"]
+                p_raw, ot_factor = apply_ot_correction(
+                    p_raw, ot["home"], ot["away"], r["market"], r["side"], r["point"])
                 p_adj = vb.debias(p_raw)
                 ev = p_adj * price - 1
                 tt, tside = parse_home_away(r["label"], base["home"], base["away"])
@@ -298,6 +302,8 @@ def collect_picks(db, sport: Optional[str] = None, min_prob: float = MIN_PROB,
                             "fair": r["fair"], "ev": ev,
                             "is_value": ev >= BOT_MIN_EV
                             and not _overconfident(p_adj, price),
+                            "ot_correction_applied": ot_factor < 1.0,
+                            "ot_correction_factor": ot_factor,
                             "source": "journal"})
             if sp == "nhl":
                 out += _rolling_legs(db, snap, min_prob, vb, base, now)
@@ -332,6 +338,8 @@ def collect_picks(db, sport: Optional[str] = None, min_prob: float = MIN_PROB,
         p["pattern_n"] = pat["n"] if pat else None
         # только отображение: периодные ноги остаются в справке, но не премиум
         p["is_period_market"] = vbank.is_period_market(p["market"], p["label"])
+        p.setdefault("ot_correction_applied", False)
+        p.setdefault("ot_correction_factor", 1.0)
     if value_only:
         out = [p for p in out if p["is_value"]]
     out.sort(key=lambda r: -r["ev"])
@@ -525,6 +533,9 @@ def render(picks: List[dict], min_ev: Optional[float] = None) -> str:
             lines.append("🏠 гостевая ИТБ (недокалибровано)")
         if p.get("is_period_market"):
             lines.append("⏱️ периодный — не для премиума")
+        if p.get("ot_correction_applied"):
+            lines.append(f"⚠️ OT-коррекция: fair снижен на "
+                         f"{(1 - p['ot_correction_factor']) * 100:.0f}%")
         oh, oa = p.get("ot_rate_home"), p.get("ot_rate_away")
         if oh is not None or oa is not None:
             fh_ = f"{oh * 100:.0f}%" if oh is not None else "—"
