@@ -295,7 +295,13 @@ def snapshot_all(service, db: sqlite3.Connection, hours: float = 30.0,
         if not now < st <= now + timedelta(hours=hours):
             continue
         try:
-            if record(db, service.analyze(g), now):
+            v = service.analyze(g)
+            try:   # shadow-советы (stake=0) для утренней аналитики; сбой не ломает снимок
+                from . import real_bets as rb
+                rb.record_shadow(db, v, "nba", now)
+            except Exception as e:
+                print(f"NBA shadow: {e}")
+            if record(db, v, now):
                 n += 1
         except Exception as e:
             print(f"NBA {g.home} — {g.away}: {e}")

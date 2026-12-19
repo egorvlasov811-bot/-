@@ -112,6 +112,8 @@ def evening_settle(db, date: Optional[str] = None,
     """Вечерний settle-прогон за день (деф. вчерашний по МСК). Идемпотентен."""
     from . import picks, advice_journal as aj, real_bets as rb
     _log()
+    db.executescript(rb.SCHEMA)      # origin-колонка shadow нужна всем запросам ниже
+    rb._migrate_origin(db)
     now = now or datetime.now(timezone.utc)
     day = _target_day(date, now)
     graded = picks.grade(db, now=now)      # бесплатные API + advice_journal.sync
@@ -167,6 +169,7 @@ def evening_settle(db, date: Optional[str] = None,
             clvs = [r["clv"] for r in db.execute(
                 "SELECT clv FROM real_bets WHERE sport=? AND "
                 "actual_result IN ('won','lost') AND clv IS NOT NULL "
+                "AND origin != 'shadow' "
                 "ORDER BY date DESC, id DESC LIMIT ?", (sp, calibration.BLEND_WINDOW))]
             rep = calibration.update_calibration(sp, clvs, db=db, now=now)
             blend_updates.append(rep)
@@ -288,13 +291,26 @@ def morning_report(db, date: Optional[str] = None,
     profit = round(sum(t["profit"] or 0.0 for t in tips
                        if t["result"] in (0, 0.5, 1)), 2)
 
+    try:   # origin-колонка могла отсутствовать в старой БД
+        from . import real_bets as rb0
+        db.executescript(rb0.SCHEMA)
+        rb0._migrate_origin(db)
+    except Exception:
+        pass
     real = []
     try:
         for r in db.execute("SELECT * FROM real_bets WHERE date=? "
-                            "AND actual_result != 'open'", (day,)):
+                            "AND actual_result != 'open' AND origin != 'shadow'",
+                            (day,)):
             real.append(dict(r))
             if r["clv"] is not None:
                 clvs.append(r["clv"])
+    except Exception:
+        pass
+    shadow = None
+    try:   # 👁️ shadow-советы за день: winrate/CLV без P&L (stake=0)
+        from . import real_bets as rb
+        shadow = rb.shadow_report(db, date=day, now=now)
     except Exception:
         pass
 
@@ -315,6 +331,7 @@ def morning_report(db, date: Optional[str] = None,
     except Exception:
         pass
     return {"date": day, "lag": lag, "lag_started": lag_started, "blend": blend,
+            "shadow": shadow,
             "summary": {"n": len(tips), "won": len(won), "lost": len(lost),
                         "void": len(void), "pending": len(pending),
                         "winrate": len(won) / decided if decided else None,
@@ -366,6 +383,9 @@ def render_report(rep: dict) -> str:
             pnl = f" · P&L {r['pnl'] * 100:+.2f}% банка" if r["pnl"] is not None else ""
             lines.append(f"{mark} {_esc(r['match'])}: {r['market']} {r['side']} "
                          f"{r['point'] or ''} @{r['odds']:.2f}{pnl}{clv}")
+    if rep.get("shadow") is not None:
+        from . import real_bets as rb
+        lines += ["", rb.render_shadow(rep["shadow"])]
     if rep.get("lag"):
         from .pari_lag import start_label
         lines += ["", "⚡ *Lag-сигналы* (Pinnacle ушла, Пари ещё нет; прематч и первые 5 мин после старта):"]

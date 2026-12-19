@@ -46,7 +46,8 @@ CREATE TABLE IF NOT EXISTS real_bets (
   settled_at TEXT,
   note TEXT DEFAULT '',
   closing_pinnacle_odds REAL,   -- закрытие Pinnacle по тому же исходу
-  clv REAL                      -- closing line value: odds / closing − 1
+  clv REAL,                     -- closing line value: odds / closing − 1
+  origin TEXT NOT NULL DEFAULT 'strategy'   -- strategy | shadow (stake=0, аналитика)
 );
 CREATE INDEX IF NOT EXISTS real_bets_date ON real_bets(date DESC);
 CREATE INDEX IF NOT EXISTS real_bets_cohort ON real_bets(sport, market, side, point);
@@ -154,13 +155,22 @@ def _check_date(value: str) -> str:
         raise ValueError(f"некорректная дата {value!r}: нужен формат ГГГГ-ММ-ДД")
 
 
+def _migrate_origin(db: sqlite3.Connection) -> None:
+    cols = {r[1] for r in db.execute("PRAGMA table_info(real_bets)")}
+    if "origin" not in cols:
+        db.execute("ALTER TABLE real_bets ADD COLUMN origin TEXT NOT NULL "
+                   "DEFAULT 'strategy'")
+
+
 def add_bet(db, *, date: str, sport: str, match: str, market: str,
             stake_pct: float, odds: float, side: str = "", point: object = "",
             fair_prob: Optional[float] = None, ev: Optional[float] = None,
             actual_result: str = "open", note: str = "",
-            now: Optional[datetime] = None) -> int:
-    """Записывает реальную ставку; EV и P&L рассчитываются автоматически."""
+            now: Optional[datetime] = None, origin: str = "strategy") -> int:
+    """Записывает реальную ставку; EV и P&L рассчитываются автоматически.
+    origin='shadow' — аналитическая запись совета со stake=0 (не банк)."""
     db.executescript(SCHEMA)
+    _migrate_origin(db)
     day = _check_date(date)
     sp = norm_sport(sport)
     mt = (match or "").strip()
@@ -169,7 +179,9 @@ def add_bet(db, *, date: str, sport: str, match: str, market: str,
     pt = "" if point is None else str(point).strip()
     if not sp or not mt or not mk:
         raise ValueError("sport, match и market обязательны")
-    if not (0 < stake_pct <= MAX_STAKE_PCT):
+    if origin == "shadow":
+        stake_pct = 0.0
+    elif not (0 < stake_pct <= MAX_STAKE_PCT):
         raise ValueError(f"stake_pct {stake_pct} вне диапазона (0; {MAX_STAKE_PCT}]")
     if odds <= 1.0:
         raise ValueError(f"кэф {odds} должен быть > 1.0")
@@ -183,10 +195,10 @@ def add_bet(db, *, date: str, sport: str, match: str, market: str,
     settled = ts if res != "open" else None
     cur = db.execute(
         'INSERT INTO real_bets (created_at, date, sport, "match", market, side, point, '
-        "stake_pct, odds, fair_prob, ev, actual_result, pnl, settled_at, note) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "stake_pct, odds, fair_prob, ev, actual_result, pnl, settled_at, note, origin) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (ts, day, sp, mt, mk, sd, pt, round(stake_pct, 6), float(odds),
-         fair_prob, ev, res, pnl, settled, (note or "").strip()))
+         fair_prob, ev, res, pnl, settled, (note or "").strip(), origin))
     db.commit()
     return int(cur.lastrowid)
 
@@ -198,6 +210,7 @@ def settle_bet(db, bet_id: int, result: str,
     После закрытия матча дотягивает финальный кэф Pinnacle (closing вручную
     или resolve_closing из журналов/снимков) и считает CLV = odds/closing − 1."""
     db.executescript(SCHEMA)
+    _migrate_origin(db)
     row = db.execute("SELECT * FROM real_bets WHERE id=?", (bet_id,)).fetchone()
     if row is None:
         return None
@@ -286,7 +299,8 @@ def clv_report(db, days: int = 30, sport: Optional[str] = None,
     спорт × рынок × диапазон кэфов. Только real_bets с известным закрытием."""
     db.executescript(SCHEMA)
     now = now or datetime.now(timezone.utc)
-    q = "SELECT * FROM real_bets WHERE actual_result != 'open'"
+    _migrate_origin(db)
+    q = "SELECT * FROM real_bets WHERE actual_result != 'open' AND origin != 'shadow'"
     params: list = []
     if days and days > 0:
         q += " AND date >= ?"
@@ -351,11 +365,12 @@ def brief(db, now: Optional[datetime] = None) -> dict:
     db.executescript(SCHEMA)
     now = now or datetime.now(timezone.utc)
     out = {}
+    _migrate_origin(db)
     for days, key in ((1, "day"), (7, "week")):
         since = (now - timedelta(days=days)).date().isoformat()
         rows = [r for r in db.execute(
             "SELECT * FROM real_bets WHERE actual_result != 'open' AND date >= ? "
-            "ORDER BY date, id", (since,)).fetchall()]
+            "AND origin != 'shadow' ORDER BY date, id", (since,)).fetchall()]
         decided = [r for r in rows if r["actual_result"] in ("won", "lost")]
         won = sum(1 for r in decided if r["actual_result"] == "won")
         clvs = [r["clv"] for r in rows if r["clv"] is not None]
@@ -434,8 +449,9 @@ def stats(db, days: int = 90, sport: Optional[str] = None,
     никаких обращений к nhl_results / nba_results или виртуальным купонам."""
     db.executescript(SCHEMA)
     now = now or datetime.now(timezone.utc)
+    _migrate_origin(db)
     q = "SELECT * FROM real_bets"
-    conds, params = [], []
+    conds, params = ["origin != 'shadow'"], []
     if days and days > 0:
         since = (now - timedelta(days=days)).date().isoformat()
         conds.append("date >= ?")
@@ -626,9 +642,10 @@ def render_bet(row) -> str:
 def render_list(db, status: Optional[str] = None) -> str:
     """Список реальных ставок (новые сверху); status — фильтр исхода."""
     db.executescript(SCHEMA)
-    q, params = "SELECT * FROM real_bets", []
+    _migrate_origin(db)
+    q, params = "SELECT * FROM real_bets WHERE origin != 'shadow'", []
     if status:
-        q += " WHERE actual_result=?"
+        q += " AND actual_result=?"
         params.append(status)
     rows = db.execute(q + " ORDER BY id DESC", params).fetchall()
     if not rows:
@@ -642,4 +659,81 @@ def render_list(db, status: Optional[str] = None) -> str:
         lines.append(f"{marks.get(r['actual_result'], '•')} №{r['id']} [{r['date']}] "
                      f"{r['match']}: {sel} @{r['odds']:.2f} · "
                      f"{r['stake_pct'] * 100:.2f}% банка · {r['actual_result']}{pnl}{clv}")
+    return "\n".join(lines)
+
+
+def record_shadow(db, v, sport: str, now: Optional[datetime] = None) -> int:
+    """Shadow-ставки (19.12): все советы модели, не попавшие в банк/валуи —
+    вердикт «можно (маржа Пари)» или 0 < EV < BOT_MIN_EV — пишутся в real_bets
+    с origin='shadow', stake_pct=0: закрываются evening-settle по счёту и CLV,
+    но не влияют на банк, P&L, STOP и экспозицию. Дедуп по (date, match, market,
+    side, point)."""
+    from . import preliminary_picks as pp, us_ru
+    now = now or datetime.now(timezone.utc)
+    g = v.game
+    day = g.start[:10]
+    match = f"{g.home} vs {g.away}"
+    n = 0
+    for b in v.bets:
+        price = getattr(b, "ru", None)
+        if not price or not us_ru.sharp(v, b):
+            continue
+        ev = b.prob * price - 1
+        if not (getattr(b, "play_ok", False) or 0 < ev < pp.BOT_MIN_EV):
+            continue
+        key = getattr(b, "key", None) or ()
+        mk = (key[0] if key else picks.group_of(b.label)).strip().lower()
+        sd = (key[1] if len(key) > 1 else "").strip().lower()
+        pt = str(key[2]).strip() if len(key) > 2 else ""
+        if db.execute("SELECT 1 FROM real_bets WHERE origin='shadow' AND date=? "
+                      'AND "match"=? AND market=? AND side=? AND point=?',
+                      (day, match, mk, sd, pt)).fetchone():
+            continue
+        add_bet(db, date=day, sport=sport, match=match, market=mk, side=sd,
+                point=pt, stake_pct=0, odds=price, fair_prob=b.prob, ev=ev,
+                note="shadow: не для ставки", origin="shadow", now=now)
+        n += 1
+    return n
+
+
+def shadow_report(db, days: int = 7, now: Optional[datetime] = None,
+                  date: Optional[str] = None) -> dict:
+    """Агрегат shadow-ставок: winrate и средний CLV БЕЗ P&L (stake=0)."""
+    db.executescript(SCHEMA)
+    _migrate_origin(db)
+    now = now or datetime.now(timezone.utc)
+    q = "SELECT * FROM real_bets WHERE origin='shadow'"
+    params: list = []
+    if date:
+        q += " AND date=?"
+        params.append(date)
+    elif days and days > 0:
+        q += " AND date>=?"
+        params.append((now - timedelta(days=days)).date().isoformat())
+    rows = [dict(r) for r in db.execute(q + " ORDER BY date DESC, id DESC", params)]
+    decided = [r for r in rows if r["actual_result"] in ("won", "lost")]
+    won = [r for r in decided if r["actual_result"] == "won"]
+    lost = [r for r in decided if r["actual_result"] == "lost"]
+    clvs = [r["clv"] for r in rows if r["clv"] is not None]
+    return {"rows": rows, "n": len(rows), "won": len(won), "lost": len(lost),
+            "open": len(rows) - len(decided),
+            "winrate": (len(won) / len(decided)) if decided else None,
+            "avg_clv": (sum(clvs) / len(clvs)) if clvs else None,
+            "clv_n": len(clvs),
+            "top_won": sorted(won, key=lambda r: -(r["ev"] or 0))[:3],
+            "top_lost": sorted(lost, key=lambda r: -(r["ev"] or 0))[:3]}
+
+
+def render_shadow(rep: dict) -> str:
+    wr = f"{rep['winrate'] * 100:.0f}%" if rep["winrate"] is not None else "—"
+    cl = (f"CLV {rep['avg_clv'] * 100:+.1f}%" if rep["avg_clv"] is not None
+          else "CLV —")
+    lines = [f"👁️ Shadow (аналитика): {rep['n']} ставок, {rep['won']} зашло "
+             f"({wr}), {cl} (n={rep['clv_n']}). Без P&L: stake=0."]
+    for r in rep["top_won"]:
+        sel = " ".join(x for x in (r["market"], r["side"], r["point"]) if x)
+        lines.append(f"  Топ: {r['match']} {sel} EV{(r['ev'] or 0) * 100:+.0f}% ✅")
+    for r in rep["top_lost"]:
+        sel = " ".join(x for x in (r["market"], r["side"], r["point"]) if x)
+        lines.append(f"  Промах: {r['match']} {sel} EV{(r['ev'] or 0) * 100:+.0f}% ❌")
     return "\n".join(lines)

@@ -415,6 +415,17 @@ def cmd_clv_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_shadow_report(args: argparse.Namespace) -> int:
+    """Shadow-ставки (stake=0): winrate/CLV советов «можно»/низкий EV, без P&L."""
+    _load_dotenv()
+    from . import real_bets as rb
+    db = rb.connect(args.db)
+    rep = rb.shadow_report(db, days=args.days)
+    print(json.dumps(rep, ensure_ascii=False, indent=2)
+          if args.json else rb.render_shadow(rep))
+    return 0
+
+
 def cmd_snapshot_all(args: argparse.Namespace) -> int:
     """Плановые снимки линий (фикс-агент 21:00 МСК + динамик за 1–3 ч до матча).
     NHL/NBA — The Odds API (~3 кредита на вид спорта), футбол — бесплатный
@@ -1580,6 +1591,14 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--sport", default=None, help="nhl | nba | football")
     sp.add_argument("--db", default=None)
     sp.set_defaults(func=cmd_clv_report)
+
+    sp = sub.add_parser("shadow-report", parents=[common],
+                        help="shadow-ставки (stake=0): советы «можно»/EV ниже "
+                             "порога валуя — winrate и CLV без P&L")
+    sp.add_argument("--days", type=int, default=7,
+                    help="период в днях (0 = за всё время, деф. 7)")
+    sp.add_argument("--db", default=None)
+    sp.set_defaults(func=cmd_shadow_report)
 
     sp = sub.add_parser("snapshot-all", parents=[common],
                         help="плановые снимки линий NHL/NBA/футбола "

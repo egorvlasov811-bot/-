@@ -90,6 +90,11 @@ def make_handler(service: FootyService):
                         sport=q.get("sport") or None,
                         status=q.get("status") or None,
                         limit=int(q.get("limit", 20))))
+                elif url.path == "/api/shadow-report":
+                    from . import journal, real_bets as rb
+                    self._json(rb.shadow_report(
+                        journal.connect(q.get("db") or None),
+                        days=int(q.get("days", 7))))
                 elif url.path == "/api/preliminary":
                     from . import preliminary_picks as pp
                     hb = q.get("hours_before")

@@ -212,6 +212,14 @@
   <div class="clv-cards" id="jh-summary"></div>
   <div style="overflow-x:auto"><table id="jh-table"></table></div>
 </div>
+<h2 style="margin-top:22px">👁️ Shadow-ставки <span class="desc">советы модели со stake=0 («можно (маржа Пари)» или EV ниже порога валуя): закрываются evening-settle по счёту и CLV для утренней аналитики; без P&amp;L и без влияния на банк/STOP</span></h2>
+<div class="card">
+  <div class="jh-filters">
+    <label>Период <select id="sh-days" onchange="shLoad()"><option value="1">1 день</option><option value="7" selected>7 дней</option><option value="30">30 дней</option></select></label>
+  </div>
+  <div class="clv-cards" id="sh-summary"></div>
+  <div style="overflow-x:auto"><table id="sh-table"></table></div>
+</div>
 <h2 style="margin-top:22px">📊 Вчерашний отчёт <span class="desc">итоги дня из журнала советов: winrate, средний CLV, топ-3 промаха и топ-3 захода с разбором (модель против рынка); рассчитывается вечерним прогоном в 02:00 МСК</span></h2>
 <div class="card" id="daily-report"></div>
 <h2 style="margin-top:22px">Лаборатория <span class="desc">тестовые счета по 100 на каждую линию рынка по цене Пари — что реально в плюсе</span></h2>
@@ -438,6 +446,39 @@ function jhLoad() {
   fetch("/api/picks-history?" + p.toString())
     .then(r => r.json()).then(renderJournal)
     .catch(e => { document.getElementById("jh-summary").innerHTML = `<span class="err">${e}</span>`; });
+}
+function shLoad() {
+  const days = document.getElementById("sh-days").value;
+  document.getElementById("sh-table").innerHTML = "<tr><td class='muted'>…</td></tr>";
+  fetch("/api/shadow-report?days=" + days)
+    .then(r => r.json()).then(renderShadow)
+    .catch(e => { document.getElementById("sh-summary").innerHTML = `<span class="err">${e}</span>`; });
+}
+function renderShadow(d) {
+  const S = document.getElementById("sh-summary"), T = document.getElementById("sh-table");
+  if (!d || d.error) { S.innerHTML = err(d) || "<span class='muted'>нет данных</span>"; T.innerHTML = ""; return; }
+  const sc = (title, val, c="zero", sub="") => `<div class="clv-card"><div class="muted">${title}</div>
+    <div class="big ${c}">${val}</div>${sub ? `<div class="muted">${sub}</div>` : ""}</div>`;
+  S.innerHTML =
+    sc("Shadow-ставок", d.n || 0, "zero", `зашло ${d.won || 0} · промах ${d.lost || 0} · ожидает ${d.open || 0}`) +
+    sc("Winrate", d.winrate != null ? pc(d.winrate) : "—") +
+    sc("Средний CLV", d.avg_clv != null ? pc(d.avg_clv) : "—", cls(d.avg_clv),
+       d.clv_n ? `n=${d.clv_n}` : "закрытий нет") +
+    sc("P&L", "—", "zero", "stake=0: аналитика, не банк");
+  const rows = d.rows || [];
+  T.innerHTML = "<tr><th>Дата</th><th>Матч</th><th>Нога</th><th>EV</th><th>Исход</th><th>CLV</th></tr>" +
+    (rows.length ? rows.map(r => {
+      const [label, c] = JH_RES[r.actual_result] || [r.actual_result, "muted"];
+      const sel = [r.market, r.side, r.point].filter(Boolean).join(" ");
+      return `<tr>
+        <td class="nowrap muted">${r.date}</td>
+        <td>${r.match}</td>
+        <td>${sel} @${num(r.odds)}</td>
+        <td class="${cls(r.ev)}">${r.ev != null ? pc(r.ev) : "—"}</td>
+        <td class="${c}">${label}</td>
+        <td class="${cls(r.clv)}">${r.clv != null ? pc(r.clv) : "—"}</td>
+      </tr>`;
+    }).join("") : "<tr><td colspan='6' class='muted'>shadow-ставок за период нет</td></tr>");
 }
 function renderJournal(d) {
   const S = document.getElementById("jh-summary"), T = document.getElementById("jh-table");
@@ -889,6 +930,7 @@ async function load() {
     document.getElementById("journals").innerHTML = `<span class="err">${e}</span>`;
   }
   jhLoad();
+  shLoad();
   fetchPreliminary(prelimHours);   // авто-обновление секции после каждого load/refresh
   fetchItbRef();
 }

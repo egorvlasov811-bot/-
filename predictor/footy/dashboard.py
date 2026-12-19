@@ -535,12 +535,15 @@ def picks_history(db_path: Optional[str] = None, days: int = 30,
                      "pnl": pnl, "pnl_unit": unit, "clv": clv,
                      "source": r["source"]})
 
+    from . import real_bets as rb
     try:
+        db.executescript(rb.SCHEMA)
+        rb._migrate_origin(db)
         real = db.execute("SELECT * FROM real_bets WHERE date >= ? "
-                          "ORDER BY date DESC", (since[:10],)).fetchall()
+                          "AND origin != 'shadow' ORDER BY date DESC",
+                          (since[:10],)).fetchall()
     except Exception:
         real = []                     # таблицы real_bets нет — блок только из picks
-    from . import real_bets as rb
     for r in real:
         sp = (r["sport"] or "").lower()
         sp = {"hockey": "nhl", "basketball": "nba"}.get(sp, sp)
@@ -634,6 +637,7 @@ def collect(db_path: Optional[str] = None) -> dict:
     out["gated"] = _safe(_gated_values)
     from . import real_bets
     out["clv"] = _safe(lambda: real_bets.clv_metrics(db))
+    out["shadow"] = _safe(lambda: real_bets.shadow_report(db, days=7))
     from . import settle_loop
     out["daily_report"] = _safe(lambda: settle_loop.morning_report(db))
     from . import pari_lag
