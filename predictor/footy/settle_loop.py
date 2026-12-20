@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sqlite3
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
@@ -105,6 +106,28 @@ def _refresh_results(db) -> None:
         bj.update_results(db, BasketballService().data)
     except Exception as e:
         print(f"settle NBA results: {e}")
+
+
+def _picks_clv_groups(db, sport: str) -> Dict[tuple, list]:
+    """CLV по ВСЕМ ногам picks (не только поставленным): нога считается только
+    при наличии closing-цены (NHL — предматчевый fair последнего снимка,
+    NBA — close_* из результатов). Группировка (market, side); дедуп ноги —
+    последний снимок дня (_graded_picks). Чистое обучение, без ставок/pnl."""
+    s_t = "nhl_snapshots" if sport == "nhl" else "nba_snapshots"
+    r_t = "nhl_results" if sport == "nhl" else "nba_results"
+    try:
+        days = [r[0] for r in db.execute(
+            f"SELECT DISTINCT substr(s.start,1,10) d FROM {s_t} s "
+            f"JOIN {r_t} r ON r.game_id = s.game_id ORDER BY d")]
+    except sqlite3.OperationalError:
+        return {}
+    groups: Dict[tuple, list] = {}
+    for day in days:
+        for l in _graded_picks(db, day, sport):
+            if l["clv"] is None:
+                continue
+            groups.setdefault((l["market"], l["side"]), []).append(l["clv"])
+    return groups
 
 
 def _log_blend(sp: str, rep: dict, mk, sd) -> None:
@@ -197,6 +220,18 @@ def evening_settle(db, date: Optional[str] = None,
             _log_blend(sp, rep, None, None)
     except Exception as e:
         logger.error("blend calibration: %s", e)
+    try:   # обучение blend из CLV всех ног picks (20.12): строгие гейты дают
+        # мало ставок, но наблюдения есть по всем советам; ставок не создаёт
+        from . import calibration
+        for sp in ("nhl", "nba"):
+            for (mk, sd), clvs in sorted(_picks_clv_groups(db, sp).items(),
+                                         key=lambda kv: str(kv[0])):
+                rep = calibration.update_calibration(sp.upper(), clvs, db=db,
+                                                     now=now, market=mk, side=sd)
+                blend_updates.append(rep)
+                _log_blend(sp.upper(), rep, mk, sd)
+    except Exception as e:
+        logger.error("picks-CLV blend: %s", e)
     try:   # разрез home/away по ИТБ — для пересмотра после 10+ ставок с CLV
         _record_team_totals(db)
     except Exception as e:
@@ -650,12 +685,21 @@ def morning_report(db, date: Optional[str] = None,
     except Exception:
         pass
     blend = []
+    blend_picks = {}
     try:
         from . import calibration
         blend = calibration.blend_board(db)
+        for sp in ("NHL", "NBA"):
+            r = db.execute("SELECT market, side, blend_n FROM calibration_params "
+                           "WHERE sport=? AND market IS NOT NULL AND blend_n IS NOT NULL "
+                           "ORDER BY blend_n DESC LIMIT 1", (sp,)).fetchone()
+            blend_picks[sp] = {"n": r["blend_n"] if r else 0,
+                               "group": f"{r['market']}/{r['side']}" if r else "—",
+                               "min_n": calibration.BLEND_MIN_N}
     except Exception:
         pass
     return {"date": day, "lag": lag, "lag_started": lag_started, "blend": blend,
+            "blend_picks": blend_picks,
             "shadow": shadow, "conf_grades": conf_grades, "patterns": patterns,
             "summary": {"n": len(tips), "won": len(won), "lost": len(lost),
                         "void": len(void), "pending": len(pending),
@@ -680,6 +724,8 @@ def render_report(rep: dict) -> str:
     for b in rep.get("blend") or []:
         clv_s = f"CLV {b['clv_mean'] * 100:+.1f}%" if b["clv_mean"] is not None else "CLV —"
         lines.append(f"🎯 {b['sport']} blend: {b['blend']:.2f} ({clv_s}, n={b['n']})")
+    for sp, d in (rep.get("blend_picks") or {}).items():
+        lines.append(f"🧠 {sp} blend_n (из picks-CLV): {d['n']}/{d['min_n']} ({d['group']})")
     if s["pending"]:
         lines.append(f"⏳ Без результата: {s['pending']}"
                      + (f" (ручной расчёт: {s['needs_manual']})" if s["needs_manual"] else ""))
