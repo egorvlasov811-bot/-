@@ -54,14 +54,19 @@ def test_update_specific_market_and_sport_levels(tmp_path):
     db = cal.connect(str(tmp_path / "u.db"))
     rep = cal.update_calibration("NHL", [-0.1] * 15, db=db, now=NOW,
                                  market="team", side="away_over")
-    assert rep["updated"] and abs(rep["new"] - 0.69) < 1e-9   # 0.7 + 0.1·(−0.1)
-    assert cal.get_blend("NHL", db, "team", "away_over") == pytest.approx(0.69)
+    assert rep["updated"] and rep["new"] == pytest.approx(
+        cal.blend_from_data(0.7, -0.1, 15))
+    assert cal.get_blend("NHL", db, "team", "away_over") == pytest.approx(
+        cal.blend_from_data(0.7, -0.1, 15))
     assert cal.get_blend("NHL", db, "team", "home_over") == 1.0
     assert cal.get_blend("NHL", db) == 0.7          # sport-level не тронут
     rep = cal.update_calibration("NHL", [-0.1] * 15, db=db, now=NOW, market="regsp")
-    assert rep["updated"] and abs(rep["new"] - 0.79) < 1e-9   # 0.8 + 0.1·(−0.1)
-    assert cal.get_blend("NHL", db, "regsp", "home") == pytest.approx(0.79)
-    assert cal.get_blend("NHL", db, "regsp", "away") == pytest.approx(0.79)
+    assert rep["updated"] and rep["new"] == pytest.approx(
+        cal.blend_from_data(0.8, -0.1, 15))
+    assert cal.get_blend("NHL", db, "regsp", "home") == pytest.approx(
+        cal.blend_from_data(0.8, -0.1, 15))
+    assert cal.get_blend("NHL", db, "regsp", "away") == pytest.approx(
+        cal.blend_from_data(0.8, -0.1, 15))
     db.close()
 
 
@@ -111,7 +116,7 @@ def test_settle_groups_clv_by_market_side(tmp_path):
     by = {(r["sport"], r["market"], r["side"]): r for r in out["blend_updates"]}
     away = by[("NHL", "team", "away_over")]
     assert away["updated"] and away["n"] == 12
-    assert away["new"] == pytest.approx(0.69)           # сид 0.7 + 0.1·(−0.10)
+    assert away["new"] == pytest.approx(cal.blend_from_data(0.7, -0.1, 12))
     sport = by[("NHL", None, None)]
     assert sport["n"] == 24 and sport["updated"]
     db.close()

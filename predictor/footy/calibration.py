@@ -36,7 +36,10 @@ BLEND_DEFAULT = 1.0        # дефолт при пустой таблице: н
 BLEND_MIN = float(os.environ.get("FOOTY_BLEND_MIN", "0.3"))
 BLEND_MAX = float(os.environ.get("FOOTY_BLEND_MAX", "1.0"))
 BLEND_RANGE = (BLEND_MIN, BLEND_MAX)
-BLEND_LR = float(os.environ.get("FOOTY_BLEND_LR", "0.1"))
+# детерминированный blend (20.12, вариант А): функция ОТ ДАННЫХ (clv_mean, n),
+# а не от числа прогонов settle — повтор на том же наборе даёт тот же вес
+BLEND_SIGMOID_K = 10.0     # крутизна sigmoid вокруг clv_mean=0
+BLEND_TRUST_N = 30         # n, при котором доверие данным = 0.5 (малое n → к сиду)
 BLEND_MIN_N = 10           # меньше ставок — шум, не обновляем
 BLEND_WINDOW = 30          # rolling-окно CLV (последние ставки)
 # сид текущими эффективными весами модели: NHL/NBA blend сегодня нет (1.0),
@@ -397,7 +400,8 @@ def update_calibration(sport: str, clv_values: List[float], db=None,
                        now: Optional[datetime] = None,
                        market: Optional[str] = None,
                        side: Optional[str] = None) -> dict:
-    """blend_new = clamp(blend_old + BLEND_LR·clv_mean): отрицательный CLV
+    """blend_new = blend_from_data(seed, clv_mean, n) — детерминированная
+    функция данных (идемпотентна при повторных settle): отрицательный CLV
     снижает вес модели (больше доверия рынку), положительный — повышает.
     n < BLEND_MIN_N → без обновления (шум малой выборки).
     market/side=None обновляет sport-level fallback, иначе — свою строку."""
@@ -413,7 +417,7 @@ def update_calibration(sport: str, clv_values: List[float], db=None,
     db = db or connect()
     _ensure(db)      # соединение могло прийти без таблицы/миграции (settle)
     old = get_blend(key, db, market, side)
-    new = min(max(old + BLEND_LR * mean, BLEND_RANGE[0]), BLEND_RANGE[1])
+    new = blend_from_data(_seed_for(key, market, side), mean, n)
     db.execute("INSERT INTO calibration_params "
                "(sport, a, b, n, blend, blend_n, blend_clv_mean, updated_at, "
                "market, side) VALUES (?,?,?,?,?,?,?,?,?,?) "
@@ -425,6 +429,26 @@ def update_calibration(sport: str, clv_values: List[float], db=None,
     db.commit()
     return {"sport": key, "market": market, "side": side,
             "updated": True, "old": old, "new": new, "clv_mean": mean, "n": n}
+
+
+def _seed_for(key: str, market, side) -> float:
+    if market is not None or side is not None:
+        for s in (side, None):      # специфичный сид, затем market-level (regsp, None)
+            v = SEED_MARKET_BLEND.get((key, market, s))
+            if v is not None:
+                return v
+    return SEED_BLEND.get(key, BLEND_DEFAULT)
+
+
+def blend_from_data(seed: float, clv_mean: float, n: int) -> float:
+    """Детерминированный blend: target = середина коридора через sigmoid
+    (K·clv_mean) (монотонна по CLV: минус → к BLEND_MIN, плюс → к BLEND_MAX);
+    доверие trust = n/(n+BLEND_TRUST_N) тянет результат к сиду при малом n.
+    Повторный вызов с теми же (seed, clv_mean, n) даёт тот же blend."""
+    target = BLEND_RANGE[0] + (BLEND_RANGE[1] - BLEND_RANGE[0]) / (
+        1.0 + math.exp(-BLEND_SIGMOID_K * clv_mean))
+    trust = n / (n + BLEND_TRUST_N)
+    return min(max(seed + (target - seed) * trust, BLEND_RANGE[0]), BLEND_RANGE[1])
 
 
 def blend_board(db) -> List[dict]:

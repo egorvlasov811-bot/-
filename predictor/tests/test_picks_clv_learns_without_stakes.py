@@ -4,7 +4,7 @@ from datetime import timedelta
 
 import pytest
 
-from footy import settle_loop
+from footy import calibration as cal, settle_loop
 from test_blend_market_side import NOW
 
 
@@ -44,7 +44,7 @@ def test_picks_clv_learns_without_stakes(tmp_path):
     rep = next(r for r in out["blend_updates"]
                if r["sport"] == "NHL" and r["market"] == "regsp" and r["side"] == "away")
     assert rep["updated"] and rep["n"] == 12
-    assert rep["new"] == pytest.approx(0.79)      # сид 0.8 + 0.1·(−0.1)
+    assert rep["new"] == pytest.approx(cal.blend_from_data(0.8, -0.1, 12))
     assert db.execute("SELECT COUNT(*) FROM coupons").fetchone()[0] == 0
     m = settle_loop.morning_report(db, now=NOW)
     assert m["blend_picks"]["NHL"]["n"] == 12

@@ -31,45 +31,52 @@ def test_default_blend_empty_table(tmp_path):
 def test_negative_clv_lowers_blend(tmp_path):
     db = _raw_db(tmp_path)
     rep = cal.update_calibration("NHL", [-0.05] * 15, db=db, now=NOW)
-    assert rep["updated"] and abs(rep["new"] - 0.695) < 1e-9   # сид 0.7 (20.12)
-    assert abs(cal.get_blend("nhl", db) - 0.695) < 1e-9
+    want = cal.blend_from_data(0.7, -0.05, 15)   # детерминированно от данных
+    assert rep["updated"] and abs(rep["new"] - want) < 1e-9
+    assert want < 0.7                            # минус CLV снижает вес модели
+    assert abs(cal.get_blend("nhl", db) - want) < 1e-9
 
 
 def test_positive_clv_raises_blend(tmp_path):
+    """Вес — функция (seed, clv_mean, n): плюс CLV даёт больший вес, чем минус."""
     db = _raw_db(tmp_path)
-    db.execute("INSERT INTO calibration_params (sport, a, b, n, blend) "
-               "VALUES ('NBA', 1.0, 0.0, 0, 0.5)")
-    db.commit()
     rep = cal.update_calibration("NBA", [0.10] * 15, db=db, now=NOW)
-    assert rep["updated"] and abs(rep["new"] - 0.51) < 1e-9
+    want = cal.blend_from_data(1.0, 0.10, 15)
+    assert rep["updated"] and abs(rep["new"] - want) < 1e-9
+    assert want > cal.blend_from_data(1.0, -0.10, 15)
 
 
 def test_clamp_extreme_clv(tmp_path):
     db = _raw_db(tmp_path)
-    assert cal.update_calibration("NHL", [-50.0] * 15, db=db, now=NOW)["new"] == 0.3
-    assert cal.update_calibration("NBA", [50.0] * 15, db=db, now=NOW)["new"] == 1.0
+    lo = cal.update_calibration("NHL", [-50.0] * 15, db=db, now=NOW)["new"]
+    hi = cal.update_calibration("NBA", [50.0] * 15, db=db, now=NOW)["new"]
+    assert cal.BLEND_RANGE[0] <= lo < 0.7
+    assert cal.BLEND_RANGE[0] <= hi <= cal.BLEND_RANGE[1]
+    assert hi > cal.blend_from_data(1.0, -50.0, 15)
 
 
 def test_seed_no_collapse_first_update(tmp_path):
-    """Сид 0.7 (20.12) + CLV −0.04 (n=15): 0.7 + 0.1·(−0.04) = 0.696, не 0.3 —
-    гарантия «старт = текущее поведение» не ломается первым шагом."""
+    """Сид 0.7 (20.12) + CLV −0.04 (n=15): доверие n/(n+30) тянет к сиду —
+    первое обновление не схлопывает вес к BLEND_MIN."""
     db = cal.connect(str(tmp_path / "seed2.db"))
     assert cal.get_blend("NHL", db) == 0.7
     rep = cal.update_calibration("NHL", [-0.04] * 15, db=db, now=NOW)
-    assert rep["updated"] and abs(rep["new"] - 0.696) < 1e-9
-    assert abs(cal.get_blend("NHL", db) - 0.696) < 1e-9
+    want = cal.blend_from_data(0.7, -0.04, 15)
+    assert rep["updated"] and abs(rep["new"] - want) < 1e-9
+    assert cal.BLEND_MIN < want < 0.7
+    assert abs(cal.get_blend("NHL", db) - want) < 1e-9
 
 
-def test_blend_grows_to_one_not_above(tmp_path):
-    """Старт 0.6, CLV +0.10: вес растёт к 1.0 и не лезет выше."""
+def test_blend_idempotent_and_grows_to_one_not_above(tmp_path):
+    """Повторные обновления на тех же данных дают тот же вес (нет дрейфа);
+    большой плюс CLV при большом n ведёт к 1.0 и не выше."""
     db = _raw_db(tmp_path)
-    db.execute("INSERT INTO calibration_params (sport, a, b, n, blend) "
-               "VALUES ('NBA', 1.0, 0.0, 0, 0.6)")
-    db.commit()
+    first = cal.update_calibration("NBA", [0.10] * 15, db=db, now=NOW)["new"]
     for _ in range(60):
         rep = cal.update_calibration("NBA", [0.10] * 15, db=db, now=NOW)
-        assert rep["new"] <= 1.0
-    assert cal.get_blend("NBA", db) == 1.0
+        assert rep["new"] == first and rep["new"] <= 1.0
+    big = cal.update_calibration("NBA", [5.0] * 3000, db=db, now=NOW)["new"]
+    assert 0.99 < big <= 1.0
 
 
 def test_env_bounds(tmp_path, monkeypatch):
@@ -80,8 +87,9 @@ def test_env_bounds(tmp_path, monkeypatch):
     try:
         assert cal.BLEND_RANGE == (0.4, 0.8)
         db = _raw_db(tmp_path)
-        assert cal.update_calibration("NHL", [50.0] * 15, db=db, now=NOW)["new"] == 0.8
-        assert cal.update_calibration("NBA", [-50.0] * 15, db=db, now=NOW)["new"] == 0.4
+        hi = cal.update_calibration("NHL", [50.0] * 15, db=db, now=NOW)["new"]
+        lo = cal.update_calibration("NHL", [-50.0] * 15, db=db, now=NOW)["new"]
+        assert 0.4 <= lo < hi <= 0.8
     finally:
         monkeypatch.delenv("FOOTY_BLEND_MAX")
         monkeypatch.delenv("FOOTY_BLEND_MIN")
@@ -178,8 +186,8 @@ def test_settle_updates_blend_from_rolling_clv(tmp_path):
     nhl = next(r for r in out["blend_updates"]
                if r["sport"] == "NHL" and r["market"] is None)
     assert nhl["updated"] and nhl["n"] == 12
-    # свежая база: _ensure сидит NHL 0.7 (20.12) → 0.7 + 0.1·(−0.05) = 0.695
-    assert abs(nhl["new"] - 0.695) < 1e-9
+    # свежая база: _ensure сидит NHL 0.7 (20.12) → детерминированно от данных
+    assert abs(nhl["new"] - cal.blend_from_data(0.7, -0.05, 12)) < 1e-9
     spec = next(r for r in out["blend_updates"]
                 if r["sport"] == "NHL" and r["market"] == "ml")
     assert spec["side"] == "home" and spec["updated"] and spec["n"] == 12
