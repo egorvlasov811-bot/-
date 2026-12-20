@@ -100,7 +100,8 @@ def test_premium_gate_flip(tmp_path):
 
 def test_board_payload_flag(tmp_path):
     db = vbank.connect(str(tmp_path / "b.db"))
-    ko = (NOW + timedelta(hours=2)).isoformat()
+    # зеркало борда фильтрует kickoff > РЕАЛЬНОГО now — якорь только от него
+    ko = (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat()
     _cand(db, ko, 0.81, 1.4)
     # зеркало берёт реальный now: строка формы должна быть не позже него
     _form(db, ("H", "A"), 0.3, datetime.now(timezone.utc) - timedelta(hours=1))

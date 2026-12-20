@@ -204,9 +204,12 @@ def test_premium_used_flag_in_corridor(tmp_path):
 
 def test_premium_corridor_gate_and_board(tmp_path):
     db = vbank.connect(str(tmp_path / "p.db"))
-    ko = (NOW + timedelta(minutes=40)).isoformat()
+    # борд зеркалит kickoff > РЕАЛЬНОГО now, окно премиума T-60…T-10 от него
+    # же — decide и борд в этом тесте живут от реального now, не от якоря NOW
+    rn = datetime.now(timezone.utc)
+    ko = (rn + timedelta(minutes=40)).isoformat()
     _cand(db, ko, 0.85, 1.35)
-    assert vbank.premium_decide(db, NOW) == 0
+    assert vbank.premium_decide(db, rn) == 0
     b = dashboard._premium_board(db, ma.rules(db))
     leg = b["windows"][0]["legs"][0]
     assert leg["price_in_corridor"] is False and leg["premium"] is False
@@ -214,5 +217,5 @@ def test_premium_corridor_gate_and_board(tmp_path):
     _reset(db)
     db.execute("UPDATE vbank_cands SET price=1.50, ev=0.85*1.50-1")
     db.commit()
-    assert vbank.premium_decide(db, NOW) == 1
+    assert vbank.premium_decide(db, rn) == 1
     db.close()

@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import math
+import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
@@ -153,6 +154,19 @@ def outcome(market: str, side: str, point: str, hs: int, as_: int) -> Optional[i
             return None
         team, ou = side.split("_")
         return sgn((hs if team == "home" else as_) - x) * (1 if ou == "over" else -1)
+    if market == "combo":
+        # совместный исход одной строкой: «<home|away>_win_and_<over|under>» +
+        # линия в point; луз любой части = луз, push части при выигрыше другой
+        # = возврат (целая линия), иначе выигрыш только при обеих плюс-частях
+        m = re.fullmatch(r"(home|away)_win_and_(over|under)", side)
+        if not m:
+            return None
+        team, ou = m.groups()
+        win = 1 if (hs > as_) == (team == "home") else -1
+        tot = sgn(hs + as_ - x) * (1 if ou == "over" else -1)
+        if win < 0 or tot < 0:
+            return -1
+        return 1 if tot > 0 else 0
     return None
 
 
