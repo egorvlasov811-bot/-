@@ -117,6 +117,18 @@ def test_side_keys_spreads_ot_and_push_branches(tmp_path):
     db.close()
 
 
+def test_legacy_side_and_point_guards(tmp_path):
+    """real_bets хранит regdc side в нижнем регистре ('x2'), а legacy team-строки
+    несут ou в point ('over') без числовой линии: первое грейдим, второе — None."""
+    from footy import hockey_journal as hj
+    assert hj.outcome("regdc", "x2", "", 1, 3, "REG") == 1
+    assert hj.outcome("regdc", "1x", "", 3, 1, "REG") == 1
+    assert hj.outcome("regdc", "12", "", 2, 2, "REG") == -1
+    assert hj.outcome("team", "home", "over", 3, 1, "REG") is None
+    assert hj.settle("totals", "over", "over", 3, 1) is None
+    assert hj.settle("spreads", "home", "", 3, 1) is None
+
+
 def test_bot_report_still_top2_only(tmp_path):
     db = _db(tmp_path, 3, 1, "REG", (1, 1, 1), (0, 1, 0))
     _pick(db, "ml", "home", "", "валуй", top=1)

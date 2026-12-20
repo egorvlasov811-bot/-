@@ -224,8 +224,12 @@ def evening_settle(db, date: Optional[str] = None,
         # мало ставок, но наблюдения есть по всем советам; ставок не создаёт
         from . import calibration
         for sp in ("nhl", "nba"):
-            for (mk, sd), clvs in sorted(_picks_clv_groups(db, sp).items(),
-                                         key=lambda kv: str(kv[0])):
+            try:   # одна битая группа/спорт не роняет весь settle
+                groups = _picks_clv_groups(db, sp)
+            except Exception as e:
+                logger.error("picks-CLV %s: %s", sp, e)
+                continue
+            for (mk, sd), clvs in sorted(groups.items(), key=lambda kv: str(kv[0])):
                 rep = calibration.update_calibration(sp.upper(), clvs, db=db,
                                                      now=now, market=mk, side=sd)
                 blend_updates.append(rep)
@@ -309,14 +313,22 @@ def _nhl_pick_outcome(p, r, reg) -> Optional[int]:
         hg, ag = reg
         sgn = lambda x: (x > 0) - (x < 0)
         if market == "reg1x2":
-            return 1 if {"home": 1, "draw": 0, "away": -1}[side] == sgn(hg - ag) else -1
+            v = {"home": 1, "draw": 0, "away": -1}.get(side)
+            return None if v is None else (1 if v == sgn(hg - ag) else -1)
         if market == "regdc":
-            return 1 if {"1X": hg >= ag, "X2": ag >= hg, "12": hg != ag}[side] else -1
-        x = float(point)
+            ok = {"1X": hg >= ag, "X2": ag >= hg,
+                  "12": hg != ag}.get((side or "").upper())
+            return None if ok is None else (1 if ok else -1)
+        try:
+            x = float(point)
+        except (TypeError, ValueError):
+            return None
         if market == "regtot":
             return sgn(hg + ag - x) * (1 if side == "over" else -1)
         if market == "regsp":
             return sgn((hg - ag if side == "home" else ag - hg) + x)
+        if "_" not in side:
+            return None
         team, ou = side.split("_")
         return sgn((hg if team == "home" else ag) - x) * (1 if ou == "over" else -1)
     return hj.outcome(market, side, point, r["hg"], r["ag"], r.get("last_period"),

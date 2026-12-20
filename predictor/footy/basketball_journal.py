@@ -139,14 +139,20 @@ def outcome(market: str, side: str, point: str, hs: int, as_: int) -> Optional[i
     sgn = lambda x: (x > 0) - (x < 0)
     if market == "ml":
         return 1 if (hs > as_) == (side == "home") else -1
+    try:
+        x = float(point)
+    except (TypeError, ValueError):
+        return None          # legacy-строки без числовой линии — не грейдим
     if market == "totals":
-        return sgn(hs + as_ - float(point)) * (1 if side == "over" else -1)
+        return sgn(hs + as_ - x) * (1 if side == "over" else -1)
     if market == "spreads":
         diff = hs - as_ if side == "home" else as_ - hs
-        return sgn(diff + float(point))
+        return sgn(diff + x)
     if market == "team":
+        if "_" not in side:
+            return None
         team, ou = side.split("_")
-        return sgn((hs if team == "home" else as_) - float(point)) * (1 if ou == "over" else -1)
+        return sgn((hs if team == "home" else as_) - x) * (1 if ou == "over" else -1)
     return None
 
 

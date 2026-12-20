@@ -221,27 +221,45 @@ def outcome(market: str, side: str, point: str, hg: int, ag: int,
         x = diff + float(point)
         return 1 if x > 0 else 0 if x == 0 else -1
     if market == "ptot":
-        p, ou = side.split("_")
-        if not periods or len(periods) < 3 or periods[int(p) - 1] is None:
+        if "_" not in side:
             return None
-        return sgn(periods[int(p) - 1] - float(point)) * (1 if ou == "over" else -1)
+        p, ou = side.split("_")
+        x = _num(point)
+        if not periods or len(periods) < 3 or periods[int(p) - 1] is None or x is None:
+            return None
+        return sgn(periods[int(p) - 1] - x) * (1 if ou == "over" else -1)
     if market in ("reg1x2", "regdc", "regtot", "regsp", "team"):
         if last_period in ("OT", "SO"):
             hg, ag = (hg - 1, ag) if hg > ag else (hg, ag - 1)
         if market == "reg1x2":
             d = sgn(hg - ag)
-            return 1 if {"home": 1, "draw": 0, "away": -1}[side] == d else -1
+            v = {"home": 1, "draw": 0, "away": -1}.get(side)
+            return None if v is None else (1 if v == d else -1)
         if market == "regdc":
-            ok = {"1X": hg >= ag, "X2": ag >= hg, "12": hg != ag}[side]
-            return 1 if ok else -1
-        x = float(point)
+            # real_bets хранит side в нижнем регистре ('x2'), советы — 'X2'
+            ok = {"1X": hg >= ag, "X2": ag >= hg,
+                  "12": hg != ag}.get((side or "").upper())
+            return None if ok is None else (1 if ok else -1)
+        x = _num(point)
+        if x is None:
+            return None
         if market == "regtot":
             return sgn(hg + ag - x) * (1 if side == "over" else -1)
         if market == "regsp":
             return sgn((hg - ag if side == "home" else ag - hg) + x)
+        if "_" not in side:
+            return None      # legacy team: ou лежал в point, линии нет
         team, ou = side.split("_")
         return sgn((hg if team == "home" else ag) - x) * (1 if ou == "over" else -1)
     return settle(market, side, point, hg, ag)
+
+
+def _num(point) -> Optional[float]:
+    """Числовая линия или None (пусто/мусор вроде 'over' в legacy-строках)."""
+    try:
+        return float(point)
+    except (TypeError, ValueError):
+        return None
 
 
 def settle(market: str, side: str, point: str, hg: int, ag: int) -> Optional[int]:
@@ -250,11 +268,14 @@ def settle(market: str, side: str, point: str, hg: int, ag: int) -> Optional[int
     sgn = lambda x: (x > 0) - (x < 0)
     if market == "ml":
         return 1 if (hg > ag if side == "home" else ag > hg) else -1
+    x = _num(point)
+    if x is None:
+        return None
     if market == "totals":
-        return sgn(hg + ag - float(point)) * (1 if side == "over" else -1)
+        return sgn(hg + ag - x) * (1 if side == "over" else -1)
     if market == "spreads":
         diff = (hg - ag) if side == "home" else (ag - hg)
-        return sgn(diff + float(point))
+        return sgn(diff + x)
     return None
 
 
