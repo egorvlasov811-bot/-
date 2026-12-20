@@ -26,11 +26,20 @@ def test_result_form_windows_and_streak(tmp_path):
         db.execute("INSERT INTO nhl_results (game_id, hg, ag, last_period) "
                    "VALUES (?,?,?,?)", (i, hg, ag, "OT" if i < 2 else "REG"))
     db.commit()
+    # последняя строка формы с NULL-колонками должна освежиться UPDATE-ом
+    db.executescript(team_form.SCHEMA)
+    db.execute("INSERT INTO nhl_team_form (team, taken_at) VALUES ('H', ?)",
+               (NOW.isoformat(),))
+    db.commit()
     f = team_form.result_form(db)["H"]
     assert f["losing_streak"] == 3
     assert f["win_rate_l5"] == pytest.approx(2 / 5)
     assert f["win_rate_l10"] == pytest.approx(3 / 6)
     assert f["ot_rate_l5"] == pytest.approx(2 / 5)
+    row = team_form.latest(db, "H", NOW)
+    assert row["losing_streak"] == 3
+    assert row["win_rate_l5"] == pytest.approx(2 / 5)
+    assert row["win_rate_l10"] == pytest.approx(3 / 6)
     db.close()
 
 

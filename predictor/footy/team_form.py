@@ -154,6 +154,19 @@ def result_form(db: sqlite3.Connection) -> dict:
             "win_rate_l5": sum(w for w, _ in w5) / len(w5) if w5 else None,
             "ot_rate_l5": sum(o for _, o in w5) / len(w5) if w5 else None,
             "losing_streak": streak}
+    # освежаем последнюю строку формы команды между снимками (19.12):
+    # fill пишет эти колонки при снимке, UPDATE закрывает окно между ними
+    try:
+        for team, data in out.items():
+            db.execute(
+                "UPDATE nhl_team_form SET win_rate_l10=?, win_rate_l5=?, "
+                "losing_streak=? WHERE team=? AND taken_at=(SELECT MAX(taken_at) "
+                "FROM nhl_team_form WHERE team=?)",
+                (data["win_rate_l10"], data["win_rate_l5"], data["losing_streak"],
+                 team, team))
+        db.commit()
+    except sqlite3.OperationalError:
+        pass                      # таблицы формы ещё нет — обновлять нечего
     return out
 
 
