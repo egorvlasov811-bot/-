@@ -760,6 +760,30 @@ push при ничьей, мультипликативное снижение wi
 Тесты: `tests/test_ot_correction.py` (формула/порог/потолок, EV и payload
 preliminary, флип гейтов песочницы и премиума, флаг зеркала).
 
+## Форма L10/L5, коридоры цен, усталость и стоп-команды (19.12)
+
+Четыре фичи из сравнения с внешней моделью:
+- **Форма L10/L5**: `nhl_team_form.win_rate_l10/win_rate_l5/ot_rate_l5/losing_streak`
+  из `nhl_results` (дедуп снимков, порядок start DESC); `pdo_l5` — из того же
+  NHL Stats, что и сезонный PDO (в nhl_results нет бросков); `gsax60_l5`
+  остаётся NULL — MoneyPuck отдаёт GSAx только за сезон. Хук — `team_form.fill`
+  в snapshot_all. Payload `form_l10/form_l5`; строка «📊 форма L10/L5: X%/Y%»
+  при различии, бейджи «🔥 горячая форма» (L5 > L10+0.1) / «❄️ холодная»
+  (L5 < L10−0.1). Shadow: EV/prob не меняются.
+- **Динамические коридоры цен**: таблица `price_corridors` (market, side,
+  min_odds, max_odds), сиды: regsp 1.40–1.78, ml 1.25–1.60, team home_over и
+  away_over 1.25–1.65, regtot 1.25–1.50. `vbank.check_price_corridor` —
+  гейт одинаров «Песка» и премиума (зеркало `_premium_board`); рынки без
+  коридора и отсутствие цены — fail-open. Preliminary: `price_in_corridor`,
+  `corridor_min/max` + строка «⚠️ цена вне коридора (…)» (display).
+- **B2B/travel**: `vbank.is_fatigued(b2b, travel)` — B2B и >1000 км, либо
+  >2000 км без B2B; payload `is_fatigued/fatigue_reason`, бейдж «😴 усталость:
+  B2B+travel Nкм». Только предупреждение, не гейт.
+- **Стоп-команды**: `losing_streak` (подряд идущие поражения), `is_stopping_team`
+  при ≥3; бейдж «🛑 стоп-команда (N поражения подряд)». Только предупреждение.
+Команда ноги для form/fatigue/streak: своя сторона для ИТБ/ИТМ, иначе хозяева.
+Тесты: `tests/test_form_corridors_fatigue.py`.
+
 ## Сервер
 
 `./deploy/deploy.sh [ssh-хост]` (деф. `tgpanel-backup`): код в `/opt/footy/app`,

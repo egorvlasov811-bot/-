@@ -23,7 +23,7 @@ import math
 import os
 import sqlite3
 from datetime import date, datetime, timedelta, timezone
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 # shadow: до валидации CLV — центры городов арен NHL (офлайн-константы)
 CITY_COORDS = {
@@ -79,6 +79,8 @@ CREATE TABLE IF NOT EXISTS nhl_team_form (
   b2b_flag INTEGER, travel_km REAL,
   gsax60 REAL, goalie TEXT,
   mp_goalie TEXT, goalie_disagree TEXT, ot_rate REAL,
+  pdo_l5 REAL, gsax60_l5 REAL, ot_rate_l5 REAL,
+  win_rate_l10 REAL, win_rate_l5 REAL, losing_streak INTEGER,
   PRIMARY KEY (team, taken_at)
 );
 """
@@ -92,6 +94,11 @@ def _ensure_columns(db: sqlite3.Connection) -> None:
             db.execute(f"ALTER TABLE nhl_team_form ADD COLUMN {col} TEXT")
     if "ot_rate" not in have:
         db.execute("ALTER TABLE nhl_team_form ADD COLUMN ot_rate REAL")
+    for col, typ in (("pdo_l5", "REAL"), ("gsax60_l5", "REAL"), ("ot_rate_l5", "REAL"),
+                     ("win_rate_l10", "REAL"), ("win_rate_l5", "REAL"),
+                     ("losing_streak", "INTEGER")):
+        if col not in have:
+            db.execute(f"ALTER TABLE nhl_team_form ADD COLUMN {col} {typ}")
 
 
 def ot_rates(db: sqlite3.Connection) -> dict:
@@ -112,6 +119,42 @@ def ot_rates(db: sqlite3.Connection) -> dict:
             if (r["last_period"] or "") in ("OT", "SO"):
                 ot[team] = ot.get(team, 0) + 1
     return {t: ot.get(t, 0) / n for t, n in tot.items() if n}
+
+
+def result_form(db: sqlite3.Connection) -> dict:
+    """Форма по фактическим результатам (nhl_results, дедуп снимков MAX(id),
+    порядок start DESC): win_rate L10/L5, ot_rate L5 и losing_streak (подряд
+    идущие поражения). Только чтение БД, 0 API; shadow — не расчёт EV/prob.
+    PDO/GSAx из nhl_results не считаются: там нет бросков, а MoneyPuck отдаёт
+    GSAx только за сезон (gsax60_l5 остаётся NULL)."""
+    try:
+        rows = db.execute(
+            "SELECT s.home, s.away, r.hg, r.ag, r.last_period FROM nhl_results r "
+            "JOIN (SELECT game_id, MAX(id) mid FROM nhl_snapshots GROUP BY game_id) x "
+            "ON x.game_id = r.game_id JOIN nhl_snapshots s ON s.id = x.mid "
+            "ORDER BY s.start DESC").fetchall()
+    except sqlite3.OperationalError:
+        return {}
+    games: Dict[str, list] = {}
+    for r in rows:
+        for team in (r["home"], r["away"]):
+            gf, ga = (r["hg"], r["ag"]) if team == r["home"] else (r["ag"], r["hg"])
+            games.setdefault(team, []).append(
+                (gf > ga, (r["last_period"] or "") in ("OT", "SO")))
+    out = {}
+    for team, gs in games.items():
+        w10, w5 = gs[:10], gs[:5]
+        streak = 0
+        for won, _ot in gs:
+            if won:
+                break
+            streak += 1
+        out[team] = {
+            "win_rate_l10": sum(w for w, _ in w10) / len(w10) if w10 else None,
+            "win_rate_l5": sum(w for w, _ in w5) / len(w5) if w5 else None,
+            "ot_rate_l5": sum(o for _, o in w5) / len(w5) if w5 else None,
+            "losing_streak": streak}
+    return out
 
 
 def _season_start(d: date) -> date:
@@ -172,6 +215,7 @@ def fill(db: sqlite3.Connection, entries: List[dict],
              now.date())
     games = sorted(nhl.range(d0, d1), key=lambda g: g.start)
     otr = ot_rates(db)   # доля OT/SO за сезон из nhl_results (shadow)
+    rf = result_form(db)   # win-rate L10/L5, ot L5, losing streak (shadow)
     n = 0
     for e in entries:
         prev = (datetime.fromisoformat(e["start"].replace("Z", "+00:00")).date()
@@ -203,15 +247,19 @@ def fill(db: sqlite3.Connection, entries: List[dict],
                     roster = None
                 dis = disagree(goalie, mp_goalie, confirmed=e.get("confirmed", 0),
                                roster=roster)
+            f = rf.get(team) or {}
             db.execute(
                 "INSERT OR REPLACE INTO nhl_team_form (team, taken_at, shots_for, "
                 "shots_against, xg, xga, pdo, last5_shots, last5_pdo, last10_pdo, "
                 "b2b_flag, travel_km, gsax60, goalie, mp_goalie, goalie_disagree, "
-                "ot_rate) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "ot_rate, pdo_l5, gsax60_l5, ot_rate_l5, win_rate_l10, win_rate_l5, "
+                "losing_streak) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (team, now.isoformat(), season["shots_for"], season["shots_against"],
                  None, None, season["pdo"], last5["shots_for"], last5["pdo"],
                  last10["pdo"], b2b, travel, gsax60, goalie, mp_goalie, dis,
-                 otr.get(team)))
+                 otr.get(team), last5["pdo"], None, f.get("ot_rate_l5"),
+                 f.get("win_rate_l10"), f.get("win_rate_l5"),
+                 f.get("losing_streak")))
             n += 1
     db.commit()
     return n

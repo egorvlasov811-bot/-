@@ -286,8 +286,11 @@ def _premium_board(db, rules=()) -> dict:
         gk_ok = r["sport"] != "hockey" or bool(ref.get("conf"))
         gate = ma.gate_for(rules, p)
         period = vbank.is_period_market(ref.get("market", ""), r["bet"], ref.get("key"))
+        cm, cs, _cp = vbank._cand_key(dict(r))
+        in_cor = vbank.check_price_corridor(cm, cs, price, db)
         premium = (has_ru and not period and p >= vbank.PREMIUM_MIN_P and price >= need
-                   and price >= vbank.PREMIUM_MIN_ODDS and gk_ok and not gate)
+                   and price >= vbank.PREMIUM_MIN_ODDS and gk_ok and not gate
+                   and in_cor)
         from .preliminary_picks import parse_home_away
         tt, tside = parse_home_away(r["bet"], r["home"], r["away"])
         m["legs"].append({"bet": r["bet"], "price": price, "prob": p, "grp": r["grp"],
@@ -297,6 +300,9 @@ def _premium_board(db, rules=()) -> dict:
                           "is_period_market": period,
                           "ot_correction_applied": ot_factor < 1.0,
                           "ot_correction_factor": ot_factor,
+                          "price_in_corridor": in_cor,
+                          "corridor_min": vbank.corridor_bounds(cm, cs, db)[0],
+                          "corridor_max": vbank.corridor_bounds(cm, cs, db)[1],
                           "badge": ma.badge_for(rules, p)})
         mm = f"{r['home']}–{r['away']}"
         if period:

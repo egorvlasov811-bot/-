@@ -97,7 +97,68 @@ CREATE TABLE IF NOT EXISTS vbank_joint (
   joint REAL, ts TEXT,
   PRIMARY KEY (day, home, away, bet_a, bet_b)
 );
+CREATE TABLE IF NOT EXISTS price_corridors (
+  market TEXT, side TEXT, min_odds REAL, max_odds REAL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS price_corridors_unique
+  ON price_corridors(market, IFNULL(side,''));
 """
+
+# динамические коридоры цен по типу ставки (19.12, сравнение с внешней моделью)
+SEED_CORRIDORS = [("regsp", None, 1.40, 1.78), ("ml", None, 1.25, 1.60),
+                  ("team", "home_over", 1.25, 1.65),
+                  ("team", "away_over", 1.25, 1.65),
+                  ("regtot", None, 1.25, 1.50)]
+
+
+def _migrate_corridors(db) -> None:
+    have = {(r[0], r[1]) for r in db.execute("SELECT market, side FROM price_corridors")}
+    missing = [r for r in SEED_CORRIDORS if (r[0], r[1]) not in have]
+    if missing:
+        db.executemany("INSERT OR IGNORE INTO price_corridors "
+                       "(market, side, min_odds, max_odds) VALUES (?,?,?,?)", missing)
+        db.commit()
+
+
+def corridor_bounds(market, side, db=None):
+    """(min, max) коридора: точный (market, side), иначе (market, NULL);
+    нет строки → (None, None) — коридор для рынка не задан."""
+    db = db or connect()
+    try:
+        for s in (side, None):
+            r = db.execute("SELECT min_odds, max_odds FROM price_corridors "
+                           "WHERE market=? AND side IS ?", (market, s)).fetchone()
+            if r:
+                return r["min_odds"], r["max_odds"]
+    except sqlite3.OperationalError:
+        pass                      # соединение без схемы vbank — коридора нет
+    return None, None
+
+
+def check_price_corridor(market, side, price, db=None) -> bool:
+    """Цена внутри коридора рынка; коридор не задан или цены нет → True."""
+    lo, hi = corridor_bounds(market, side, db)
+    if lo is None or price is None:
+        return True
+    return lo <= price <= hi
+
+
+def is_fatigued(b2b_flag, travel_km) -> bool:
+    """B2B + перелёт > 1000 км, либо перелёт > 2000 км без B2B (shadow)."""
+    km = travel_km or 0.0
+    return bool((b2b_flag or 0) == 1 and km > 1000) or km > 2000
+
+
+def is_stopping_team(losing_streak) -> bool:
+    """Стоп-команда: ≥3 поражений подряд (shadow-предупреждение, не гейт)."""
+    return (losing_streak or 0) >= 3
+
+
+def _cand_key(c):
+    ref = json.loads(c.get("ref") or "{}")
+    k = ref.get("key") or []
+    return (ref.get("market") or (k[0] if k else ""),
+            k[1] if len(k) > 1 else "", k[2] if len(k) > 2 else "")
 
 
 def enabled() -> bool:
@@ -109,6 +170,7 @@ def connect(path: Optional[str] = None):
     db = picks.connect(path)
     db.executescript(SCHEMA)
     _migrate(db)
+    _migrate_corridors(db)
     return db
 
 
@@ -488,11 +550,7 @@ def _ot_correct(db, c, now, cache) -> float:
     from .value import apply_ot_correction
     if (c.get("sport") or "football") != "hockey":
         return 1.0
-    ref = json.loads(c.get("ref") or "{}")
-    k = ref.get("key") or []
-    market = ref.get("market") or (k[0] if k else "")
-    side = k[1] if len(k) > 1 else ""
-    point = k[2] if len(k) > 2 else ""
+    market, side, point = _cand_key(c)
     rates = []
     for team in (c["home"], c["away"]):
         if team not in cache:
@@ -528,7 +586,8 @@ def decide(db, now: Optional[datetime] = None, sport: Optional[str] = None) -> i
     _apply_ot(db, raw, now)
     raw = [c for c in raw if not _has_bet(db, c["home"], c["away"], c["day"])
            and goalies_ok(c) and (sport is None or (c.get("sport") or "football") == sport)]
-    cands = [c for c in raw if _sand_ok(c)]
+    cands = [c for c in raw if _sand_ok(c)
+             and check_price_corridor(*_cand_key(c)[:2], c["price"], db)]
     best: Dict[tuple, dict] = {}            # лучший кандидат на матч
     for c in cands:
         k = (c["day"], c["home"], c["away"])
@@ -646,6 +705,8 @@ def premium_decide(db, now: Optional[datetime] = None) -> int:
     # OT-коррекция до гейта p ≥ PREMIUM_MIN_P (иначе сниженная нога проскочит)
     _apply_ot(db, rows, now)
     rows = [c for c in rows if (c["padj"] or 0.0) >= PREMIUM_MIN_P]
+    rows = [c for c in rows
+            if check_price_corridor(*_cand_key(c)[:2], c["price"], db)]
     # гейт reliability: бакеты, где модель завышает p (Δ≤−3 п.п., n≥30) и CLV
     # real_bets не подтверждён — ноги не для банка (только отображение в UI)
     from . import model_audit as ma

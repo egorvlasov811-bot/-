@@ -202,6 +202,18 @@ def _features(db, sport: str, s_t: str, snap: dict, now: datetime) -> dict:
 
     gd_h = (fh or {}).get("goalie_disagree")
     gd_a = (fa or {}).get("goalie_disagree")
+    from . import vbank
+
+    def fatigue(f):
+        if not f:
+            return None
+        km = f.get("travel_km")
+        if vbank.is_fatigued(f.get("b2b_flag"), km):
+            return ("B2B+travel %.0fкм" if (f.get("b2b_flag") or 0) == 1
+                    else "travel %.0fкм") % km
+        return None
+
+    fat_h, fat_a = fatigue(fh), fatigue(fa)
     return {
         "injuries": {"home": inj_h, "away": inj_a},
         "injury_gate": {"home": gate_h, "away": gate_a} if (gate_h or gate_a) else None,
@@ -223,6 +235,15 @@ def _features(db, sport: str, s_t: str, snap: dict, now: datetime) -> dict:
                     "away": (fa or {}).get("ot_rate")},
         "shots": pair({"season": "shots_for", "last5": "last5_shots"}),
         "travel": pair({"km": "travel_km"}),
+        # форма L10/L5, усталость и стоп-команды — shadow (19.12): только
+        # отображение, в EV/prob/гейты не входят
+        "win_rate": pair({"l10": "win_rate_l10", "l5": "win_rate_l5"}),
+        "fatigue": {"home": fat_h, "away": fat_a} if (fat_h or fat_a) else None,
+        "losing_streak": {"home": (fh or {}).get("losing_streak"),
+                          "away": (fa or {}).get("losing_streak")},
+        "is_stopping_team": {
+            "home": vbank.is_stopping_team((fh or {}).get("losing_streak")),
+            "away": vbank.is_stopping_team((fa or {}).get("losing_streak"))},
         "referees": None,      # судьи: нет разрешённого источника, отложено
     }
 
@@ -340,6 +361,21 @@ def collect_picks(db, sport: Optional[str] = None, min_prob: float = MIN_PROB,
         p["is_period_market"] = vbank.is_period_market(p["market"], p["label"])
         p.setdefault("ot_correction_applied", False)
         p.setdefault("ot_correction_factor", 1.0)
+        # команда ноги: для ИТБ/ИТМ — своя сторона, иначе хозяева (19.12)
+        ts = p.get("team_side") if p.get("is_team_total") else "home"
+        wr = (p["features"].get("win_rate") or {}).get(ts) or {}
+        p["form_l10"] = wr.get("l10")
+        p["form_l5"] = wr.get("l5")
+        reason = (p["features"].get("fatigue") or {}).get(ts)
+        p["is_fatigued"] = bool(reason)
+        p["fatigue_reason"] = reason
+        streak = (p["features"].get("losing_streak") or {}).get(ts)
+        p["losing_streak"] = streak
+        p["is_stopping_team"] = vbank.is_stopping_team(streak)
+        p["corridor_min"], p["corridor_max"] = vbank.corridor_bounds(
+            p["market"], p["side"], db)
+        p["price_in_corridor"] = vbank.check_price_corridor(
+            p["market"], p["side"], p["price"], db)
     if value_only:
         out = [p for p in out if p["is_value"]]
     out.sort(key=lambda r: -r["ev"])
@@ -536,6 +572,23 @@ def render(picks: List[dict], min_ev: Optional[float] = None) -> str:
         if p.get("ot_correction_applied"):
             lines.append(f"⚠️ OT-коррекция: fair снижен на "
                          f"{(1 - p['ot_correction_factor']) * 100:.0f}%")
+        f10, f5 = p.get("form_l10"), p.get("form_l5")
+        if f10 is not None and f5 is not None and f10 != f5:
+            fl = f"📊 форма L10/L5: {f10 * 100:.0f}%/{f5 * 100:.0f}%"
+            if f5 > f10 + 0.1:
+                fl += " 🔥 горячая форма"
+            elif f5 < f10 - 0.1:
+                fl += " ❄️ холодная форма"
+            lines.append(fl)
+        if p.get("price_in_corridor") is False and p.get("corridor_min") is not None:
+            from . import labels
+            lines.append(f"⚠️ цена вне коридора ({p['corridor_min']:.2f}-"
+                         f"{p['corridor_max']:.2f} для {labels.market_ru(p['market'])})")
+        if p.get("is_fatigued"):
+            lines.append(f"😴 усталость: {p['fatigue_reason']}")
+        if p.get("is_stopping_team"):
+            word = "поражения" if 2 <= p["losing_streak"] <= 4 else "поражений"
+            lines.append(f"🛑 стоп-команда ({p['losing_streak']} {word} подряд)")
         oh, oa = p.get("ot_rate_home"), p.get("ot_rate_away")
         if oh is not None or oa is not None:
             fh_ = f"{oh * 100:.0f}%" if oh is not None else "—"
