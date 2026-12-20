@@ -79,10 +79,10 @@ def _reset(db):
 def test_sandbox_gate_flip(tmp_path):
     db = vbank.connect(str(tmp_path / "s.db"))
     ko = (NOW + timedelta(hours=2)).isoformat()
-    _cand(db, ko, 0.66, 1.6)                 # EV +5.6%, edge 3.5 п.п. — проходит
+    _cand(db, ko, 0.70, 1.6)                 # EV +12%, edge 7.5 п.п. — проходит
     assert vbank.decide(db, NOW) == 1
     _reset(db)
-    _form(db, ("H", "A"), 0.3, NOW)          # 0.627 → EV +0.3% < 5% — не проходит
+    _form(db, ("H", "A"), 0.3, NOW)          # 0.665 → EV +6.4% < 8% (NHL) — нет
     assert vbank.decide(db, NOW) == 0
     db.close()
 

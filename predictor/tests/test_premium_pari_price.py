@@ -95,12 +95,12 @@ def test_market_leg_ev_by_pari_and_best_reference(tmp_path):
 
 def test_ordinary_vbank_best_src_unchanged(tmp_path):
     """Регрессия: ordinary «Песок» (vbank.decide) src='best' по-прежнему берёт
-    (кэф 1.35 ≥ SAND_MIN_ODDS: EV +6.4% ≥ MIN_EV 0.05); источник цены не ru-only."""
+    (кэф 1.45 ≥ пола NHL 1.4: EV +9% ≥ 8% NHL); источник цены не ru-only."""
     db = vbank.connect(str(tmp_path / "o.db"))
-    _cand(db, "H", "A", "ТБ 3.5 (осн. время)", 1.064 / 1.35, 1.35, src="best")
+    _cand(db, "H", "A", "ТБ 3.5 (осн. время)", 1.09 / 1.45, 1.45, src="best")
     assert vbank.decide(db, NOW) >= 1
     c = db.execute("SELECT price FROM coupons WHERE note='single'").fetchone()
-    assert abs(c["price"] - 1.35) < 1e-9
+    assert abs(c["price"] - 1.45) < 1e-9
 
 
 def test_journal_leg_pari_only(tmp_path):

@@ -40,12 +40,23 @@ MAX_SHARE = 0.05             # абсолютный аварийный пото�
 SINGLE_MAX_SHARE = 0.007     # одинар: ¼ Келли, но не больше 0.7% банка (норма 0.5–0.7%)
 MIN_STAKE = 30.0             # 0.3% от стартовых 10 000 = 30 (тройник); меньше не ставим
 MIN_EV = 0.05          # «Песок»: одинар от +5% ожидания (18.12: было 0.03)
+# sport-specific порог (20.12): NHL системно в минусе при марже Пари 8-10% —
+# берём только ноги с EV ≥ 8%; остальные спорты — на текущем MIN_EV
+SPORT_MIN_EV = {"hockey": 0.08, "basketball": MIN_EV, "football": MIN_EV}
+# NHL: фиксированный стейк 1% банка вместо Келли (20.12): Келли перекашивал
+# стейки в фаворитов 1.1-1.3 при отрицательном ROI контура
+USE_FLAT_STAKE_FOR = ["hockey"]
+FLAT_STAKE_PCT = 0.01
 EXPRESS_EV = 0.06
 PRIOR = 15.0                 # сглаживание обучения: столько «ожидаемых» заходов
 P_LO, P_HI = 0.45, 0.90      # запись кандидатов (обучение); ставки — по SAND_*
 SAND_P, SAND_EDGE = 0.60, 0.03    # фильтр «Песка»: шанс ≥60%, edge ≥3 п.п.
                                   # общие тоталы не исключены
 SAND_MIN_ODDS = float(os.environ.get("FOOTY_SAND_MIN_ODDS", "1.3"))
+# sport-specific пол кэфа (20.12): NHL 1.4 — на 1.1-1.3 маржа съедает edge;
+# остальные спорты — текущий SAND_MIN_ODDS
+SPORT_MIN_ODDS = {"hockey": 1.4, "basketball": SAND_MIN_ODDS,
+                  "football": SAND_MIN_ODDS}
 # песочница: кэф >= 1.3, EV >= 5%; премиум: кэф >= 1.25, p >= 80%, EV > 0
 REPORT_DAYS = (0, 3)         # пн, чт
 # футбол в контурах со ставками: только Лига Чемпионов и топ-5 лиг
@@ -540,10 +551,14 @@ def goalies_ok(c: dict) -> bool:
 
 
 def _sand_ok(c: dict) -> bool:
-    """Фильтр «Песка» (институциональная схема): EV ≥ 3%, edge ≥ 3 п.п.,
-    вероятность ≥ 60%. Потолка кэфа нет, общие тоталы не исключены."""
+    """Фильтр «Песка» (институциональная схема): EV ≥ sport-specific порога
+    (NHL 8%, остальные 5%), edge ≥ 3 п.п., вероятность ≥ 60%,
+    кэф ≥ sport-specific пола (NHL 1.4, остальные SAND_MIN_ODDS).
+    Общие тоталы не исключены."""
     p, price = c["padj"] or 0.0, c["price"] or 0.0
-    return p >= SAND_P and price >= SAND_MIN_ODDS and c["ev"] >= MIN_EV \
+    sport = c.get("sport") or "football"
+    return p >= SAND_P and price >= SPORT_MIN_ODDS.get(sport, SAND_MIN_ODDS) \
+        and c["ev"] >= SPORT_MIN_EV.get(sport, MIN_EV) \
         and (p - 1 / price) >= SAND_EDGE
 
 
@@ -602,7 +617,12 @@ def decide(db, now: Optional[datetime] = None, sport: Optional[str] = None) -> i
     rest = []
     for c in sorted(best.values(), key=lambda c: -c["ev"]):
         if c["ev"] >= MIN_EV:
-            s = stake_for(c["padj"], c["price"], free, st["bank"])
+            if (c.get("sport") or "football") in USE_FLAT_STAKE_FOR:
+                s = float(int(st["bank"] * FLAT_STAKE_PCT // 10 * 10))
+                if s < MIN_STAKE or s > free:
+                    s = 0.0
+            else:
+                s = stake_for(c["padj"], c["price"], free, st["bank"])
             if s:
                 _place(db, [c], s, "single")
                 free -= s

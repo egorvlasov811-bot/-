@@ -31,8 +31,8 @@ def test_default_blend_empty_table(tmp_path):
 def test_negative_clv_lowers_blend(tmp_path):
     db = _raw_db(tmp_path)
     rep = cal.update_calibration("NHL", [-0.05] * 15, db=db, now=NOW)
-    assert rep["updated"] and abs(rep["new"] - 0.995) < 1e-9
-    assert abs(cal.get_blend("nhl", db) - 0.995) < 1e-9
+    assert rep["updated"] and abs(rep["new"] - 0.695) < 1e-9   # сид 0.7 (20.12)
+    assert abs(cal.get_blend("nhl", db) - 0.695) < 1e-9
 
 
 def test_positive_clv_raises_blend(tmp_path):
@@ -51,13 +51,13 @@ def test_clamp_extreme_clv(tmp_path):
 
 
 def test_seed_no_collapse_first_update(tmp_path):
-    """Сид 1.0 + CLV −0.04 (n=15): 1.0 + 0.1·(−0.04) = 0.996, не 0.7 —
+    """Сид 0.7 (20.12) + CLV −0.04 (n=15): 0.7 + 0.1·(−0.04) = 0.696, не 0.3 —
     гарантия «старт = текущее поведение» не ломается первым шагом."""
     db = cal.connect(str(tmp_path / "seed2.db"))
-    assert cal.get_blend("NHL", db) == 1.0
+    assert cal.get_blend("NHL", db) == 0.7
     rep = cal.update_calibration("NHL", [-0.04] * 15, db=db, now=NOW)
-    assert rep["updated"] and abs(rep["new"] - 0.996) < 1e-9
-    assert abs(cal.get_blend("NHL", db) - 0.996) < 1e-9
+    assert rep["updated"] and abs(rep["new"] - 0.696) < 1e-9
+    assert abs(cal.get_blend("NHL", db) - 0.696) < 1e-9
 
 
 def test_blend_grows_to_one_not_above(tmp_path):
@@ -97,7 +97,7 @@ def test_small_n_no_update(tmp_path):
 
 def test_seed_preserves_current_weights(tmp_path):
     db = cal.connect(str(tmp_path / "seed.db"))
-    assert cal.get_blend("NHL", db) == 1.0     # blend в NHL сегодня нет
+    assert cal.get_blend("NHL", db) == 0.7     # 20.12: снижен с 1.0 (модель не калибрована)
     assert cal.get_blend("NBA", db) == 1.0
     assert abs(cal.get_blend("football", db) - 0.1) < 1e-9   # MARKET_WEIGHT 0.9
 
@@ -178,8 +178,8 @@ def test_settle_updates_blend_from_rolling_clv(tmp_path):
     nhl = next(r for r in out["blend_updates"]
                if r["sport"] == "NHL" and r["market"] is None)
     assert nhl["updated"] and nhl["n"] == 12
-    # свежая база без сида: 1.0 + 0.1·(−0.05) = 0.995; в проде сид 1.0 → 0.996
-    assert abs(nhl["new"] - 0.995) < 1e-9
+    # свежая база: _ensure сидит NHL 0.7 (20.12) → 0.7 + 0.1·(−0.05) = 0.695
+    assert abs(nhl["new"] - 0.695) < 1e-9
     spec = next(r for r in out["blend_updates"]
                 if r["sport"] == "NHL" and r["market"] == "ml")
     assert spec["side"] == "home" and spec["updated"] and spec["n"] == 12

@@ -21,7 +21,7 @@ def test_connect_no_write_when_seeded(tmp_path):
     holder.execute("INSERT INTO probe VALUES ('hold')")  # без commit
     try:
         db = cal.connect(path)          # не должно упасть/ждать write-lock
-        assert cal.get_blend("NHL", db) == 1.0
+        assert cal.get_blend("NHL", db) == 0.7
         db.close()
     finally:
         holder.rollback()

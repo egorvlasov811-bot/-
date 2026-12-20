@@ -42,7 +42,9 @@ BLEND_WINDOW = 30          # rolling-окно CLV (последние ставк
 # сид текущими эффективными весами модели: NHL/NBA blend сегодня нет (1.0),
 # football — MARKET_WEIGHT 0.9 рынка = 0.1 модели; поведение не меняется
 # до первого CLV-обновления с n≥10 (вес ползёт от сида внутри [0.3, 1.0])
-SEED_BLEND = {"NHL": 1.0, "NBA": 1.0, "KHL": 1.0, "FOOTBALL": 0.1}
+# NHL 0.7 с 20.12 (было 1.0): все счета песочницы NHL в минусе, модель не
+# калибрована — 30% веса рынку; выученные строки (blend_n > 0) не сбрасываются
+SEED_BLEND = {"NHL": 0.7, "NBA": 1.0, "KHL": 1.0, "FOOTBALL": 0.1}
 # специфичные сиды (19.12): winrate real_bets home_over 6/7 vs away_over 2/5;
 # regsp — высокая доля OT, наблюдаем с весом 0.8. side=None = весь рынок.
 SEED_MARKET_BLEND = {("NHL", "team", "home_over"): 1.0,
@@ -135,6 +137,15 @@ def _migrate_blend(db: sqlite3.Connection) -> None:
     if missing:
         db.executemany("INSERT OR IGNORE INTO calibration_params (sport, a, b, n, blend) "
                        "VALUES (?,?,?,0,?)", [(sp, 1.0, 0.0, w) for sp, w in missing])
+        db.commit()
+    # разовое снижение НЕвыученного сида NHL до SEED_BLEND (20.12): строки,
+    # обновлявшиеся evening-settle (blend_n > 0), не трогаем
+    r = db.execute("SELECT blend FROM calibration_params WHERE sport='NHL' AND "
+                   "market IS NULL AND side IS NULL AND (blend_n IS NULL OR blend_n=0) "
+                   "AND blend > ?", (SEED_BLEND["NHL"],)).fetchone()
+    if r:
+        db.execute("UPDATE calibration_params SET blend=? WHERE sport='NHL' AND "
+                   "market IS NULL AND side IS NULL", (SEED_BLEND["NHL"],))
         db.commit()
 
 

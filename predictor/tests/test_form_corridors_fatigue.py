@@ -202,6 +202,73 @@ def test_premium_used_flag_in_corridor(tmp_path):
     db.close()
 
 
+def test_sport_min_ev_thresholds(tmp_path):
+    """NHL: EV 5% не проходит, 9% проходит; basketball/football — порог 5%."""
+    db = vbank.connect(str(tmp_path / "ev.db"))
+    ko = (NOW + timedelta(hours=2)).isoformat()
+    _cand2(db, ko, 0.70, 1.50, "Победа H", ["ml", "home"])   # NHL EV +5%
+    assert vbank.decide(db, NOW) == 0
+    db.execute("UPDATE vbank_cands SET padj=0.7267, prob=0.7267, ev=0.7267*1.5-1")
+    db.commit()                                              # NHL EV +9%
+    assert vbank.decide(db, NOW) == 1
+    _reset(db)
+    db.execute("DELETE FROM vbank_cands")
+    db.execute("INSERT INTO vbank_cands (day, kickoff, competition, home, away, bet, "
+               "grp, sport, prob, padj, price, book, ev, ref, ts, src) "
+               "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+               (ko[:10], ko, "NBA", "H2", "A2", "Победа H2", "ml", "basketball",
+                0.70, 0.70, 1.50, "pari", 0.05, "{}", NOW.isoformat(), "ru"))
+    db.commit()
+    assert vbank.decide(db, NOW) == 1                        # NBA EV +5% проходит
+    _reset(db)
+    db.execute("UPDATE vbank_cands SET padj=0.69, prob=0.69, ev=0.69*1.5-1")
+    db.commit()                                              # EV +3.5% < 5%
+    assert vbank.decide(db, NOW) == 0
+    db.close()
+
+
+def test_sport_min_odds_thresholds(tmp_path):
+    """NHL: кэф 1.3 не проходит (пол 1.4), 1.45 — проходит; NBA — пол 1.3."""
+    db = vbank.connect(str(tmp_path / "od.db"))
+    ko = (NOW + timedelta(hours=2)).isoformat()
+    _cand2(db, ko, 0.8308, 1.30, "Победа H", ["ml", "home"])   # EV +8%, кэф мал
+    assert vbank.decide(db, NOW) == 0
+    db.execute("UPDATE vbank_cands SET price=1.45, padj=0.75, prob=0.75, "
+               "ev=0.75*1.45-1")
+    db.commit()                                               # EV +8.75%, кэф 1.45
+    assert vbank.decide(db, NOW) == 1
+    _reset(db)
+    db.execute("DELETE FROM vbank_cands")
+    db.execute("INSERT INTO vbank_cands (day, kickoff, competition, home, away, bet, "
+               "grp, sport, prob, padj, price, book, ev, ref, ts, src) "
+               "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+               (ko[:10], ko, "NBA", "H3", "A3", "Победа H3", "ml", "basketball",
+                1.05 / 1.35, 1.05 / 1.35, 1.35, "pari", 0.05, "{}",
+                NOW.isoformat(), "ru"))
+    db.commit()
+    assert vbank.decide(db, NOW) == 1     # NBA кэф 1.35 ≥ 1.3, EV +5% ≥ 5%
+    db.close()
+
+
+def test_flat_stake_nhl_kelly_nba(tmp_path):
+    """NHL: фиксированный 1% банка (100₽ при 10 000); NBA — Келли с потолком."""
+    db = vbank.connect(str(tmp_path / "fl.db"))
+    ko = (NOW + timedelta(hours=2)).isoformat()
+    _cand2(db, ko, 0.72, 1.50, "Победа H", ["ml", "home"])   # NHL EV +8%
+    assert vbank.decide(db, NOW) == 1
+    db.execute("INSERT INTO vbank_cands (day, kickoff, competition, home, away, bet, "
+               "grp, sport, prob, padj, price, book, ev, ref, ts, src) "
+               "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+               (ko[:10], ko, "NBA", "H2", "A2", "Победа H2", "ml", "basketball",
+                0.70, 0.70, 1.50, "pari", 0.05, "{}", NOW.isoformat(), "ru"))
+    db.commit()
+    assert vbank.decide(db, NOW) == 1
+    stakes = [r["stake"] for r in db.execute(
+        "SELECT stake FROM coupons WHERE source='bank' ORDER BY id")]
+    assert stakes == [100.0, 70.0]   # NHL флэт 1%, NBA Келли (потолок 0.7%)
+    db.close()
+
+
 def test_premium_corridor_gate_and_board(tmp_path):
     db = vbank.connect(str(tmp_path / "p.db"))
     ko = (NOW + timedelta(minutes=40)).isoformat()

@@ -93,15 +93,16 @@ def test_configurable_threshold(tmp_path, monkeypatch):
 
 
 def test_sandbox_micro_odds_gated(tmp_path):
-    """С 19.12: песочница не берёт кэф < SAND_MIN_ODDS (1.3) даже при EV ≥ 5%:
-    p=0.95 @1.12 (EV +6.4%) отклонён; @1.35 с тем же EV — проходит."""
+    """С 19.12/20.12: песочница не берёт кэф ниже sport-specific пола
+    (NHL 1.4, остальные 1.3) даже при EV ≥ порога: p=0.95 @1.12 отклонён;
+    @1.50 с EV +8% (NHL) — проходит; padj < 0.80, чтобы не задеть премиум."""
     db = vbank.connect(str(tmp_path / "p.db"))
     _cand(db, "H", "A", "ТБ 3.5 (осн. время)", 0.95, 1.12)
     assert vbank.decide(db, NOW) == 0
-    _cand(db, "H2", "A2", "ТБ 3.5 (осн. время)", 1.064 / 1.35, 1.35)
+    _cand(db, "H2", "A2", "ТБ 3.5 (осн. время)", 1.08 / 1.5, 1.5)
     assert vbank.decide(db, NOW) == 1
     c = db.execute("SELECT note, price FROM coupons WHERE note='single'").fetchone()
-    assert c is not None and abs(c["price"] - 1.35) < 1e-9
+    assert c is not None and abs(c["price"] - 1.5) < 1e-9
 
 
 def test_preliminary_micro_odds_unchanged(tmp_path):

@@ -26,27 +26,39 @@ def test_migration_from_sport_pk(tmp_path):
     db = sqlite3.connect(path)
     db.executescript(_OLD_SCHEMA)
     db.execute("INSERT INTO calibration_params (sport, a, b, n, blend) "
-               "VALUES ('NHL', 1.0, 0.0, 0, 0.9)")
+               "VALUES ('NHL', 1.0, 0.0, 0, 0.6)")
     db.commit()
     db.close()
     db = cal.connect(path)
-    assert cal.get_blend("NHL", db) == 0.9          # старая строка = fallback
+    assert cal.get_blend("NHL", db) == 0.6          # старая строка ниже сида = fallback
     assert cal.get_blend("NHL", db, "team", "home_over") == 1.0
     assert cal.get_blend("NHL", db, "team", "away_over") == 0.7
     assert cal.get_blend("NHL", db, "regsp", "home") == 0.8
     assert cal.get_blend("NHL", db, "regsp", "away") == 0.8
     assert cal.get_blend("NBA", db, "team", "home_over") == 1.0
-    assert cal.get_blend("NHL", db, "unknown_market", "unknown_side") == 0.9
+    assert cal.get_blend("NHL", db, "unknown_market", "unknown_side") == 0.6
     assert cal.get_blend("unknown_sport", db) == 1.0
+    db.close()
+
+
+def test_unlearned_nhl_seed_lowered_to_07(tmp_path):
+    """Невыученная строка NHL 1.0 снижается до 0.7; выученная (blend_n>0) — нет."""
+    db = cal.connect(str(tmp_path / "low.db"))
+    assert cal.get_blend("NHL", db) == 0.7
+    db.execute("UPDATE calibration_params SET blend=1.0, blend_n=12 WHERE sport='NHL' "
+               "AND market IS NULL AND side IS NULL")
+    db.commit()
+    cal.connect(str(tmp_path / "low.db"))
+    assert cal.get_blend("NHL", db) == 1.0          # выученную не сбрасываем
     db.close()
 
 
 def test_lookup_chain_fresh_seeds(tmp_path):
     db = cal.connect(str(tmp_path / "s.db"))
     assert cal.get_blend("NHL", db, "team", "home_over") == 1.0
-    assert cal.get_blend("NHL", db, "unknown_market", "unknown_side") == 1.0
+    assert cal.get_blend("NHL", db, "unknown_market", "unknown_side") == 0.7
     assert cal.get_blend("unknown_sport", db, None, None) == 1.0
-    assert cal.get_blend("NHL", db) == 1.0          # старые вызовы через fallback
+    assert cal.get_blend("NHL", db) == 0.7          # старые вызовы через fallback
     db.close()
 
 
@@ -57,7 +69,7 @@ def test_update_specific_market_and_sport_levels(tmp_path):
     assert rep["updated"] and abs(rep["new"] - 0.69) < 1e-9   # 0.7 + 0.1·(−0.1)
     assert cal.get_blend("NHL", db, "team", "away_over") == pytest.approx(0.69)
     assert cal.get_blend("NHL", db, "team", "home_over") == 1.0
-    assert cal.get_blend("NHL", db) == 1.0          # sport-level не тронут
+    assert cal.get_blend("NHL", db) == 0.7          # sport-level не тронут
     rep = cal.update_calibration("NHL", [-0.1] * 15, db=db, now=NOW, market="regsp")
     assert rep["updated"] and abs(rep["new"] - 0.79) < 1e-9   # 0.8 + 0.1·(−0.1)
     assert cal.get_blend("NHL", db, "regsp", "home") == pytest.approx(0.79)
@@ -86,7 +98,7 @@ def test_blend_hockey_per_leg_weights(tmp_path, monkeypatch):
         SimpleNamespace(model=0.7, prob=0.5, key=("team", "away_over", "2.5")),
     ])
     cal.blend_hockey(v)
-    assert v.bets[0].model == 0.8                              # w=1.0 — no-op
+    assert abs(v.bets[0].model - (0.7 * 0.8 + 0.3 * 0.6)) < 1e-9   # sport-level 0.7
     assert abs(v.bets[1].model - (0.8 * 0.7 + 0.2 * 0.5)) < 1e-9
     assert abs(v.bets[2].model - (0.7 * 0.7 + 0.3 * 0.5)) < 1e-9
     assert v.bets[1].prob == 0.5 and v.bets[2].prob == 0.5     # Shin не тронут
