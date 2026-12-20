@@ -476,8 +476,12 @@ def _place(db, legs: List[dict], stake: float, kind: str) -> int:
                        home=l["home"], away=l["away"],
                        kickoff=l["kickoff"], competition=l["competition"], bet=l["bet"],
                        prob=l["padj"], price=l["price"], book=l["book"], status=kind.upper())
-        db.execute("UPDATE vbank_cands SET used=1 WHERE day=? AND home=? AND away=?",
-                   (l["day"], l["home"], l["away"]))
+        # used=1 только поставленной ноге и только внутри коридора (19.12):
+        # раньше помечался весь матч, и ноги вне коридора утекали через комбо
+        if check_price_corridor(*_cand_key(l)[:2], l["price"], db):
+            db.execute("UPDATE vbank_cands SET used=1 WHERE day=? AND home=? "
+                       "AND away=? AND bet=?",
+                       (l["day"], l["home"], l["away"], l["bet"]))
     db.commit()
     return cid
 
@@ -614,6 +618,8 @@ def decide(db, now: Optional[datetime] = None, sport: Optional[str] = None) -> i
     for c in raw:
         if (c["ev"] or 0) <= 0 or _has_bet(db, c["home"], c["away"], c["day"]):
             continue
+        if not check_price_corridor(*_cand_key(c)[:2], c["price"], db):
+            continue                      # комбо тоже не берёт ноги вне коридора
         k = (c["day"], c["home"], c["away"], c["bet"])
         if k not in uniq or c["ev"] > uniq[k]["ev"]:
             uniq[k] = c

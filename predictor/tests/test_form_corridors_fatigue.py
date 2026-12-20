@@ -148,6 +148,60 @@ def test_sandbox_corridor_gate(tmp_path):
     db.close()
 
 
+def _cand2(db, ko, padj, price, bet, key):
+    ref = json.dumps({"k": "us", "conf": True, "key": key})
+    db.execute("INSERT INTO vbank_cands (day, kickoff, competition, home, away, bet, "
+               "grp, sport, prob, padj, price, book, ev, ref, ts, src) "
+               "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+               (ko[:10], ko, "NHL", "H", "A", bet, "goals",
+                "hockey", padj, padj, price, "pari", padj * price - 1, ref,
+                NOW.isoformat(), "ru"))
+    db.commit()
+
+
+def test_used_flag_respects_corridor(tmp_path):
+    db = vbank.connect(str(tmp_path / "u.db"))
+    ko = (NOW + timedelta(hours=2)).isoformat()
+    _cand2(db, ko, 0.80, 1.20, "Фора H 0 (осн. время)", ["regsp", "home", "0"])
+    assert vbank.decide(db, NOW) == 0
+    assert db.execute("SELECT used FROM vbank_cands").fetchone()[0] == 0
+    db.execute("UPDATE vbank_cands SET price=1.50, ev=0.80*1.50-1")
+    db.commit()
+    assert vbank.decide(db, NOW) == 1
+    assert db.execute("SELECT used FROM vbank_cands").fetchone()[0] == 1
+    db.close()
+
+
+def test_sgp_leak_closed_and_used_per_leg(tmp_path):
+    """Нога вне коридора не попадает в same-game комбо и не получает used=1;
+    used=1 ставится только поставленной ноге, а не всему матчу."""
+    db = vbank.connect(str(tmp_path / "sgp.db"))
+    ko = (NOW + timedelta(hours=2)).isoformat()
+    day = ko[:10]
+    _cand2(db, ko, 0.68, 1.50, "Фора H 0 (осн. время)", ["regsp", "home", "0"])
+    _cand2(db, ko, 0.95, 1.20, "Фора A +1.5 (осн. время)", ["regsp", "away", "1.5"])
+    db.execute("INSERT INTO vbank_joint (day, home, away, bet_a, bet_b, joint, ts) "
+               "VALUES (?,?,?,?,?,?,?)",
+               (day, "H", "A", "Фора A +1.5 (осн. время)", "Фора H 0 (осн. время)",
+                0.7, NOW.isoformat()))
+    db.commit()
+    assert vbank.decide(db, NOW) == 0          # EV одинара 2% < 5%, комбо закрыто
+    assert db.execute("SELECT COUNT(*) FROM coupons WHERE note='sgp'").fetchone()[0] == 0
+    used = {r["bet"]: r["used"] for r in db.execute("SELECT bet, used FROM vbank_cands")}
+    assert used["Фора A +1.5 (осн. время)"] == 0   # вне коридора — не помечена
+    assert used["Фора H 0 (осн. время)"] == 0      # не поставлена — не помечена
+    db.close()
+
+
+def test_premium_used_flag_in_corridor(tmp_path):
+    db = vbank.connect(str(tmp_path / "pu.db"))
+    ko = (NOW + timedelta(minutes=40)).isoformat()
+    _cand(db, ko, 0.85, 1.50)
+    assert vbank.premium_decide(db, NOW) == 1
+    assert db.execute("SELECT used FROM vbank_cands").fetchone()[0] == 1
+    db.close()
+
+
 def test_premium_corridor_gate_and_board(tmp_path):
     db = vbank.connect(str(tmp_path / "p.db"))
     ko = (NOW + timedelta(minutes=40)).isoformat()
