@@ -345,4 +345,9 @@ def snapshot_all(service, db: sqlite3.Connection, hours: float = 30.0,
             team_form.fill_nba_team_form(db, entries, now=now)
         except Exception as e:
             print(f"nba_team_form: {type(e).__name__}: {e}")
+        try:   # us-БК: только фикс-снимок 21:00 МСК (+3 кредита), справка best_price
+            from . import us_odds
+            us_odds.collect(db, now=now)
+        except Exception as e:
+            print(f"us_odds: {type(e).__name__}: {e}")
     return n

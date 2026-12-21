@@ -216,12 +216,14 @@ def _migrate(db) -> None:
         db.executescript(SCHEMA)
         ncols = {r[1] for r in db.execute("PRAGMA table_info(vbank_cands)")}
         for c, t in (("sport", "TEXT DEFAULT 'football'"), ("ref", "TEXT"), ("ts", "TEXT"),
-                     ("alerted", "REAL"), ("q0", "REAL"), ("qbook", "TEXT")):
+                     ("alerted", "REAL"), ("q0", "REAL"), ("qbook", "TEXT"),
+                     ("best_price", "TEXT")):
             if c not in ncols:
                 db.execute(f"ALTER TABLE vbank_cands ADD COLUMN {c} {t}")
         ocols = {r[1] for r in db.execute("PRAGMA table_info(vbank_cands_old)")}
         for c, t in (("sport", "TEXT DEFAULT 'football'"), ("ref", "TEXT"), ("ts", "TEXT"),
-                     ("alerted", "REAL"), ("q0", "REAL"), ("qbook", "TEXT")):
+                     ("alerted", "REAL"), ("q0", "REAL"), ("qbook", "TEXT"),
+                     ("best_price", "TEXT")):
             if c not in ocols:
                 db.execute(f"ALTER TABLE vbank_cands_old ADD COLUMN {c} {t}")
         db.execute("INSERT OR IGNORE INTO vbank_cands (day, kickoff, competition, home, "
@@ -233,7 +235,8 @@ def _migrate(db) -> None:
         db.commit()
         cols = {r[1] for r in db.execute("PRAGMA table_info(vbank_cands)")}
     for c, t in (("sport", "TEXT DEFAULT 'football'"), ("ref", "TEXT"), ("ts", "TEXT"),
-                 ("alerted", "REAL"), ("q0", "REAL"), ("qbook", "TEXT")):
+                 ("alerted", "REAL"), ("q0", "REAL"), ("qbook", "TEXT"),
+                 ("best_price", "TEXT")):
         if c not in cols:   # ref — как найти этот исход в линии конторы (для watch)
             db.execute(f"ALTER TABLE vbank_cands ADD COLUMN {c} {t}")
     db.commit()
@@ -406,6 +409,15 @@ def record_us(sport: str, v, db=None) -> int:
         _upsert_cand(db, (g.start[:10], g.start, sport.upper(), g.home, g.away, b.label,
                           grp, sport, b.prob, pa, price, b.ru_book, pa * price - 1,
                           json.dumps(refd), picks._now(), q0, qb), "ru")
+        if b.key:   # справочная us-цена из сохранённых строк; в EV/гейты не входит
+            from . import us_odds
+            ub = us_odds.best_for_leg(db, sport, g.home, g.away, b.key[0],
+                                      b.key[1] if len(b.key) > 1 else None,
+                                      b.key[2] if len(b.key) > 2 else None)
+            if ub:
+                db.execute("UPDATE vbank_cands SET best_price=? WHERE day=? AND "
+                           "home=? AND away=? AND bet=? AND src='ru'",
+                           (json.dumps(ub), g.start[:10], g.home, g.away, b.label))
         if sport == "hockey" and b.key:
             leg_keys.append((b.label, tuple(b.key)))
         # (a) кандидат по лучшей цене контор: объём обучения банка, когда Пари

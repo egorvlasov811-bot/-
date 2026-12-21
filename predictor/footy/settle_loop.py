@@ -675,7 +675,9 @@ def match_facts(db, matches) -> List[dict]:
                     own.append("⚠️ B2B")
                 if (tf.get("travel_km") or 0) > 1000:
                     own.append(f"✈️ travel {tf['travel_km']:.0f}км")
-                if tf.get("goalie") and tf.get("mp_goalie") \
+                if tf.get("goalie_status") == "confirmed" and tf.get("goalie"):
+                    own.append(f"Вратарь: {tf['goalie']} (CONFIRMED)")
+                elif tf.get("goalie") and tf.get("mp_goalie") \
                         and tf["goalie"] != tf["mp_goalie"]:
                     own.append(f"⚠️ вратарь: {tf['goalie']} (MP: {tf['mp_goalie']})")
                 if (tf.get("losing_streak") or 0) >= 3:
@@ -845,7 +847,19 @@ def morning_report(db, date: Optional[str] = None,
             clvs.append(t["clv"])
         t.update(_analysis(t))
     from . import preliminary_picks as pp0, team_form as tf0, vbank as vb0
+    from . import us_odds as us0
     seasons: Dict[str, dict] = {}
+    pmeta: Dict[tuple, dict] = {}
+    try:   # рынок/исход совета — из nhl/nba_picks дня (в journal только label)
+        for table, snap in (("nhl_picks", "nhl_snapshots"),
+                            ("nba_picks", "nba_snapshots")):
+            for r in db.execute(
+                    f"SELECT s.home, s.away, p.label, p.market, p.side, p.point "
+                    f"FROM {table} p JOIN {snap} s ON s.id=p.snapshot_id "
+                    f"WHERE substr(s.start,1,10)=?", (day,)):
+                pmeta[(r["home"], r["away"], r["label"])] = dict(r)
+    except sqlite3.Error:
+        pass
 
     def _leg_trend(sport, home, away, team_side, period):
         if not period:
@@ -864,6 +878,10 @@ def morning_report(db, date: Optional[str] = None,
         side = pp0.parse_home_away(t["bet"], t["home"], t["away"])[1]
         t["form_trend"] = _leg_trend(t["sport"], t["home"], t["away"], side, period)
         t["price_role"] = vb0.get_price_role(t.get("price"), t.get("ev"))
+        pm = pmeta.get((t["home"], t["away"], t["bet"])) or {}
+        t["us_best"] = us0.best_for_leg(db, t["sport"], t["home"], t["away"],
+                                        pm.get("market"), pm.get("side"),
+                                        pm.get("point"))
     won = [t for t in tips if t["result"] == 1]
     lost = [t for t in tips if t["result"] == 0]
     void = [t for t in tips if t["result"] == 0.5]
@@ -893,6 +911,9 @@ def morning_report(db, date: Optional[str] = None,
             if len(parts) == 2:
                 real[-1]["form_trend"] = _leg_trend(
                     r["sport"], parts[0], parts[1], side, period)
+                real[-1]["us_best"] = us0.best_for_leg(
+                    db, r["sport"], parts[0], parts[1],
+                    r["market"], r["side"], r["point"])
     except Exception:
         pass
     shadow = None
@@ -984,8 +1005,10 @@ def render_report(rep: dict) -> str:
         trend = (f" · сезон/L10/L5: {t['form_trend']}"
                  if t.get("form_trend") else "")
         role = f" {t['price_role']}" if t.get("price_role") else ""
+        us = (f" · 🌍 @{t['us_best']['price']:.2f} ({t['us_best']['bookmaker']}) "
+              f"vs @{t['price']:.2f} (Пари)" if t.get("us_best") else "")
         return (f"• [{t['source']}] {_esc(t['home'])} — {_esc(t['away'])}: "
-                f"{_esc(t['bet'])} @{t['price']:.2f}{role}\n"
+                f"{_esc(t['bet'])} @{t['price']:.2f}{role}{us}\n"
                 f"  модель {pct(a['prob'])} против {market_s}{trend} · {ev_s} — {why}")
 
     if rep["top_missed"]:
@@ -1005,8 +1028,10 @@ def render_report(rep: dict) -> str:
             trend = (f" · сезон/L10/L5: {r['form_trend']}"
                      if r.get("form_trend") else "")
             role = f" {r['price_role']}" if r.get("price_role") else ""
+            us = (f" · 🌍 @{r['us_best']['price']:.2f} ({r['us_best']['bookmaker']}) "
+                  f"vs @{r['odds']:.2f} (Пари)" if r.get("us_best") else "")
             lines.append(f"{mark} {_esc(r['match'])}: {r['market']} {r['side']} "
-                         f"{r['point'] or ''}{trend} @{r['odds']:.2f}{role}{pnl}{clv}")
+                         f"{r['point'] or ''}{trend} @{r['odds']:.2f}{role}{us}{pnl}{clv}")
     if rep.get("shadow") is not None:
         from . import real_bets as rb
         lines += ["", rb.render_shadow(rep["shadow"])]

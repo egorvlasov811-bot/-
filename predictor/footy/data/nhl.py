@@ -131,6 +131,29 @@ def _get(url: str) -> dict:
     return r.json()
 
 
+def fetch_nhl_goalie_status(game_id: int,
+                            get: Optional[Callable[[str], dict]] = None) -> dict:
+    """Стартовые вратари из официального boxscore (бесплатно, без ключа).
+    statsapi.web.nhl.com мёртв — рабочий хост api-web.nhle.com; стартер —
+    playerByGameStats.{homeTeam,awayTeam}.goalies[] с starter=true (имя
+    сокращённое, «C. Hellebuyck»). До публикации составов boxscore пуст →
+    'projected'; ошибка запроса → 'unknown', не бросает."""
+    out = {"home_goalie": None, "home_status": "unknown",
+           "away_goalie": None, "away_status": "unknown"}
+    try:
+        js = (get or _get)(f"{BASE}/gamecenter/{game_id}/boxscore")
+    except Exception:
+        return out
+    pbs = js.get("playerByGameStats") or {}
+    for side, key in (("home", "homeTeam"), ("away", "awayTeam")):
+        goalies = (pbs.get(key) or {}).get("goalies") or []
+        starter = next((g for g in goalies if g.get("starter")), None)
+        name = ((starter or {}).get("name") or {}).get("default")
+        out[f"{side}_goalie"] = name
+        out[f"{side}_status"] = "confirmed" if name else "projected"
+    return out
+
+
 class NhlData:
     def __init__(self, directory: str = history.DEFAULT_DIR,
                  get: Callable[[str], dict] = _get, pause: float = 0.25,

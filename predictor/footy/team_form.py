@@ -81,6 +81,7 @@ CREATE TABLE IF NOT EXISTS nhl_team_form (
   mp_goalie TEXT, goalie_disagree TEXT, ot_rate REAL,
   pdo_l5 REAL, gsax60_l5 REAL, ot_rate_l5 REAL,
   win_rate_l10 REAL, win_rate_l5 REAL, losing_streak INTEGER,
+  goalie_status TEXT DEFAULT 'unknown',
   PRIMARY KEY (team, taken_at)
 );
 """
@@ -99,6 +100,9 @@ def _ensure_columns(db: sqlite3.Connection) -> None:
                      ("losing_streak", "INTEGER")):
         if col not in have:
             db.execute(f"ALTER TABLE nhl_team_form ADD COLUMN {col} {typ}")
+    if "goalie_status" not in have:
+        db.execute("ALTER TABLE nhl_team_form ADD COLUMN goalie_status TEXT "
+                   "DEFAULT 'unknown'")
 
 
 def ot_rates(db: sqlite3.Connection) -> dict:
@@ -266,13 +270,69 @@ def fill(db: sqlite3.Connection, entries: List[dict],
                 "shots_against, xg, xga, pdo, last5_shots, last5_pdo, last10_pdo, "
                 "b2b_flag, travel_km, gsax60, goalie, mp_goalie, goalie_disagree, "
                 "ot_rate, pdo_l5, gsax60_l5, ot_rate_l5, win_rate_l10, win_rate_l5, "
-                "losing_streak) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "losing_streak, goalie_status) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (team, now.isoformat(), season["shots_for"], season["shots_against"],
                  None, None, season["pdo"], last5["shots_for"], last5["pdo"],
                  last10["pdo"], b2b, travel, gsax60, goalie, mp_goalie, dis,
                  otr.get(team), last5["pdo"], None, f.get("ot_rate_l5"),
                  f.get("win_rate_l10"), f.get("win_rate_l5"),
-                 f.get("losing_streak")))
+                 f.get("losing_streak"),
+                 "confirmed" if e.get("confirmed") else "projected"))
+            n += 1
+    db.commit()
+    return n
+
+
+GOALIE_WINDOW_H = 2.0
+
+
+def update_goalie_status(db: sqlite3.Connection, entries: List[dict],
+                         now: Optional[datetime] = None, fetch=None) -> int:
+    """Официальный NHL boxscore за GOALIE_WINDOW_H часа до старта: стартер
+    (starter=true) → goalie_status='confirmed' в последней строке команды;
+    boxscore пуст → 'projected', запрос упал → 'unknown'. Вне окна запросов
+    нет. Если официальный стартер отличается от DF-прогноза (фамилия), его
+    имя замещает goalie — официальный состав авторитетнее прогноза сайта.
+    Только отображение: EV/prob не меняются. Возвращает число строк."""
+    from .data.nhl import fetch_nhl_goalie_status
+    now = now or datetime.now(timezone.utc)
+    db.executescript(SCHEMA)
+    _ensure_columns(db)
+    fetch = fetch or fetch_nhl_goalie_status
+    cache: Dict[int, dict] = {}
+    n = 0
+    for e in entries:
+        st = datetime.fromisoformat(e["start"].replace("Z", "+00:00"))
+        if not st - timedelta(hours=GOALIE_WINDOW_H) <= now < st:
+            continue
+        gid = e.get("game_id")
+        if gid is None:
+            continue
+        if gid not in cache:
+            try:
+                cache[gid] = fetch(gid)
+            except Exception:
+                cache[gid] = {"home_goalie": None, "home_status": "unknown",
+                              "away_goalie": None, "away_status": "unknown"}
+        js = cache[gid]
+        for side in ("home", "away"):
+            team = e[side]
+            row = db.execute("SELECT goalie FROM nhl_team_form WHERE team=? "
+                             "ORDER BY taken_at DESC LIMIT 1", (team,)).fetchone()
+            if row is None:
+                continue
+            status = js.get(f"{side}_status") or "unknown"
+            name = js.get(f"{side}_goalie")
+            goalie = row["goalie"]
+            if status == "confirmed" and name:
+                cur = (goalie or "").split()
+                if not cur or cur[-1].lower() != name.split()[-1].lower():
+                    goalie = name
+            db.execute("UPDATE nhl_team_form SET goalie_status=?, goalie=? "
+                       "WHERE team=? AND taken_at=(SELECT MAX(taken_at) "
+                       "FROM nhl_team_form WHERE team=?)",
+                       (status, goalie, team, team))
             n += 1
     db.commit()
     return n
