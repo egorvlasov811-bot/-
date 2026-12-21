@@ -523,8 +523,10 @@ function renderDailyReport(rep) {
   const el = document.getElementById("daily-report");
   if (!rep || rep.error) { el.innerHTML = err(rep) || "<span class='muted'>нет данных</span>"; return; }
   const s = rep.summary || {};
+  const anti = (rep.antilist || []).map(a => `<div class="open-bet" style="cursor:default"><span>🛑 <b>${a.rule}</b> — ${a.stat} — <span class="badge shadow" style="cursor:default">${a.verdict}</span></span></div>`).join("");
+  const antiHead = anti ? `<div class="muted" style="margin:8px 0 4px">🛑 антилист лайва (справочно, не гейт)</div>` + anti : "";
   if (!s.n && !(rep.real || []).length) {
-    el.innerHTML = "<span class='muted'>за " + rep.date + " советов не было</span>"; return;
+    el.innerHTML = "<span class='muted'>за " + rep.date + " советов не было</span>" + antiHead; return;
   }
   const leg = (t, why) => {
     const ev = t.ev != null ? `EV ${(t.ev*100).toFixed(1)}%` : "EV —";
@@ -547,7 +549,7 @@ function renderDailyReport(rep) {
       rep.top_won.map(t => leg(t, "цена конторы отстала от оценки модели")).join("") : "") +
     ((rep.real || []).length ? `<div class="muted" style="margin:8px 0 4px">💰 реальные ставки</div>` +
       rep.real.map(r => `<div class="open-bet"><span>${r.actual_result === "won" ? "✅" : r.actual_result === "lost" ? "❌" : "↩️"}
-        <b>${r.match}</b> · ${r.market} ${r.side} ${r.point || ""} @${num(r.odds)}</span>
+        <b>${r.match}</b> · ${r.market} ${r.side} ${r.point || ""} @${num(r.odds)}${r.price_role ? " " + r.price_role : ""}</span>
         <span class="price ${cls(r.pnl)}">${r.pnl != null ? (r.pnl >= 0 ? "+" : "") + (r.pnl*100).toFixed(2) + "% банка" : ""}
         ${r.clv != null ? `<span class="muted">· CLV ${(r.clv*100).toFixed(2)}%</span>` : ""}</span></div>`).join("") : "") +
     ((rep.lag || []).length ? `<div class="muted" style="margin:8px 0 4px">⚡ lag-сигналы (Pinnacle ушла, Пари ещё нет; прематч и первые 5 мин после старта)</div>` +
@@ -559,7 +561,8 @@ function renderDailyReport(rep) {
     ((rep.lag_started || []).length ? `<div class="muted" style="margin:8px 0 4px">▶ матч идёт ≥5 мин (лаг-сигнал скрыт)</div>` +
       rep.lag_started.map(r => `<div class="open-bet" style="cursor:default;opacity:.6"><span>${r.sport === "hockey" ? "🏒" : "🏀"}
         <b>${r.home} — ${r.away}</b> <span class="badge shadow" style="cursor:default">Матч идёт (${-r.mins_to_start} мин)</span>
-        <span class="muted">— не сигнал, ставить нельзя</span></span></div>`).join("") : "");
+        <span class="muted">— не сигнал, ставить нельзя</span></span></div>`).join("") : "") +
+    antiHead;
 }
 
 function render(d) {
@@ -824,12 +827,13 @@ function renderPrelim() {
         ${(p.ot_rate_home != null || p.ot_rate_away != null) ? `<div class="muted">⏱️ OT rate: home ${p.ot_rate_home != null ? (p.ot_rate_home * 100).toFixed(0) + "%" : "—"}, away ${p.ot_rate_away != null ? (p.ot_rate_away * 100).toFixed(0) + "%" : "—"}${(p.ot_rate_home > 0.25 || p.ot_rate_away > 0.25) ? " ⚠️ высокая доля OT" : ""}</div>` : ""}
         ${p.pattern_winrate >= 0.6 ? `<div class="muted">📊 паттерн winrate: ${(p.pattern_winrate * 100).toFixed(0)}% (${p.pattern_n} ног)</div>` : ""}
         ${p.is_period_market ? `<div class="muted">⏱️ периодный — не для премиума</div>` : ""}
+        ${p.is_period_market && p.form_trend ? `<div class="muted">📊 сезон/L10/L5: ${p.form_trend}</div>` : ""}
         ${p.ot_correction_applied ? `<div class="muted">⚠️ OT-коррекция: fair снижен на ${((1 - p.ot_correction_factor) * 100).toFixed(0)}%</div>` : ""}
         ${(p.form_l10 != null && p.form_l5 != null && p.form_l10 !== p.form_l5) ? `<div class="muted">📊 форма L10/L5: ${(p.form_l10 * 100).toFixed(0)}%/${(p.form_l5 * 100).toFixed(0)}%${p.form_l5 > p.form_l10 + 0.1 ? " 🔥 горячая форма" : (p.form_l5 < p.form_l10 - 0.1 ? " ❄️ холодная форма" : "")}</div>` : ""}
         ${p.price_in_corridor === false && p.corridor_min != null ? `<div class="muted">⚠️ цена вне коридора (${p.corridor_min.toFixed(2)}-${p.corridor_max.toFixed(2)})</div>` : ""}
         ${p.is_fatigued ? `<div class="muted">😴 усталость: ${p.fatigue_reason}</div>` : ""}
         ${p.is_stopping_team ? `<div class="muted">🛑 стоп-команда (${p.losing_streak} поражений подряд)</div>` : ""}
-        <div class="muted">кэф Пари ${num(p.price)}${p.best_price ? ` · лучшая ${num(p.best_price)}` : ""}${p.after_fixed ? "" : " · снимок до фикс 21:00"}</div>
+        <div class="muted">кэф Пари ${num(p.price)}${p.price_role ? " " + p.price_role : ""}${p.best_price ? ` · лучшая ${num(p.best_price)}` : ""}${p.after_fixed ? "" : " · снимок до фикс 21:00"}</div>
       </div><div class="sel-side">
         ${prelimFactors(p.features).map(([k, v]) => `<div class="muted">${k}: ${v}</div>`).join("")}
       </div></div></div>`;

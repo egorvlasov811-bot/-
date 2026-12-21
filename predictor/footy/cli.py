@@ -666,6 +666,9 @@ def cmd_evening_settle(args: argparse.Namespace) -> int:
         for r in rep["real_settled"]:
             clv = f" · CLV {r['clv'] * 100:+.2f}%" if r["clv"] is not None else ""
             print(f"  💰 ставка №{r['id']}: {r['result']}{clv}")
+        extra = settle_loop.render_extras(rep)
+        if extra:
+            print("\n".join(extra))
     return 0
 
 

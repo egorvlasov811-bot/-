@@ -321,10 +321,12 @@ def snapshot_all(service, db: sqlite3.Connection, hours: float = 30.0,
     """Снимок всех матчей в ближайшие hours часов: один запрос линии (3 кредита)."""
     now = now or datetime.now(timezone.utc)
     n = 0
+    entries = []
     for g in service.upcoming(days=2):
         st = _parse(g.start)
         if not now < st <= now + timedelta(hours=hours):
             continue
+        entries.append({"home": g.home, "away": g.away, "start": st.isoformat()})
         try:
             v = service.analyze(g)
             try:   # shadow-советы (stake=0) для утренней аналитики; сбой не ломает снимок
@@ -336,4 +338,11 @@ def snapshot_all(service, db: sqlite3.Connection, hours: float = 30.0,
                 n += 1
         except Exception as e:
             print(f"NBA {g.home} — {g.away}: {e}")
+    if entries:
+        # shadow-форма NBA: отображение, не расчёт; сбой не ломает снимок
+        try:
+            from . import team_form
+            team_form.fill_nba_team_form(db, entries, now=now)
+        except Exception as e:
+            print(f"nba_team_form: {type(e).__name__}: {e}")
     return n

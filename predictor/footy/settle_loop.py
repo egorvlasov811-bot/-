@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
@@ -247,6 +248,10 @@ def evening_settle(db, date: Optional[str] = None,
            "recalibrated": recalibrated, "blend_updates": blend_updates}
     logger.info("%s: grade=%s, real=%s, needs_manual=%s, open=%s, recalibrated=%s",
                 day, graded, len(settled_real), len(manual), still_open, recalibrated)
+    try:   # 💰 банк / 🔍 факт-чек / 🧊 периоды — только отображение
+        out.update(report_extras(db, day))
+    except Exception as e:
+        logger.error("report extras: %s", e)
     return out
 
 
@@ -624,6 +629,201 @@ def _analysis(t: dict) -> dict:
             if prob is not None and implied is not None else None}
 
 
+def bank_board(db) -> List[dict]:
+    """Балансы счетов песочницы для отчёта: pnl считается от старта
+    (колонки pnl_pct в sb_accounts нет), <5000 → низкий баланс.
+    Только отображение — расчёт ставок не трогает."""
+    from . import sandbox
+    try:
+        rows = db.execute("SELECT name, balance FROM sb_accounts "
+                          "ORDER BY balance DESC").fetchall()
+    except sqlite3.Error:
+        return []
+    out = []
+    for r in rows:
+        bal = r["balance"] or 0.0
+        out.append({"name": r["name"], "balance": bal,
+                    "pnl_pct": (bal - sandbox.START) / sandbox.START * 100.0,
+                    "low": bal < 5000})
+    return out
+
+
+def match_facts(db, matches) -> List[dict]:
+    """Факт-чек матчей отчёта: последняя строка nhl_team_form по каждой
+    команде (B2B / travel / вратарь DF×MP / серия поражений) + травмы звёзд
+    из nhl_injuries. Только отображение — EV/prob не меняет."""
+    out = []
+    for home, away in matches:
+        flags = []
+        for team in (home, away):
+            own = []
+            try:
+                tf = db.execute("SELECT * FROM nhl_team_form WHERE team=? "
+                                "ORDER BY taken_at DESC LIMIT 1", (team,)).fetchone()
+            except sqlite3.Error:
+                tf = None
+            if tf is None:   # NBA-форма: те же флаги, кроме вратарей/travel
+                try:
+                    tf = db.execute("SELECT * FROM nba_team_form WHERE team=? "
+                                    "ORDER BY taken_at DESC LIMIT 1",
+                                    (team,)).fetchone()
+                except sqlite3.Error:
+                    tf = None
+            if tf is not None:
+                tf = dict(tf)
+                if tf.get("b2b_flag"):
+                    own.append("⚠️ B2B")
+                if (tf.get("travel_km") or 0) > 1000:
+                    own.append(f"✈️ travel {tf['travel_km']:.0f}км")
+                if tf.get("goalie") and tf.get("mp_goalie") \
+                        and tf["goalie"] != tf["mp_goalie"]:
+                    own.append(f"⚠️ вратарь: {tf['goalie']} (MP: {tf['mp_goalie']})")
+                if (tf.get("losing_streak") or 0) >= 3:
+                    own.append(f"🛑 серия {tf['losing_streak']} поражений")
+            seen = set()
+            try:
+                injuries = db.execute("SELECT player, status FROM nhl_injuries "
+                                      "WHERE team=? AND is_star=1 "
+                                      "ORDER BY taken_at DESC", (team,)).fetchall()
+            except sqlite3.Error:
+                injuries = []
+            for inj in injuries:
+                if inj["player"] in seen:
+                    continue
+                seen.add(inj["player"])
+                own.append(f"🏥 {inj['player']} ({inj['status']})")
+            if own:
+                flags.append(f"{team}: " + " ".join(own))
+        if flags:
+            out.append({"home": home, "away": away, "flags": flags})
+    return out
+
+
+def _period_of(leg: dict) -> Optional[int]:
+    """Номер периода ноги: ptot — префикс side («1_over»), team_totals_pN /
+    spreads_pN — суффикс market, иначе «N-й период» в label."""
+    m = leg["market"]
+    if m == "ptot" and "_" in (leg["side"] or ""):
+        p = leg["side"].split("_")[0]
+        return int(p) if p.isdigit() else None
+    if m.startswith("team_totals_p") or m.startswith("spreads_p"):
+        p = m.rsplit("_", 1)[1][1:]
+        return int(p) if p.isdigit() else None
+    hit = re.search(r"(\d)-й период", leg["label"] or "")
+    return int(hit.group(1)) if hit else None
+
+
+def period_breakdown(db, day: str) -> dict:
+    """Периоды P1/P2/P3: статистика периодных ног дня (n/won/winrate/avg_odds,
+    n<5 → мало данных) + фактический счёт по периодам из nhl_results.
+    Наблюдение — в премиум/песочницу не включается."""
+    stats: Dict[int, dict] = {}
+    for leg in _graded_picks(db, day, "nhl"):
+        p = _period_of(leg)
+        if p not in (1, 2, 3):
+            continue
+        g = stats.setdefault(p, {"n": 0, "won": 0, "prices": []})
+        g["n"] += 1
+        if leg["outcome"] == 1:
+            g["won"] += 1
+        if leg["price"]:
+            g["prices"].append(leg["price"])
+    groups = []
+    for p in sorted(stats):
+        g = stats[p]
+        groups.append({"period": p, "n": g["n"], "won": g["won"],
+                       "winrate": g["won"] / g["n"],
+                       "avg_odds": round(sum(g["prices"]) / len(g["prices"]), 2)
+                       if g["prices"] else None,
+                       "low_n": g["n"] < 5})
+    scores = []
+    try:
+        rows = db.execute(
+            "SELECT s.home, s.away, r.* FROM nhl_results r JOIN nhl_snapshots s "
+            "ON s.id = (SELECT MAX(id) FROM nhl_snapshots x "
+            "WHERE x.game_id = r.game_id) WHERE substr(s.start,1,10)=?",
+            (day,)).fetchall()
+    except sqlite3.Error:
+        rows = []
+    for r in rows:
+        if any(r[k] is None for k in ("hp1", "ap1", "hp2", "ap2", "hp3", "ap3")):
+            continue
+        scores.append({"home": r["home"], "away": r["away"],
+                       "hp1": r["hp1"], "ap1": r["ap1"], "hp2": r["hp2"],
+                       "ap2": r["ap2"], "hp3": r["hp3"], "ap3": r["ap3"],
+                       "last_period": r["last_period"]})
+    return {"stats": groups, "scores": scores}
+
+
+LIVE_ANTILIST = [
+    {"rule": "P3: фаворит ведёт в 1 шайбу дома → ИТБ 0.5 фаворита",
+     "stat": "43% (n=23)", "verdict": "СТОП"},
+    {"rule": "P2: ведение в 2+ → расслабление", "stat": "61%", "verdict": "не брать"},
+    {"rule": "Камбэк-победа фаворита в лайве", "stat": "39% (n=124)",
+     "verdict": "не брать"},
+    {"rule": "Фаворит 1.81+ в гору", "stat": "победа 28%", "verdict": "антилист"},
+]
+
+
+def report_extras(db, day: str) -> dict:
+    """Блоки отчёта (банк / факт-чек / периоды / антилист лайва) по матчам
+    дня из советов betting_journal и real_bets; антилист — статическая
+    справка (лайв-состояний в прематч-контуре нет), не гейт."""
+    matches, seen = [], set()
+    for r in db.execute("SELECT home, away FROM betting_journal WHERE kind='tip' "
+                        "AND substr(event_date,1,10)=? ORDER BY id", (day,)):
+        key = (r["home"], r["away"])
+        if key not in seen:
+            seen.add(key)
+            matches.append(key)
+    for r in db.execute('SELECT "match" FROM real_bets WHERE date=?', (day,)):
+        parts = (r["match"] or "").split(" vs ")
+        if len(parts) == 2 and tuple(parts) not in seen:
+            seen.add(tuple(parts))
+            matches.append(tuple(parts))
+    return {"bank": bank_board(db), "facts": match_facts(db, matches),
+            "periods": period_breakdown(db, day), "antilist": LIVE_ANTILIST}
+
+
+def render_extras(rep: dict) -> List[str]:
+    """Текст блоков 💰 банк / 🔍 факт-чек / 🧊 периоды (общий для утреннего
+    и вечернего отчёта)."""
+    lines = []
+    bank = rep.get("bank") or []
+    if bank:
+        lines += ["", "*💰 Банк песочницы:*"]
+        for b in bank:
+            low = " ⚠️ низкий баланс" if b["low"] else ""
+            lines.append(f"• {_esc(b['name'])}: {b['balance']:.0f}₽ "
+                         f"({b['pnl_pct']:+.1f}%){low}")
+    facts = rep.get("facts") or []
+    if facts:
+        lines += ["", "*🔍 Факт-чек матчей:*"]
+        for f in facts:
+            lines.append(f"• {_esc(f['home'])} — {_esc(f['away'])}: "
+                         + " · ".join(f["flags"]))
+    per = rep.get("periods") or {}
+    stats, scores = per.get("stats") or [], per.get("scores") or []
+    if stats or scores:
+        lines += ["", "*🧊 Периоды P1/P2/P3:*"]
+        for g in stats:
+            avg = f"{g['avg_odds']:.2f}" if g["avg_odds"] is not None else "—"
+            low = " ⚠️ мало данных" if g["low_n"] else ""
+            lines.append(f"P{g['period']}: {g['n']} ног, {g['won']} зашло "
+                         f"({g['winrate'] * 100:.0f}%), avg кэф {avg}{low}")
+        for s in scores:
+            ot = f" ({s['last_period']})" if s["last_period"] in ("OT", "SO") else ""
+            lines.append(f"• {_esc(s['home'])} — {_esc(s['away'])}: "
+                         f"P1 {s['hp1']}:{s['ap1']} · P2 {s['hp2']}:{s['ap2']} · "
+                         f"P3 {s['hp3']}:{s['ap3']}{ot}")
+    anti = rep.get("antilist") or []
+    if anti:
+        lines += ["", "*🛑 Антилист лайва (справочно, не гейт):*"]
+        for a in anti:
+            lines.append(f"• {a['rule']} — {a['stat']} — {a['verdict']}")
+    return lines
+
+
 def morning_report(db, date: Optional[str] = None,
                    now: Optional[datetime] = None) -> dict:
     """Отчёт за день (деф. вчерашний по МСК): советы betting_journal +
@@ -644,6 +844,26 @@ def morning_report(db, date: Optional[str] = None,
         if t["clv"] is not None:
             clvs.append(t["clv"])
         t.update(_analysis(t))
+    from . import preliminary_picks as pp0, team_form as tf0, vbank as vb0
+    seasons: Dict[str, dict] = {}
+
+    def _leg_trend(sport, home, away, team_side, period):
+        if not period:
+            return None
+        sport = sport or "nhl"
+        if sport not in seasons:
+            seasons[sport] = tf0.season_win_rates(db, sport)
+        team = away if team_side == "away" else home
+        row = tf0.latest(db, team, now)
+        return pp0._form_trend(seasons[sport].get(team),
+                               (row or {}).get("win_rate_l10"),
+                               (row or {}).get("win_rate_l5"))
+
+    for t in tips:   # сезон/L10/L5 — только периодные советы (спека 21.12)
+        period = bool(re.search(r"период|тайм|четверть", t["bet"] or ""))
+        side = pp0.parse_home_away(t["bet"], t["home"], t["away"])[1]
+        t["form_trend"] = _leg_trend(t["sport"], t["home"], t["away"], side, period)
+        t["price_role"] = vb0.get_price_role(t.get("price"), t.get("ev"))
     won = [t for t in tips if t["result"] == 1]
     lost = [t for t in tips if t["result"] == 0]
     void = [t for t in tips if t["result"] == 0.5]
@@ -666,6 +886,13 @@ def morning_report(db, date: Optional[str] = None,
             real.append(dict(r))
             if r["clv"] is not None:
                 clvs.append(r["clv"])
+            real[-1]["price_role"] = vb0.get_price_role(r["odds"], r["ev"], r["market"])
+            period = vb0.is_period_market(r["market"], "", None)
+            side = "away" if (r["side"] or "").startswith("away") else "home"
+            parts = (r["match"] or "").split(" vs ")
+            if len(parts) == 2:
+                real[-1]["form_trend"] = _leg_trend(
+                    r["sport"], parts[0], parts[1], side, period)
     except Exception:
         pass
     shadow = None
@@ -685,6 +912,12 @@ def morning_report(db, date: Optional[str] = None,
         patterns = working_patterns(db, days=7, now=now)
     except Exception:
         pass
+    extras = {"bank": [], "facts": [], "periods": {"stats": [], "scores": []},
+              "antilist": LIVE_ANTILIST}
+    try:   # 💰 банк / 🔍 факт-чек / 🧊 периоды — только отображение
+        extras = report_extras(db, day)
+    except Exception as e:
+        logger.error("report extras: %s", e)
 
     top_missed = sorted(lost, key=lambda t: -(t["prob"] or 0))[:3]
     top_won = sorted(won, key=lambda t: -(t["ev"] if t["ev"] is not None else -9))[:3]
@@ -713,6 +946,8 @@ def morning_report(db, date: Optional[str] = None,
     return {"date": day, "lag": lag, "lag_started": lag_started, "blend": blend,
             "blend_picks": blend_picks,
             "shadow": shadow, "conf_grades": conf_grades, "patterns": patterns,
+            "bank": extras["bank"], "facts": extras["facts"],
+            "periods": extras["periods"], "antilist": extras["antilist"],
             "summary": {"n": len(tips), "won": len(won), "lost": len(lost),
                         "void": len(void), "pending": len(pending),
                         "winrate": len(won) / decided if decided else None,
@@ -746,9 +981,12 @@ def render_report(rep: dict) -> str:
         a = _analysis(t)
         market_s = (f"рынок {a['implied'] * 100:.0f}%" if a["implied"] else "рынок —")
         ev_s = f"EV {a['ev'] * 100:+.1f}%" if a["ev"] is not None else "EV —"
+        trend = (f" · сезон/L10/L5: {t['form_trend']}"
+                 if t.get("form_trend") else "")
+        role = f" {t['price_role']}" if t.get("price_role") else ""
         return (f"• [{t['source']}] {_esc(t['home'])} — {_esc(t['away'])}: "
-                f"{_esc(t['bet'])} @{t['price']:.2f}\n"
-                f"  модель {pct(a['prob'])} против {market_s} · {ev_s} — {why}")
+                f"{_esc(t['bet'])} @{t['price']:.2f}{role}\n"
+                f"  модель {pct(a['prob'])} против {market_s}{trend} · {ev_s} — {why}")
 
     if rep["top_missed"]:
         lines += ["", "❌ *Топ-3 промаха* (самые уверенные):"]
@@ -764,8 +1002,11 @@ def render_report(rep: dict) -> str:
             mark = {"won": "✅", "lost": "❌", "void": "↩️"}.get(r["actual_result"], "•")
             clv = f" · CLV {r['clv'] * 100:+.2f}%" if r["clv"] is not None else ""
             pnl = f" · P&L {r['pnl'] * 100:+.2f}% банка" if r["pnl"] is not None else ""
+            trend = (f" · сезон/L10/L5: {r['form_trend']}"
+                     if r.get("form_trend") else "")
+            role = f" {r['price_role']}" if r.get("price_role") else ""
             lines.append(f"{mark} {_esc(r['match'])}: {r['market']} {r['side']} "
-                         f"{r['point'] or ''} @{r['odds']:.2f}{pnl}{clv}")
+                         f"{r['point'] or ''}{trend} @{r['odds']:.2f}{role}{pnl}{clv}")
     if rep.get("shadow") is not None:
         from . import real_bets as rb
         lines += ["", rb.render_shadow(rep["shadow"])]
@@ -782,6 +1023,7 @@ def render_report(rep: dict) -> str:
                              f"{g['won']} зашло ({wr}), {ev}, {cl}")
     if rep.get("patterns") is not None:
         lines += ["", render_patterns(rep["patterns"], days=7, top=5)]
+    lines += render_extras(rep)
     if rep.get("lag"):
         from .pari_lag import start_label
         lines += ["", "⚡ *Lag-сигналы* (Pinnacle ушла, Пари ещё нет; прематч и первые 5 мин после старта):"]

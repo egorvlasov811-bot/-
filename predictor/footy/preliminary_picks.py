@@ -38,6 +38,15 @@ OVERCONF_P = 0.75            # модель уверена >75%…
 OVERCONF_IMPLIED = 0.70      # …а рынок даёт <70% (1/кэф) → overconfidence
 
 
+def _form_trend(season, l10, l5) -> str:
+    """«сезон → L10 → L5» одной строкой (как внешняя модель); отсутствующие
+    части пропускаются, совсем нет данных → «—/—/—»."""
+    vals = [season, l10, l5]
+    if all(v is None for v in vals):
+        return "—/—/—"
+    return " → ".join(f"{v:.1%}" for v in vals if v is not None)
+
+
 def parse_home_away(bet: str, home_team: str, away_team: str) -> tuple:
     """(is_team_total, team_side) по тексту ставки: ИТБ/ИТМ — инд. тотал;
     сторона — по имени команды в тексте (или футбольной нотации ИТБ1/ИТБ2),
@@ -271,8 +280,9 @@ def collect_picks(db, sport: Optional[str] = None, min_prob: float = MIN_PROB,
     is_value = EV ≥ +8% (после де-байаса) И не overconfidence (модель >75%
     при рынке <70%): вероятная нога без EV — не сигнал к ставке;
     value_only=True оставляет только валуи."""
-    from . import value_bets as vb, vbank
+    from . import value_bets as vb, vbank, team_form
     from .value import apply_ot_correction
+    seasons: dict = {}
     now = now or datetime.now(timezone.utc)
     sports = {k: v for k, v in SPORTS.items()
               if sport is None or k == sport.lower()}
@@ -345,7 +355,7 @@ def collect_picks(db, sport: Optional[str] = None, min_prob: float = MIN_PROB,
                     "taken_at": snap["taken_at"],
                     "features": _features(db, "football", "snapshots", snap, now)}
             out += _market_period_legs(db, snap, min_prob, base, now, "football")
-    from . import settle_loop
+    from . import settle_loop, period_stops
     pats = {(g["market"], g["side"]): g
             for g in settle_loop.working_patterns(db, now=now)}
     for p in out:
@@ -359,6 +369,10 @@ def collect_picks(db, sport: Optional[str] = None, min_prob: float = MIN_PROB,
         p["pattern_n"] = pat["n"] if pat else None
         # только отображение: периодные ноги остаются в справке, но не премиум
         p["is_period_market"] = vbank.is_period_market(p["market"], p["label"])
+        # эмпирический стоп-фильтр периодных ног (21.12): аудит n<30 → гейт
+        # выключен, только ⛔-пометка; лайв-состояния в прематче нет (None)
+        p["period_stop_reason"] = period_stops.period_stop_reason(
+            p, p.get("score_state"))
         p.setdefault("ot_correction_applied", False)
         p.setdefault("ot_correction_factor", 1.0)
         # команда ноги: для ИТБ/ИТМ — своя сторона, иначе хозяева (19.12)
@@ -366,6 +380,17 @@ def collect_picks(db, sport: Optional[str] = None, min_prob: float = MIN_PROB,
         wr = (p["features"].get("win_rate") or {}).get(ts) or {}
         p["form_l10"] = wr.get("l10")
         p["form_l5"] = wr.get("l5")
+        # ценовая роль (клей/несущая) — только отображение, не гейт (21.12)
+        p["price_role"] = vbank.get_price_role(p["price"], p["ev"], p["market"])
+        # сезон/L10/L5 одной строкой — только периодные ноги (спека 21.12)
+        if p["is_period_market"]:
+            if p["sport"] not in seasons:
+                seasons[p["sport"]] = team_form.season_win_rates(db, p["sport"])
+            team = p["away"] if ts == "away" else p["home"]
+            p["form_trend"] = _form_trend(seasons[p["sport"]].get(team),
+                                          p["form_l10"], p["form_l5"])
+        else:
+            p["form_trend"] = None
         reason = (p["features"].get("fatigue") or {}).get(ts)
         p["is_fatigued"] = bool(reason)
         p["fatigue_reason"] = reason
@@ -376,6 +401,10 @@ def collect_picks(db, sport: Optional[str] = None, min_prob: float = MIN_PROB,
             p["market"], p["side"], db)
         p["price_in_corridor"] = vbank.check_price_corridor(
             p["market"], p["side"], p["price"], db)
+    # гейт стоп-фильтров только при подтверждённой эмпирике (n≥30, wr<50%);
+    # аудит 21.12: n=7/n=6 → выключен, ноги остаются с ⛔-пометкой
+    if period_stops.gate_enabled(period_stops.audit_period_stops(db)):
+        out = [p for p in out if not p.get("period_stop_reason")]
     if value_only:
         out = [p for p in out if p["is_value"]]
     out.sort(key=lambda r: -r["ev"])
@@ -556,7 +585,11 @@ def render(picks: List[dict], min_ev: Optional[float] = None) -> str:
                      f"(де-байас)")
         lines += ["", f"{icon} {p['home']} — {p['away']}, {ko} МСК",
                   p["label"],
-                  f"{prob_line} | EV {p['ev'] * 100:+.1f}% | кэф Пари {p['price']:.2f}"
+                  f"{prob_line}"
+                  + (f" · сезон/L10/L5: {p['form_trend']}"
+                     if p.get("form_trend") else "")
+                  + f" | EV {p['ev'] * 100:+.1f}% | кэф Пари {p['price']:.2f}"
+                  + (f" {p['price_role']}" if p.get("price_role") else "")
                   + (f" · лучшая {p['best_price']:.2f}" if p.get("best_price") else ""),
                   (f"💎 валуй EV {p['ev'] * 100:+.1f}%" if p["is_value"] else
                    ("⚠️ overconfidence (модель >75%, рынок <70%) — не для банка"
@@ -599,6 +632,8 @@ def render(picks: List[dict], min_ev: Optional[float] = None) -> str:
         if (p.get("pattern_winrate") or 0) >= 0.60:
             lines.append(f"📊 паттерн winrate: {p['pattern_winrate'] * 100:.0f}% "
                          f"({p['pattern_n']} ног)")
+        if p.get("period_stop_reason"):
+            lines.append(f"⛔ стоп-фильтр: {p['period_stop_reason']}")
         for side, team in (("home", p["home"]), ("away", p["away"])):
             if (p.get("pdo_overheated") or {}).get(side):
                 v = (p["features"].get("pdo_last10") or {}).get(side)

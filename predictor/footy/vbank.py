@@ -154,6 +154,28 @@ def check_price_corridor(market, side, price, db=None) -> bool:
     return lo <= price <= hi
 
 
+PRICE_GLUE = (1.20, 1.58)     # 🧩 клей — базовый купон
+PRICE_CORE = (1.40, 2.15)     # 💪 несущая — только при EV ≥ +6%
+CORE_MIN_EV = 0.06
+
+
+def get_price_role(price, ev=None, market=None) -> str:
+    """Ценовая роль ноги для ОТОБРАЖЕНИЯ (спека 21.12): клей 1.20–1.58,
+    несущая 1.40–2.15 при EV≥+6%, иначе пустая строка. Пересечение зон
+    1.40–1.58 отдаётся клею (порядок if/elif спеки). market зарезервирован
+    под будущие per-market роли. Гейты отбора не трогает.
+    Отступление от спеки: сигнатура (price, market) не позволяла вычислить
+    условие EV — ev добавлен вторым аргументом."""
+    if price is None:
+        return ""
+    if PRICE_GLUE[0] <= price <= PRICE_GLUE[1]:
+        return "🧩клей"
+    if (PRICE_CORE[0] <= price <= PRICE_CORE[1]
+            and ev is not None and ev >= CORE_MIN_EV):
+        return "💪несущая"
+    return ""
+
+
 def is_fatigued(b2b_flag, travel_km) -> bool:
     """B2B + перелёт > 1000 км, либо перелёт > 2000 км без B2B (shadow)."""
     km = travel_km or 0.0

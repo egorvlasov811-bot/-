@@ -287,3 +287,116 @@ def latest(db: sqlite3.Connection, team: str, now: datetime) -> Optional[dict]:
     except sqlite3.OperationalError:
         return None
     return dict(r) if r else None
+
+
+NBA_SCHEMA = """
+CREATE TABLE IF NOT EXISTS nba_team_form (
+  team TEXT NOT NULL, taken_at TEXT NOT NULL,
+  b2b_flag INTEGER, win_rate_l10 REAL, win_rate_l5 REAL, losing_streak INTEGER,
+  PRIMARY KEY (team, taken_at)
+);
+"""
+
+
+def season_win_rates(db: sqlite3.Connection, sport: str = "nhl") -> Dict[str, float]:
+    """Winrate за весь сезон по всем сыгранным матчам (дедуп снимков MAX(id));
+    только чтение, 0 API. Для form_trend периодных ног (сезон/L10/L5)."""
+    s_t, r_t, gh, ga = (("nhl_snapshots", "nhl_results", "hg", "ag") if sport == "nhl"
+                        else ("nba_snapshots", "nba_results", "hs", "as_"))
+    try:
+        rows = db.execute(
+            f"SELECT s.home, s.away, r.{gh} AS gf, r.{ga} AS ga FROM {r_t} r "
+            f"JOIN (SELECT game_id, MAX(id) mid FROM {s_t} GROUP BY game_id) x "
+            f"ON x.game_id = r.game_id JOIN {s_t} s ON s.id = x.mid").fetchall()
+    except sqlite3.Error:
+        return {}
+    tot: Dict[str, tuple] = {}
+    for r in rows:
+        for team, gf, ga_ in ((r["home"], r["gf"], r["ga"]),
+                              (r["away"], r["ga"], r["gf"])):
+            w, n = tot.get(team, (0, 0))
+            tot[team] = (w + int(gf > ga_), n + 1)
+    return {t: w / n for t, (w, n) in tot.items() if n}
+
+
+def _nba_games(db: sqlite3.Connection) -> Dict[str, list]:
+    """(won, start) сыгранных матчей команды, порядок start DESC; дедуп
+    снимков MAX(id) — иначе один матч считается несколько раз."""
+    try:
+        rows = db.execute(
+            "SELECT s.home, s.away, r.hs, r.as_, s.start FROM nba_results r "
+            "JOIN (SELECT game_id, MAX(id) mid FROM nba_snapshots GROUP BY game_id) x "
+            "ON x.game_id = r.game_id JOIN nba_snapshots s ON s.id = x.mid "
+            "ORDER BY s.start DESC").fetchall()
+    except sqlite3.OperationalError:
+        return {}
+    games: Dict[str, list] = {}
+    for r in rows:
+        for team in (r["home"], r["away"]):
+            gf, ga = (r["hs"], r["as_"]) if team == r["home"] else (r["as_"], r["hs"])
+            games.setdefault(team, []).append((gf > ga, r["start"]))
+    return games
+
+
+def _nba_form(gs: list) -> dict:
+    w10, w5 = gs[:10], gs[:5]
+    streak = 0
+    for won, _start in gs:
+        if won:
+            break
+        streak += 1
+    return {"win_rate_l10": sum(w for w, _ in w10) / len(w10) if w10 else None,
+            "win_rate_l5": sum(w for w, _ in w5) / len(w5) if w5 else None,
+            "losing_streak": streak}
+
+
+def nba_result_form(db: sqlite3.Connection) -> dict:
+    """Форма NBA по фактическим результатам (0 API); освежает последнюю
+    строку nba_team_form между снимками, как result_form для NHL."""
+    games = _nba_games(db)
+    out = {team: _nba_form(gs) for team, gs in games.items()}
+    try:
+        for team, d in out.items():
+            db.execute("UPDATE nba_team_form SET win_rate_l10=?, win_rate_l5=?, "
+                       "losing_streak=? WHERE team=? AND taken_at=(SELECT MAX(taken_at) "
+                       "FROM nba_team_form WHERE team=?)",
+                       (d["win_rate_l10"], d["win_rate_l5"], d["losing_streak"],
+                        team, team))
+        db.commit()
+    except sqlite3.OperationalError:
+        pass                      # таблицы формы ещё нет — обновлять нечего
+    return out
+
+
+def fill_nba_team_form(db: sqlite3.Connection, entries: Optional[List[dict]] = None,
+                       now: Optional[datetime] = None) -> int:
+    """Shadow-форма NBA для команд снимка: win_rate L10/L5, losing_streak и
+    b2b (сыгранный матч за день до старта, как у NHL) из локальных
+    nba_results+nba_snapshots — 0 API. entries: {home, away, start};
+    по умолчанию — последние снимки матчей за последние 48 ч.
+    Только отображение — не расчёт EV/prob."""
+    now = now or datetime.now(timezone.utc)
+    db.executescript(NBA_SCHEMA)
+    if entries is None:
+        entries = [dict(r) for r in db.execute(
+            "SELECT s.home, s.away, s.start FROM nba_snapshots s JOIN "
+            "(SELECT game_id, MAX(id) mid FROM nba_snapshots GROUP BY game_id) x "
+            "ON x.mid = s.id WHERE s.start >= ?",
+            ((now - timedelta(hours=48)).isoformat(),))]
+    games = _nba_games(db)
+    n = 0
+    for e in entries:
+        prev = (date.fromisoformat(e["start"][:10]) - timedelta(days=1)).isoformat()
+        for side in ("home", "away"):
+            team = e[side]
+            gs = [g for g in games.get(team, []) if g[1] < e["start"]]
+            f = _nba_form(gs)
+            b2b = int(any(g[1][:10] == prev for g in gs))
+            db.execute("INSERT OR REPLACE INTO nba_team_form (team, taken_at, "
+                       "b2b_flag, win_rate_l10, win_rate_l5, losing_streak) "
+                       "VALUES (?,?,?,?,?,?)",
+                       (team, now.isoformat(), b2b, f["win_rate_l10"],
+                        f["win_rate_l5"], f["losing_streak"]))
+            n += 1
+    db.commit()
+    return n
