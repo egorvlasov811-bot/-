@@ -103,16 +103,73 @@ def best_for(db: sqlite3.Connection, sport: str, home: str, away: str,
     return {"bookmaker": r["book"], "price": r["price"]} if r else None
 
 
-def best_for_leg(db: sqlite3.Connection, sport: str, home: str, away: str,
-                 market: Optional[str], side: Optional[str],
-                 point=None) -> Optional[dict]:
+def _leg_us(market, side, point):
     """Код ноги → us-исход: только ml и тотал полного матча. Рег-тоталы/
     форы/ИТБ не покрываются: основное время ≠ полный матч, ИТБ нет в bulk."""
     if market == "ml" and side in ("home", "away"):
-        return best_for(db, sport, home, away, "ml", side)
+        return "ml", side, ""
     if market == "totals" and side in ("over", "under") and point is not None:
         ln = f"{float(point):g}"
         if "." not in ln:
             ln += ".0"
-        return best_for(db, sport, home, away, "totals", side, ln)
+        return "totals", side, ln
     return None
+
+
+def best_for_leg(db: sqlite3.Connection, sport: str, home: str, away: str,
+                 market: Optional[str], side: Optional[str],
+                 point=None) -> Optional[dict]:
+    us = _leg_us(market, side, point)
+    return best_for(db, sport, home, away, *us) if us else None
+
+
+ANOMALY_DEV = 0.02   # Пари отклоняется от консенсуса us больше чем на 2%
+
+
+def consensus_price(db: sqlite3.Connection, sport: str, home: str, away: str,
+                    market: str, side: str, point: str = "") -> Optional[dict]:
+    """{avg, min, max, books} us-цен исхода последнего прогона (спека 22.12);
+    нет строк → None. Среднее по конторам, не медиана."""
+    sport = (sport or "").lower()
+    sport = _SPORT_ALIAS.get(sport, sport)
+    try:
+        rows = db.execute(
+            "SELECT price FROM us_odds WHERE sport=? AND home=? AND away=? "
+            "AND market=? AND side=? AND point=? AND taken_at=(SELECT MAX(taken_at) "
+            "FROM us_odds WHERE sport=? AND home=? AND away=?)",
+            (sport, home, away, market, side, point, sport, home, away)).fetchall()
+    except sqlite3.Error:
+        return None
+    prices = [r["price"] for r in rows if r["price"]]
+    if not prices:
+        return None
+    return {"avg": sum(prices) / len(prices), "min": min(prices),
+            "max": max(prices), "books": len(prices)}
+
+
+def check_anomaly(pari_price: Optional[float], consensus: Optional[dict]) -> bool:
+    """Пари отклоняется от среднего кэфа 3+ БК больше чем на ANOMALY_DEV."""
+    if (not consensus or not pari_price or not consensus.get("avg")
+            or consensus.get("books", 0) < 3):
+        return False
+    return abs(pari_price / consensus["avg"] - 1) > ANOMALY_DEV
+
+
+def consensus_for_leg(db: sqlite3.Connection, sport: str, home: str, away: str,
+                      market: Optional[str], side: Optional[str],
+                      point=None) -> Optional[dict]:
+    us = _leg_us(market, side, point)
+    return consensus_price(db, sport, home, away, *us) if us else None
+
+
+def anomaly_for_leg(db: sqlite3.Connection, sport: str, home: str, away: str,
+                    market: Optional[str], side: Optional[str], point,
+                    pari: Optional[float]) -> Optional[dict]:
+    """Флаг anomaly (спека 22.12, только отображение): Пари отклоняется от
+    среднего us-цен 3+ БК > ANOMALY_DEV. EV/гейты/стейки не меняются."""
+    c = consensus_for_leg(db, sport, home, away, market, side, point)
+    if not c or not pari or not c["avg"]:
+        return None
+    dev = pari / c["avg"] - 1
+    return {"consensus": c["avg"], "n": c["books"], "dev": dev,
+            "anomaly": check_anomaly(pari, c)}

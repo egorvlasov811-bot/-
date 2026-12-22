@@ -113,6 +113,7 @@ CREATE TABLE IF NOT EXISTS vbank_cands (
   sport TEXT DEFAULT 'football',
   prob REAL, padj REAL, price REAL, book TEXT, ev REAL, used INTEGER DEFAULT 0,
   src TEXT DEFAULT 'ru',        -- 'ru' — цена Пари/Фонбет; 'best' — лучшая цена контор
+  anomaly INTEGER DEFAULT 0,    -- Пари отклоняется от консенсуса 3+ us-БК >2%
   PRIMARY KEY (day, home, away, bet, src)
 );
 CREATE TABLE IF NOT EXISTS vbank_reports (ts TEXT, bank REAL);
@@ -215,40 +216,51 @@ def _backed_team(c) -> Optional[str]:
 
 
 def check_fact_filters(db, home: str, away: str, backed: Optional[str] = None,
-                       now: Optional[datetime] = None):
-    """Fact-check гейты отбора (спека 22.12, только premium/strategy, NHL):
+                       now: Optional[datetime] = None, sport: str = "hockey"):
+    """Fact-check гейты отбора (спека 22.12, premium/strategy, NHL+NBA):
     B2B+travel>1000 (или >2000 без B2B) и серия≥3 — не ставить на команду;
-    вратарь не confirmed — confidence ×0.9. Возвращает (ok, reason, conf).
-    Shadow-контур эти фильтры не применяет."""
+    вратарь не confirmed — confidence ×0.9 (только NHL). Для NBA travel_km не
+    собирается, поэтому усталость = B2B сам по себе. Возвращает (ok, reason,
+    conf). Shadow-контур эти фильтры не применяет."""
     from . import team_form
     if not backed:
         return True, "", 1.0
     now = now or _now()
+    nba = (sport or "").lower() in ("basketball", "nba")
     team = home if backed == "home" else away
     try:
-        f = team_form.latest(db, team, now)
+        f = (team_form.latest_nba(db, team, now) if nba
+             else team_form.latest(db, team, now))
     except Exception:
         f = None
     if not f:
         return True, "", 1.0
-    if is_fatigued(f.get("b2b_flag"), f.get("travel_km")):
-        return False, f"B2B+travel {f.get('travel_km') or 0:.0f}км", 1.0
+    b2b = (f.get("b2b_flag") or 0) == 1
+    km = f.get("travel_km") or 0.0
+    fat = b2b if nba else is_fatigued(b2b, km)   # NBA: travel недоступен
+    if fat:
+        reason = (f"B2B+travel {km:.0f}км" if (b2b and km > 1000)
+                  else ("B2B" if b2b else f"travel {km:.0f}км"))
+        return False, reason, 1.0
     if is_stopping_team(f.get("losing_streak")):
         return False, f"серия {f['losing_streak']} поражений", 1.0
-    conf = FACT_CONF_MULT if (f.get("goalie_status") or "unknown") != "confirmed" else 1.0
+    conf = 1.0
+    if not nba and (f.get("goalie_status") or "unknown") != "confirmed":
+        conf = FACT_CONF_MULT
     return True, "", conf
 
 
 def _apply_fact(db, cands: List[dict], now) -> None:
-    """Fact-гейты ДО отбора (22.12): блокирует усталые/серийные ноги NHL и
-    снижает padj/EV при неподтверждённом вратаре. Только отображение/отбор —
-    записанные cands и shadow не меняются."""
+    """Fact-гейты ДО отбора (22.12): блокирует усталые/серийные ноги NHL/NBA и
+    снижает padj/EV при неподтверждённом вратаре (NHL). Только отображение/
+    отбор — записанные cands и shadow не меняются."""
     for c in cands:
         c["fact_blocked"] = False
-        if (c.get("sport") or "football") != "hockey":
+        sport = c.get("sport") or "football"
+        if sport not in ("hockey", "basketball"):
             continue
         ok, reason, conf = check_fact_filters(
-            db, c["home"], c["away"], _backed_team(c), now)
+            db, c["home"], c["away"], _backed_team(c), now, sport=sport)
         if not ok:
             c["fact_blocked"] = True
             c["fact_reason"] = reason
@@ -289,13 +301,13 @@ def _migrate(db) -> None:
         ncols = {r[1] for r in db.execute("PRAGMA table_info(vbank_cands)")}
         for c, t in (("sport", "TEXT DEFAULT 'football'"), ("ref", "TEXT"), ("ts", "TEXT"),
                      ("alerted", "REAL"), ("q0", "REAL"), ("qbook", "TEXT"),
-                     ("best_price", "TEXT")):
+                     ("best_price", "TEXT"), ("anomaly", "INTEGER DEFAULT 0")):
             if c not in ncols:
                 db.execute(f"ALTER TABLE vbank_cands ADD COLUMN {c} {t}")
         ocols = {r[1] for r in db.execute("PRAGMA table_info(vbank_cands_old)")}
         for c, t in (("sport", "TEXT DEFAULT 'football'"), ("ref", "TEXT"), ("ts", "TEXT"),
                      ("alerted", "REAL"), ("q0", "REAL"), ("qbook", "TEXT"),
-                     ("best_price", "TEXT")):
+                     ("best_price", "TEXT"), ("anomaly", "INTEGER DEFAULT 0")):
             if c not in ocols:
                 db.execute(f"ALTER TABLE vbank_cands_old ADD COLUMN {c} {t}")
         db.execute("INSERT OR IGNORE INTO vbank_cands (day, kickoff, competition, home, "
@@ -308,7 +320,7 @@ def _migrate(db) -> None:
         cols = {r[1] for r in db.execute("PRAGMA table_info(vbank_cands)")}
     for c, t in (("sport", "TEXT DEFAULT 'football'"), ("ref", "TEXT"), ("ts", "TEXT"),
                  ("alerted", "REAL"), ("q0", "REAL"), ("qbook", "TEXT"),
-                 ("best_price", "TEXT")):
+                 ("best_price", "TEXT"), ("anomaly", "INTEGER DEFAULT 0")):
         if c not in cols:   # ref — как найти этот исход в линии конторы (для watch)
             db.execute(f"ALTER TABLE vbank_cands ADD COLUMN {c} {t}")
     db.commit()
@@ -576,8 +588,27 @@ def record_us(sport: str, v, db=None) -> int:
                     _store_joint(db, g.start[:10], g.home, g.away, la, lb, res.joint_prob)
             except (ValueError, KeyError):
                 continue        # неподдерживаемая нога — комбо по ней запрещено
+    _update_anomaly(db, g.start[:10])
     db.commit()
     return decide(db)
+
+
+def _update_anomaly(db, day: str) -> None:
+    """Колонка anomaly (спека 22.12): Пари отклоняется от среднего кэфа 3+
+    us-БК >2%. Только пометка/отображение — EV/гейты/стейки не меняются."""
+    from . import us_odds
+    try:
+        rows = db.execute("SELECT rowid AS rid, sport, home, away, price, ref "
+                          "FROM vbank_cands WHERE day=? AND src='ru'",
+                          (day,)).fetchall()
+    except sqlite3.Error:
+        return
+    for r in rows:
+        m, s, p = _cand_key(dict(r))
+        c = us_odds.consensus_for_leg(db, r["sport"], r["home"], r["away"], m, s, p)
+        a = 1 if us_odds.check_anomaly(r["price"], c) else 0
+        db.execute("UPDATE vbank_cands SET anomaly=? WHERE rowid=?", (a, r["rid"]))
+    db.commit()
 
 
 def _extra_legs(db, home: str, away: str) -> List[dict]:

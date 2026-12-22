@@ -93,6 +93,20 @@ def test_combo_low_odds_not_shown(tmp_path, monkeypatch):
     assert "— пока нет" in settle_loop.render_combo_candidates([])
 
 
+def test_nba_fact_flags_no_goalie(tmp_path):
+    from footy import team_form
+    db, _ = _db(tmp_path)
+    db.executescript(team_form.NBA_SCHEMA)
+    _seed(db)
+    db.execute("INSERT INTO nba_team_form (team, taken_at, b2b_flag, losing_streak) "
+               "VALUES ('Бостон', ?, 1, 4)", (NOW.isoformat(),))
+    db.commit()
+    p = next(x for x in pp.collect_picks(db, now=NOW) if x["sport"] == "nba")
+    assert "B2B Бостон" in p["fact_flags"] and "streak:4 Бостон" in p["fact_flags"]
+    assert not any(f.startswith("goalie:") for f in p["fact_flags"])
+    assert p["fact_color"] == "🔴"
+
+
 def test_report_blocks_regression(tmp_path):
     from footy import picks
     db, path = _db(tmp_path)

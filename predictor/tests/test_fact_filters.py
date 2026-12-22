@@ -17,7 +17,16 @@ KO = "2026-12-23T01:00:00Z"
 def _db(tmp_path):
     db = vbank.connect(str(tmp_path / "ff.db"))
     db.executescript(team_form.SCHEMA)
+    db.executescript(team_form.NBA_SCHEMA)
     return db
+
+
+def _nba_form(db, team, **cols):
+    names = ["team", "taken_at"] + list(cols)
+    ph = ", ".join("?" * len(names))
+    db.execute(f"INSERT INTO nba_team_form ({', '.join(names)}) VALUES ({ph})",
+               (team, NOW.isoformat(), *cols.values()))
+    db.commit()
 
 
 def _form(db, team, **cols):
@@ -118,7 +127,39 @@ def test_fact_goalie_unconfirmed_reduces_confidence(tmp_path):
     assert not c["fact_blocked"]
 
 
-def test_nba_strategy_not_gated_by_fact(tmp_path):
+def test_nba_strategy_clean_passes(tmp_path):
     db = _db(tmp_path)
+    _nba_form(db, "H", b2b_flag=0, losing_streak=0)
     _cand(db, sport="basketball", padj=0.70, price=1.60)   # EV +12%
-    assert vbank.decide(db, now=NOW) == 1   # NBA fact-гейты не применяют
+    assert vbank.decide(db, now=NOW) == 1   # чистая NBA-нога проходит
+
+
+def test_nba_b2b_blocks(tmp_path):
+    db = _db(tmp_path)
+    _nba_form(db, "H", b2b_flag=1, losing_streak=0)   # travel у NBA нет
+    ok, reason, _ = vbank.check_fact_filters(db, "H", "A", "home", NOW,
+                                             sport="basketball")
+    assert ok is False and reason == "B2B"
+    _cand(db, sport="basketball", side="home", padj=0.80, price=1.55)
+    assert vbank.decide(db, now=NOW) == 0
+    db.execute("DELETE FROM nba_team_form")
+    db.commit()
+    assert vbank.decide(db, now=NOW) == 1   # контроль: без B2B проходит
+
+
+def test_nba_streak_blocks(tmp_path):
+    db = _db(tmp_path)
+    _nba_form(db, "H", b2b_flag=0, losing_streak=4)
+    ok, reason, _ = vbank.check_fact_filters(db, "H", "A", "home", NOW,
+                                             sport="basketball")
+    assert ok is False and "серия 4" in reason
+    _cand(db, sport="basketball", side="home", padj=0.80, price=1.55)
+    assert vbank.decide(db, now=NOW) == 0
+
+
+def test_nba_no_goalie_reduction(tmp_path):
+    db = _db(tmp_path)
+    _nba_form(db, "H", b2b_flag=0, losing_streak=0)   # goalie_status у NBA нет
+    ok, reason, conf = vbank.check_fact_filters(db, "H", "A", "home", NOW,
+                                                sport="basketball")
+    assert ok is True and conf == 1.0     # вратарский ×0.9 только для NHL

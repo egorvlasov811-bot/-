@@ -52,7 +52,7 @@ def test_morning_report_role_and_gates_untouched(tmp_path, monkeypatch):
     db.commit()
     rep = settle_loop.morning_report(db, date=DAY, now=NOW)
     assert rep["real"][0]["price_role"] == "🧩клей"
-    assert "@1.38 🧩клей" in settle_loop.render_report(rep)
+    assert "@1.38 (Пари) 🧩клей" in settle_loop.render_report(rep)
     # гейты не зависят от роли: decide/premium с подменённой ролью дают то же
     base_decide = vbank.decide(db, now=NOW)
     base_premium = vbank.premium_decide(db, now=NOW)

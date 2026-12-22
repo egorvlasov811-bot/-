@@ -175,16 +175,20 @@ def _abbr(team: str) -> str:
 FACT_TRAVEL_BADGE_KM = 500   # плашка travel (отображение); гейт отбора — 1000
 
 
-def fact_flags(db, home: str, away: str, now: Optional[datetime] = None):
+def fact_flags(db, home: str, away: str, now: Optional[datetime] = None,
+               sport: str = "nhl"):
     """Плашки fact-check у ноги (спека 22.12, только отображение): флаги обеих
     команд с аббревиатурой + цвет 🟢/🟡/🔴 — 🔴 при 2+ флагах или B2B+travel>1000.
-    Не гейт: EV/prob/отбор не зависят от плашек."""
+    NBA: b2b/streak (travel и goalie у NBA нет). Не гейт: EV/prob/отбор не
+    зависят от плашек."""
     from . import team_form
     now = now or datetime.now(timezone.utc)
+    nba = (sport or "").lower() in ("basketball", "nba")
     flags, hot = [], False
     for team in (home, away):
         try:
-            f = team_form.latest(db, team, now)
+            f = (team_form.latest_nba(db, team, now) if nba
+                 else team_form.latest(db, team, now))
         except Exception:
             f = None
         if not f:
@@ -198,9 +202,10 @@ def fact_flags(db, home: str, away: str, now: Optional[datetime] = None):
             flags.append(f"travel:{km:.0f}км {ab}")
         if (f.get("losing_streak") or 0) >= 3:
             flags.append(f"streak:{f['losing_streak']} {ab}")
-        gs = f.get("goalie_status") or "unknown"
-        if gs != "confirmed":
-            flags.append(f"goalie:{gs} {ab}")
+        if not nba:
+            gs = f.get("goalie_status") or "unknown"
+            if gs != "confirmed":
+                flags.append(f"goalie:{gs} {ab}")
         if b2b and km > 1000:
             hot = True
     color = "🔴" if (hot or len(flags) >= 2) else ("🟡" if flags else "🟢")
@@ -450,7 +455,8 @@ def collect_picks(db, sport: Optional[str] = None, min_prob: float = MIN_PROB,
                 p["is_value"] = (p["ev"] >= BOT_MIN_EV
                                  and not _overconfident(p["prob_adj"], p["price"]))
         # плашки fact-check у ноги (22.12, только отображение, не гейт)
-        p["fact_flags"], p["fact_color"] = fact_flags(db, p["home"], p["away"], now)
+        p["fact_flags"], p["fact_color"] = fact_flags(
+            db, p["home"], p["away"], now, sport=p["sport"])
         p["corridor_min"], p["corridor_max"] = vbank.corridor_bounds(
             p["market"], p["side"], db)
         p["price_in_corridor"] = vbank.check_price_corridor(

@@ -358,6 +358,18 @@ CREATE TABLE IF NOT EXISTS nba_team_form (
 """
 
 
+def latest_nba(db: sqlite3.Connection, team: str, now: datetime) -> Optional[dict]:
+    """Последняя shadow-строка NBA команды не позже now (только чтение).
+    travel_km/goalie_status у NBA нет — источник не даёт перелёты/вратарей."""
+    try:
+        r = db.execute("SELECT * FROM nba_team_form WHERE team=? AND taken_at<=? "
+                       "ORDER BY taken_at DESC LIMIT 1",
+                       (team, now.isoformat())).fetchone()
+    except sqlite3.OperationalError:
+        return None
+    return dict(r) if r else None
+
+
 def season_win_rates(db: sqlite3.Connection, sport: str = "nhl") -> Dict[str, float]:
     """Winrate за весь сезон по всем сыгранным матчам (дедуп снимков MAX(id));
     только чтение, 0 API. Для form_trend периодных ног (сезон/L10/L5)."""

@@ -1169,9 +1169,26 @@ def render_premium_legs(rows: list) -> str:
         return "\n".join(lines)
     for c in rows:
         mark = f" {_RES_MARK[c['result']]}" if c["result"] in _RES_MARK else ""
+        anom = " ⚠️ anomaly" if c.get("anomaly") else ""
         lines.append(f"• {_esc(c['home'])} — {_esc(c['away'])}: {_esc(c['bet'])} "
                      f"p{c['padj']:.0%} @{c['price']:.2f} EV{c['ev']:+.1%} "
-                     f"used={c['used']}{mark}")
+                     f"used={c['used']}{mark}{anom}")
+    return "\n".join(lines)
+
+
+def render_anomalies(rows: list) -> str:
+    """⚠️ Аномалии Пари (спека 22.12): ноги, где Пари отклоняется от среднего
+    кэфа 3+ us-БК >2%. Только отображение."""
+    lines = ["", "*⚠️ Аномалии Пари (vs консенсус 3+ БК, >2%):*"]
+    if not rows:
+        lines.append("• аномалий за день нет")
+        return "\n".join(lines)
+    for c in rows:
+        an = c.get("anomaly_info") or {}
+        dev = (f" {an['dev'] * 100:+.1f}% vs консенсус {an['consensus']:.2f} "
+               f"({an['n']} БК)") if an else ""
+        lines.append(f"• {_esc(c['home'])} — {_esc(c['away'])}: {_esc(c['bet'])} "
+                     f"@{c['price']:.2f} (Пари){dev}")
     return "\n".join(lines)
 
 
@@ -1232,10 +1249,13 @@ def morning_report(db, date: Optional[str] = None,
         t["us_best"] = us0.best_for_leg(db, t["sport"], t["home"], t["away"],
                                         pm.get("market"), pm.get("side"),
                                         pm.get("point"))
+        t["anomaly_info"] = us0.anomaly_for_leg(
+            db, t["sport"], t["home"], t["away"], pm.get("market"),
+            pm.get("side"), pm.get("point"), t["price"])
     try:   # плашки fact-check у ног отчёта (22.12, только отображение)
         for t in tips:
             t["fact_flags"], t["fact_color"] = pp0.fact_flags(
-                db, t["home"], t["away"], now)
+                db, t["home"], t["away"], now, sport=t["sport"])
     except Exception:
         pass
     won = [t for t in tips if t["result"] == 1]
@@ -1271,7 +1291,10 @@ def morning_report(db, date: Optional[str] = None,
                     db, r["sport"], parts[0], parts[1],
                     r["market"], r["side"], r["point"])
                 real[-1]["fact_flags"], real[-1]["fact_color"] = pp0.fact_flags(
-                    db, parts[0], parts[1], now)
+                    db, parts[0], parts[1], now, sport=r["sport"])
+                real[-1]["anomaly_info"] = us0.anomaly_for_leg(
+                    db, r["sport"], parts[0], parts[1],
+                    r["market"], r["side"], r["point"], r["odds"])
     except Exception:
         pass
     shadow, shadow_cats, sh_sports = None, [], []
@@ -1297,6 +1320,18 @@ def morning_report(db, date: Optional[str] = None,
     combos = []
     try:   # 🎲 комбо-кандидаты из рабочих паттернов — только наблюдение
         combos = build_combo_candidates(db, day, now=now)
+    except Exception:
+        pass
+    anomalies = []
+    try:   # ⚠️ аномалии Пари vs консенсус us (22.12, только отображение)
+        from . import vbank
+        for r in db.execute("SELECT * FROM vbank_cands WHERE day=? AND src='ru' "
+                            "AND anomaly=1 ORDER BY home, away, bet", (day,)):
+            c = dict(r)
+            m, s, p = vbank._cand_key(c)
+            c["anomaly_info"] = us0.anomaly_for_leg(
+                db, c["sport"], c["home"], c["away"], m, s, p, c["price"])
+            anomalies.append(c)
     except Exception:
         pass
     conf_grades = {}
@@ -1350,7 +1385,7 @@ def morning_report(db, date: Optional[str] = None,
             "shadow": shadow, "shadow_cats": shadow_cats,
             "shadow_sports": sh_sports,
             "premium_legs": prem_legs, "value_top": vtop, "cat_table": cat_tbl,
-            "combo_candidates": combos,
+            "combo_candidates": combos, "anomalies": anomalies,
             "conf_grades": conf_grades, "patterns": patterns,
             "bank": extras["bank"], "facts": extras["facts"],
             "periods": extras["periods"], "antilist": extras["antilist"],
@@ -1396,8 +1431,12 @@ def render_report(rep: dict) -> str:
         ff = (f" {t['fact_color']} [{', '.join(t['fact_flags'])}]"
               if t.get("fact_flags") else
               (f" {t['fact_color']}" if t.get("fact_color") else ""))
+        an = t.get("anomaly_info")
+        anom = (f" ⚠️ anomaly: Пари {an['dev'] * 100:+.1f}% vs консенсус "
+                f"{an['consensus']:.2f} ({an['n']} БК)"
+                if an and an["anomaly"] else "")
         return (f"• [{t['source']}] {_esc(t['home'])} — {_esc(t['away'])}: "
-                f"{_esc(t['bet'])} @{t['price']:.2f}{role}{us}{ff}\n"
+                f"{_esc(t['bet'])} @{t['price']:.2f} (Пари){role}{us}{ff}{anom}\n"
                 f"  модель {pct(a['prob'])} против {market_s}{trend} · {ev_s} — {why}")
 
     if rep["top_missed"]:
@@ -1422,8 +1461,13 @@ def render_report(rep: dict) -> str:
             ff = (f" {r['fact_color']} [{', '.join(r['fact_flags'])}]"
                   if r.get("fact_flags") else
                   (f" {r['fact_color']}" if r.get("fact_color") else ""))
+            an = r.get("anomaly_info")
+            anom = (f" ⚠️ anomaly: Пари {an['dev'] * 100:+.1f}% vs консенсус "
+                    f"{an['consensus']:.2f} ({an['n']} БК)"
+                    if an and an["anomaly"] else "")
             lines.append(f"{mark} {_esc(r['match'])}: {r['market']} {r['side']} "
-                         f"{r['point'] or ''}{trend} @{r['odds']:.2f}{role}{us}{ff}{pnl}{clv}")
+                         f"{r['point'] or ''}{trend} @{r['odds']:.2f} (Пари)"
+                         f"{role}{us}{ff}{anom}{pnl}{clv}")
     if rep.get("shadow") is not None:
         from . import real_bets as rb
         lines += ["", rb.render_shadow(rep["shadow"])]
@@ -1433,6 +1477,8 @@ def render_report(rep: dict) -> str:
         lines.append(render_shadow_sports(rep["shadow_sports"]))
     if rep.get("premium_legs") is not None:
         lines.append(render_premium_legs(rep["premium_legs"]))
+    if rep.get("anomalies") is not None:
+        lines.append(render_anomalies(rep["anomalies"]))
     if rep.get("value_top") is not None:
         lines.append(render_value_top(rep["value_top"]))
     if rep.get("cat_table"):
