@@ -276,6 +276,20 @@ def resolve_closing(db, row) -> Optional[float]:
                 r = None
             if r and r["ml_home" if side == "home" else "ml_away"]:
                 return r["ml_home" if side == "home" else "ml_away"]
+    if _is_period_market(market):
+        # периодных рынков в nhl_lines нет: закрытие — кэф Пари последней
+        # предматчевой строки extra_lines по тому же исходу
+        try:
+            r = db.execute(
+                "SELECT ru FROM extra_lines WHERE home=? AND away=? AND market=? "
+                "AND side=? AND point=? AND taken_at <= ? AND ru IS NOT NULL "
+                "ORDER BY taken_at DESC LIMIT 1",
+                (g["home"], g["away"], market, side, row["point"] or "",
+                 g["start"])).fetchone()
+        except sqlite3.OperationalError:
+            r = None
+        if r and r["ru"]:
+            return round(r["ru"], 3)
     try:
         r = db.execute(
             f"SELECT l.fair FROM {l_t} l JOIN {s_t} s ON s.id = l.snapshot_id "
@@ -693,6 +707,82 @@ def record_shadow(db, v, sport: str, now: Optional[datetime] = None) -> int:
         add_bet(db, date=day, sport=sport, match=match, market=mk, side=sd,
                 point=pt, stake_pct=0, odds=price, fair_prob=b.prob, ev=ev,
                 note="shadow: не для ставки", origin="shadow", now=now)
+        n += 1
+    return n
+
+
+PERIOD_MARKETS = ("ptot", "totals_p", "team_totals_p", "spreads_p")
+
+
+def _is_period_market(market: str) -> bool:
+    return market == "ptot" or market.startswith(PERIOD_MARKETS[1:])
+
+
+def record_shadow_extra(db, v, sport: str, now: Optional[datetime] = None) -> int:
+    """Shadow-ноги периодных рынков матча (спека 22.12): последние строки
+    extra_lines с ценой Пари и модельной p → real_bets origin='shadow',
+    stake 0, дедуп (date, match, market, side, point). Только NHL: у NBA
+    нет счёта по половинам/четвертям, ноги висели бы open вечно. Грейд —
+    evening-settle (hj.outcome с голами по периодам)."""
+    if sport != "nhl":
+        return 0
+    now = now or datetime.now(timezone.utc)
+    g = v.game
+    day = g.start[:10]
+    match = f"{g.home} vs {g.away}"
+    try:
+        rows = db.execute(
+            "SELECT market, side, point, fair, ru FROM extra_lines "
+            "WHERE home=? AND away=? AND ru IS NOT NULL AND fair IS NOT NULL "
+            "ORDER BY taken_at DESC", (g.home, g.away)).fetchall()
+    except sqlite3.Error:
+        return 0
+    seen, n = set(), 0
+    for r in rows:
+        k = (r["market"], r["side"], r["point"])
+        if k in seen or not _is_period_market(r["market"]):
+            continue
+        seen.add(k)
+        if db.execute("SELECT 1 FROM real_bets WHERE origin='shadow' AND date=? "
+                      'AND "match"=? AND market=? AND side=? AND point=?',
+                      (day, match, *k)).fetchone():
+            continue
+        add_bet(db, date=day, sport=sport, match=match, market=r["market"],
+                side=r["side"], point=r["point"] or "", stake_pct=0,
+                odds=r["ru"], fair_prob=r["fair"], ev=r["fair"] * r["ru"] - 1,
+                note="shadow: периодный рынок", origin="shadow", now=now)
+        n += 1
+    return n
+
+
+def backfill_shadow_extra(db, now: Optional[datetime] = None) -> int:
+    """Разовый бэкфилл: все периодные ноги extra_lines (NHL, последняя строка
+    на исход) → shadow-строки за день матча, если их ещё нет. Идемпотентно;
+    грейд сыгранных — обычным evening-settle."""
+    now = now or datetime.now(timezone.utc)
+    try:
+        rows = db.execute(
+            "SELECT home, away, start, market, side, point, fair, ru FROM extra_lines "
+            "WHERE sport='hockey' AND ru IS NOT NULL AND fair IS NOT NULL "
+            "ORDER BY taken_at DESC").fetchall()
+    except sqlite3.Error:
+        return 0
+    seen, n = set(), 0
+    for r in rows:
+        k = (r["home"], r["away"], r["market"], r["side"], r["point"])
+        if k in seen or not _is_period_market(r["market"]):
+            continue
+        seen.add(k)
+        day = (r["start"] or "")[:10]
+        match = f"{r['home']} vs {r['away']}"
+        if db.execute("SELECT 1 FROM real_bets WHERE origin='shadow' AND date=? "
+                      'AND "match"=? AND market=? AND side=? AND point=?',
+                      (day, match, r["market"], r["side"], r["point"])).fetchone():
+            continue
+        add_bet(db, date=day, sport="nhl", match=match, market=r["market"],
+                side=r["side"], point=r["point"] or "", stake_pct=0,
+                odds=r["ru"], fair_prob=r["fair"], ev=r["fair"] * r["ru"] - 1,
+                note="shadow: периодный рынок (бэкфилл)", origin="shadow", now=now)
         n += 1
     return n
 

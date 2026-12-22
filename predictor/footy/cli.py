@@ -673,7 +673,8 @@ def cmd_evening_settle(args: argparse.Namespace) -> int:
 
 
 def cmd_morning_report(args: argparse.Namespace) -> int:
-    """Отчёт за вчера: winrate, CLV, топ-3 промаха/захода с разбором."""
+    """Отчёт за день (авто-дата по МСК: до 12:00 — вчера, после — сегодня;
+    --date приоритетнее): winrate, CLV, топ-3 промаха/захода с разбором."""
     _load_dotenv()
     from . import settle_loop
     from . import journal

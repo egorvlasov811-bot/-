@@ -51,6 +51,19 @@ def _target_day(date: Optional[str], now: datetime) -> str:
     return (now.astimezone(MSK) - timedelta(days=1)).date().isoformat()
 
 
+def _report_day(date: Optional[str], now: datetime) -> str:
+    """Авто-дата morning-report (спека 22.12): до 12:00 МСК — вчерашний день
+    (ночные матчи 2–5 утра лежат в нём по UTC-дате старта), после — сегодняшний
+    (дневные/вечерние матчи). Явный --date всегда приоритетнее. Evening-settle
+    остаётся на _target_day (всегда вчера)."""
+    if date:
+        return _target_day(date, now)
+    msk = now.astimezone(MSK)
+    if msk.hour < 12:
+        return (msk - timedelta(days=1)).date().isoformat()
+    return msk.date().isoformat()
+
+
 def _real_result(db, row) -> Optional[str]:
     """Исход реальной ставки по финальному счёту из журналов НХЛ/НБА.
     None — счёт неизвестен или спорт не поддерживается (футбол вручную)."""
@@ -87,7 +100,9 @@ def _real_result(db, row) -> Optional[str]:
     if sport == "NHL":
         o = hj.outcome(market, side, row["point"] or "", r["hg"], r["ag"],
                        r.get("last_period"),
-                       periods=(r.get("p1"), r.get("p2"), r.get("p3")))
+                       periods=(r.get("p1"), r.get("p2"), r.get("p3")),
+                       team_periods=(r.get("hp1"), r.get("ap1"), r.get("hp2"),
+                                     r.get("ap2"), r.get("hp3"), r.get("ap3")))
     else:
         o = bj.outcome(market, side, row["point"] or "", r["hs"], r["as_"])
     return {1: "won", 0: "void", -1: "lost"}.get(o)
@@ -912,6 +927,58 @@ def render_value_top(rows: list) -> str:
     return "\n".join(lines)
 
 
+CAT_DAYS = 7
+
+
+def category_table(db, day: str, days: int = CAT_DAYS) -> list:
+    """📊 Категории за days дней до дня отчёта: период / премиум / валуй /
+    можно (приоритет в этом порядке; прочие EV-ноги в таблицу не входят).
+    Источник real_bets origin IN ('shadow','strategy') — модельные контуры,
+    manual-купоны не смешиваем. winrate=won/(won+lost), avg CLV по ненулевым.
+    Только отображение."""
+    from . import real_bets as rb, vbank
+    d0 = (datetime.fromisoformat(day) - timedelta(days=days)).date().isoformat()
+    try:
+        rows = [dict(r) for r in db.execute(
+            "SELECT * FROM real_bets WHERE origin IN ('shadow','strategy') "
+            "AND date>=? AND date<=?", (d0, day))]
+    except sqlite3.Error:
+        return []
+    cats = [("период", lambda r: rb._is_period_market(r["market"] or "")),
+            ("премиум", lambda r: (r["fair_prob"] or 0) >= vbank.PREMIUM_MIN_P
+             and (r["odds"] or 0) >= PREMIUM_MIN_PRICE and (r["ev"] or 0) > 0),
+            ("валуй", lambda r: (r["ev"] or 0) >= 0.08),
+            ("можно", lambda r: 0.03 <= (r["ev"] or 0) < 0.08)]
+    out, taken = [], set()
+    for name, pred in cats:
+        cat = [r for r in rows if id(r) not in taken and pred(r)]
+        taken.update(id(r) for r in cat)
+        won = sum(1 for r in cat if r["actual_result"] == "won")
+        lost = sum(1 for r in cat if r["actual_result"] == "lost")
+        void = sum(1 for r in cat if r["actual_result"] == "void")
+        clvs = [r["clv"] for r in cat if r["clv"] is not None]
+        out.append({"name": name, "n": len(cat), "won": won, "lost": lost,
+                    "void": void, "open": len(cat) - won - lost - void,
+                    "winrate": won / (won + lost) if won + lost else None,
+                    "avg_clv": sum(clvs) / len(clvs) if clvs else None,
+                    "clv_n": len(clvs)})
+    return out
+
+
+def render_category_table(cats: list) -> str:
+    lines = ["", f"*📊 Категории за {CAT_DAYS} дней (winrate/CLV):*"]
+    if not any(c["n"] for c in cats):
+        lines.append("• нет ставок модельных контуров за 7 дней")
+        return "\n".join(lines)
+    for c in cats:
+        wr = f"{c['winrate'] * 100:.0f}%" if c["winrate"] is not None else "—"
+        cl = f"{c['avg_clv'] * 100:+.1f}%" if c["avg_clv"] is not None else "—"
+        lines.append(f"• {c['name']}: n={c['n']}, ✅{c['won']} ❌{c['lost']} "
+                     f"↩️{c['void']} ⏳{c['open']}, winrate {wr}, "
+                     f"avg CLV {cl} (n={c['clv_n']})")
+    return "\n".join(lines)
+
+
 PREMIUM_MIN_PRICE = 1.25   # спека 22.12: кэф≥1.25 для premium-блока отчёта
 
 
@@ -967,11 +1034,12 @@ def render_premium_legs(rows: list) -> str:
 
 def morning_report(db, date: Optional[str] = None,
                    now: Optional[datetime] = None) -> dict:
-    """Отчёт за день (деф. вчерашний по МСК): советы betting_journal +
-    реальные ставки. Ничего не рассчитывает — только читает результаты."""
+    """Отчёт за день (авто-дата по МСК: до 12:00 — вчера, после — сегодня;
+    явный date приоритетнее): советы betting_journal + реальные ставки.
+    Ничего не рассчитывает — только читает результаты."""
     from . import advice_journal as aj
     now = now or datetime.now(timezone.utc)
-    day = _target_day(date, now)
+    day = _report_day(date, now)
     aj.sync(db, now)
     tips = [dict(r) for r in db.execute(
         "SELECT * FROM betting_journal WHERE kind='tip' "
@@ -1072,6 +1140,11 @@ def morning_report(db, date: Optional[str] = None,
         vtop = value_top(db, day)
     except Exception:
         pass
+    cat_tbl = []
+    try:   # 📊 категории за 7 дней: период/премиум/валуй/можно
+        cat_tbl = category_table(db, day)
+    except Exception:
+        pass
     conf_grades = {}
     try:   # 👁️ все советы дня по категориям confidence (аналитика, не банк)
         for sp in ("nhl", "nba"):
@@ -1114,10 +1187,12 @@ def morning_report(db, date: Optional[str] = None,
                                "min_n": calibration.BLEND_MIN_N}
     except Exception:
         pass
-    return {"date": day, "lag": lag, "lag_started": lag_started, "blend": blend,
+    return {"date": day,
+            "is_today": day == now.astimezone(MSK).date().isoformat(),
+            "lag": lag, "lag_started": lag_started, "blend": blend,
             "blend_picks": blend_picks,
             "shadow": shadow, "shadow_cats": shadow_cats,
-            "premium_legs": prem_legs, "value_top": vtop,
+            "premium_legs": prem_legs, "value_top": vtop, "cat_table": cat_tbl,
             "conf_grades": conf_grades, "patterns": patterns,
             "bank": extras["bank"], "facts": extras["facts"],
             "periods": extras["periods"], "antilist": extras["antilist"],
@@ -1136,7 +1211,8 @@ def render_report(rep: dict) -> str:
     """Текст отчёта для Telegram (Markdown) и дашборда."""
     s = rep["summary"]
     pct = lambda x: "—" if x is None else f"{x * 100:.1f}%"
-    lines = [f"📊 *Вчерашний отчёт — {rep['date']}*",
+    title = "Отчёт за день" if rep.get("is_today") else "Вчерашний отчёт"
+    lines = [f"📊 *{title} — {rep['date']}*",
              f"Советов: {s['n']} · зашло {s['won']} (winrate {pct(s['winrate'])}) · "
              f"P&L {s['profit']:+.2f} ед."]
     if s["avg_clv"] is not None:
@@ -1193,6 +1269,8 @@ def render_report(rep: dict) -> str:
         lines.append(render_premium_legs(rep["premium_legs"]))
     if rep.get("value_top") is not None:
         lines.append(render_value_top(rep["value_top"]))
+    if rep.get("cat_table"):
+        lines.append(render_category_table(rep["cat_table"]))
     cg = rep.get("conf_grades") or {}
     if any(cg.values()):
         lines += ["", "👁️ *Советы модели по категориям* (все советы дня, аналитика без P&L):"]

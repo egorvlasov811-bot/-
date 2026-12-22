@@ -7,7 +7,7 @@ import pytest
 
 from footy import advice_journal as aj, cli, picks, real_bets as rb, settle_loop
 
-NOW = datetime(2026, 12, 16, 20, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 16, 6, 0, tzinfo=timezone.utc)   # 09:00 МСК — утро авто-даты
 YDAY = "2026-12-15"
 KO = "2026-12-15T12:00:00+00:00"
 
@@ -197,7 +197,8 @@ def test_daily_alerts_appends_report_without_touching_logic(tmp_path, monkeypatc
     # отчёт — в конце, после основного текста (правил риска в «нет валуев» нет)
     assert "Правила риск" not in sent[0] or \
         sent[0].index("Вчерашний отчёт") > sent[0].index("Правила риск")
-    block = settle_loop.render_report(settle_loop.morning_report(db, now=NOW))
+    block = settle_loop.render_report(settle_loop.morning_report(db, date=YDAY,
+                                                                 now=NOW))
     assert sent[0].endswith(block)
     sent.clear()
     da.send_daily_picks(db, send=lambda c, t: sent.append(t), recipients=[1],

@@ -82,7 +82,7 @@ def test_morning_shadow_block_without_pnl(tmp_path):
                          market="totals", side="over", point="5.5", stake_pct=0,
                          odds=1.55, fair_prob=0.66, origin="shadow")
         rb.settle_bet(db, bid, res, now=NOW, closing=1.5)
-    rep = settle_loop.morning_report(db, now=NOW)
+    rep = settle_loop.morning_report(db, date=DAY, now=NOW)
     sh = rep["shadow"]
     assert sh["n"] == 2 and sh["won"] == 1 and sh["winrate"] == 0.5
     assert sh["avg_clv"] is not None

@@ -85,7 +85,7 @@ def test_groups_and_clv_and_morning_block(tmp_path):
     assert by["валуй"]["winrate"] == 0.5
     assert by["валуй"]["avg_clv"] is not None
     assert by["можно (маржа Пари)"]["won"] == 1
-    rep = settle_loop.morning_report(db, now=NOW)
+    rep = settle_loop.morning_report(db, date=DAY, now=NOW)
     assert rep["conf_grades"]["nhl"]
     text = settle_loop.render_report(rep)
     assert "Советы модели по категориям" in text

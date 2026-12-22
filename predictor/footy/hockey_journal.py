@@ -228,6 +228,13 @@ def outcome(market: str, side: str, point: str, hg: int, ag: int,
         if not periods or len(periods) < 3 or periods[int(p) - 1] is None or x is None:
             return None
         return sgn(periods[int(p) - 1] - x) * (1 if ou == "over" else -1)
+    if market.startswith("totals_p"):
+        # тотал N-го периода (extra_lines): side over/under, нужны голы периода
+        p = int(market.rsplit("_", 1)[1][1:])
+        x = _num(point)
+        if not periods or len(periods) < 3 or periods[p - 1] is None or x is None:
+            return None
+        return sgn(periods[p - 1] - x) * (1 if side == "over" else -1)
     if market in ("reg1x2", "regdc", "regtot", "regsp", "team"):
         if last_period in ("OT", "SO"):
             hg, ag = (hg - 1, ag) if hg > ag else (hg, ag - 1)
@@ -447,6 +454,7 @@ def snapshot_all(service, db: sqlite3.Connection, hours: float = 30.0,
             try:   # shadow-советы (stake=0) для утренней аналитики; сбой не ломает снимок
                 from . import real_bets as rb
                 rb.record_shadow(db, v, "nhl", now)
+                rb.record_shadow_extra(db, v, "nhl", now)
             except Exception as e:
                 print(f"NHL shadow: {e}")
             if record(db, v, now):
