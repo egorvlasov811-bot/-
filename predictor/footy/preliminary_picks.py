@@ -172,6 +172,41 @@ def _abbr(team: str) -> str:
     return team
 
 
+FACT_TRAVEL_BADGE_KM = 500   # плашка travel (отображение); гейт отбора — 1000
+
+
+def fact_flags(db, home: str, away: str, now: Optional[datetime] = None):
+    """Плашки fact-check у ноги (спека 22.12, только отображение): флаги обеих
+    команд с аббревиатурой + цвет 🟢/🟡/🔴 — 🔴 при 2+ флагах или B2B+travel>1000.
+    Не гейт: EV/prob/отбор не зависят от плашек."""
+    from . import team_form
+    now = now or datetime.now(timezone.utc)
+    flags, hot = [], False
+    for team in (home, away):
+        try:
+            f = team_form.latest(db, team, now)
+        except Exception:
+            f = None
+        if not f:
+            continue
+        ab = _abbr(team)
+        b2b = (f.get("b2b_flag") or 0) == 1
+        km = f.get("travel_km") or 0.0
+        if b2b:
+            flags.append(f"B2B {ab}")
+        if km > FACT_TRAVEL_BADGE_KM:
+            flags.append(f"travel:{km:.0f}км {ab}")
+        if (f.get("losing_streak") or 0) >= 3:
+            flags.append(f"streak:{f['losing_streak']} {ab}")
+        gs = f.get("goalie_status") or "unknown"
+        if gs != "confirmed":
+            flags.append(f"goalie:{gs} {ab}")
+        if b2b and km > 1000:
+            hot = True
+    color = "🔴" if (hot or len(flags) >= 2) else ("🟡" if flags else "🟢")
+    return flags, color
+
+
 def _form_side(row: Optional[dict], team: str, mapping: dict) -> Optional[dict]:
     """mapping: ключ карточки -> колонка nhl_team_form; нет значения — None."""
     if row is None or row.get(next(iter(mapping.values()))) is None:
@@ -397,6 +432,25 @@ def collect_picks(db, sport: Optional[str] = None, min_prob: float = MIN_PROB,
         streak = (p["features"].get("losing_streak") or {}).get(ts)
         p["losing_streak"] = streak
         p["is_stopping_team"] = vbank.is_stopping_team(streak)
+        # fact-check гейты отбора (спека 22.12): только premium/strategy, NHL;
+        # shadow-контур не трогается. ⛔-пометка в payload + снижение confidence
+        p["fact_blocked"] = False
+        p["fact_reason"] = ""
+        if p["sport"] == "nhl":
+            backed = (p.get("team_side") if p.get("is_team_total")
+                      else (p.get("side") if p.get("side") in ("home", "away")
+                            else None))
+            ok, reason, conf = vbank.check_fact_filters(
+                db, p["home"], p["away"], backed, now)
+            p["fact_blocked"] = not ok
+            p["fact_reason"] = reason
+            if conf < 1.0:
+                p["prob_adj"] = p["prob_adj"] * conf
+                p["ev"] = p["prob_adj"] * p["price"] - 1
+                p["is_value"] = (p["ev"] >= BOT_MIN_EV
+                                 and not _overconfident(p["prob_adj"], p["price"]))
+        # плашки fact-check у ноги (22.12, только отображение, не гейт)
+        p["fact_flags"], p["fact_color"] = fact_flags(db, p["home"], p["away"], now)
         p["corridor_min"], p["corridor_max"] = vbank.corridor_bounds(
             p["market"], p["side"], db)
         p["price_in_corridor"] = vbank.check_price_corridor(
@@ -590,6 +644,8 @@ def render(picks: List[dict], min_ev: Optional[float] = None) -> str:
                      if p.get("form_trend") else "")
                   + f" | EV {p['ev'] * 100:+.1f}% | кэф Пари {p['price']:.2f}"
                   + (f" {p['price_role']}" if p.get("price_role") else "")
+                  + (f" {p['fact_color']} [{', '.join(p['fact_flags'])}]"
+                     if p.get("fact_flags") else f" {p.get('fact_color', '')}")
                   + (f" · лучшая {p['best_price']:.2f}" if p.get("best_price") else ""),
                   (f"💎 валуй EV {p['ev'] * 100:+.1f}%" if p["is_value"] else
                    ("⚠️ overconfidence (модель >75%, рынок <70%) — не для банка"
@@ -622,6 +678,8 @@ def render(picks: List[dict], min_ev: Optional[float] = None) -> str:
         if p.get("is_stopping_team"):
             word = "поражения" if 2 <= p["losing_streak"] <= 4 else "поражений"
             lines.append(f"🛑 стоп-команда ({p['losing_streak']} {word} подряд)")
+        if p.get("fact_blocked"):
+            lines.append(f"⛔ fact-filter: {p['fact_reason']}")
         oh, oa = p.get("ot_rate_home"), p.get("ot_rate_away")
         if oh is not None or oa is not None:
             fh_ = f"{oh * 100:.0f}%" if oh is not None else "—"

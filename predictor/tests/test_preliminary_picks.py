@@ -186,8 +186,8 @@ def test_pdo_overheat_flag_display_only(tmp_path):
     cold = pp.collect_picks(db, now=NOW)
     col = next(p for p in cold if p["home"] == "Колорадо")
     assert col["pdo_overheated"] == {"home": False, "away": False}
-    db.execute("INSERT INTO nhl_team_form (team, taken_at, last10_pdo) "
-               "VALUES ('Колорадо', ?, 1.08)", (NOW.isoformat(),))
+    db.execute("INSERT INTO nhl_team_form (team, taken_at, last10_pdo, goalie_status) "
+               "VALUES ('Колорадо', ?, 1.08, 'confirmed')", (NOW.isoformat(),))
     db.commit()
     hot = pp.collect_picks(db, now=NOW)
     h = next(p for p in hot if p["home"] == "Колорадо")
@@ -236,8 +236,8 @@ def test_pdo_overheated_never_filters(tmp_path):
     db, path = _db(tmp_path)
     db.executescript(team_form.SCHEMA)
     _seed(db)
-    db.execute("INSERT INTO nhl_team_form (team, taken_at, last10_pdo) "
-               "VALUES ('Колорадо', ?, 1.09)", (NOW.isoformat(),))
+    db.execute("INSERT INTO nhl_team_form (team, taken_at, last10_pdo, goalie_status) "
+               "VALUES ('Колорадо', ?, 1.09, 'confirmed')", (NOW.isoformat(),))
     db.commit()
     vo = pp.collect_picks(db, now=NOW, value_only=True)
     col = next(p for p in vo if p["home"] == "Колорадо")

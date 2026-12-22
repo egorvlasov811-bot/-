@@ -40,9 +40,9 @@ MAX_SHARE = 0.05             # абсолютный аварийный пото�
 SINGLE_MAX_SHARE = 0.007     # одинар: ¼ Келли, но не больше 0.7% банка (норма 0.5–0.7%)
 MIN_STAKE = 30.0             # 0.3% от стартовых 10 000 = 30 (тройник); меньше не ставим
 MIN_EV = 0.05          # «Песок»: одинар от +5% ожидания (18.12: было 0.03)
-# sport-specific порог (20.12): NHL системно в минусе при марже Пари 8-10% —
-# берём только ноги с EV ≥ 8%; остальные спорты — на текущем MIN_EV
-SPORT_MIN_EV = {"hockey": 0.08, "basketball": MIN_EV, "football": MIN_EV}
+# sport-specific порог: NHL 8% (20.12) → 5% (22.12, при 8% strategy давал 0
+# ставок); остальные спорты — на текущем MIN_EV
+SPORT_MIN_EV = {"hockey": 0.05, "basketball": MIN_EV, "football": MIN_EV}
 # NHL: фиксированный стейк 1% банка вместо Келли (20.12): Келли перекашивал
 # стейки в фаворитов 1.1-1.3 при отрицательном ROI контура
 USE_FLAT_STAKE_FOR = ["hockey"]
@@ -88,6 +88,19 @@ def _cand_period(r) -> bool:
     return is_period_market(ref.get("market", ""), r.get("bet", ""), ref.get("key"))
 
 
+PERIOD_BLEND = float(os.environ.get("FOOTY_PERIOD_BLEND", "0.5"))
+# 22.12: доверие периодной rolling-модели снижено — padj периодных ног есть
+# микс модельной оценки и рыночной fair (остальной вес — рынку). Вес читается
+# из calibration_params (сид периодных рынков 0.5), PERIOD_BLEND — fallback.
+
+
+def _period_weight(db, sport: str, market: str) -> float:
+    from . import calibration
+    try:
+        calibration._ensure(db)
+        return calibration.get_blend(sport, db, market)
+    except Exception:
+        return PERIOD_BLEND
 PREMIUM_MIN_ODDS = float(os.environ.get("FOOTY_PREMIUM_MIN_ODDS", "1.25"))
 # 18.12: микро-кэфы 1.09–1.12 не интересны премиуму/пре-премиуму; на одинары
 # «Песка» и ordinary preliminary не действует
@@ -187,6 +200,64 @@ def is_stopping_team(losing_streak) -> bool:
     return (losing_streak or 0) >= 3
 
 
+FACT_CONF_MULT = 0.9   # вратарь не confirmed: −10% confidence (спека 22.12)
+
+
+def _backed_team(c) -> Optional[str]:
+    """Команда, на которую ставит нога: ИТБ/ИТМ — своя сторона, ml/фора/
+    reg1x2 — home/away; общие тоталы и ничья — None (фильтр не применяется)."""
+    market, side, _ = _cand_key(c)
+    if market.startswith("team_totals") or market == "team":
+        s = (side or "").split("_")[0]
+        return {"team1": "home", "team2": "away",
+                "home": "home", "away": "away"}.get(s)
+    return side if side in ("home", "away") else None
+
+
+def check_fact_filters(db, home: str, away: str, backed: Optional[str] = None,
+                       now: Optional[datetime] = None):
+    """Fact-check гейты отбора (спека 22.12, только premium/strategy, NHL):
+    B2B+travel>1000 (или >2000 без B2B) и серия≥3 — не ставить на команду;
+    вратарь не confirmed — confidence ×0.9. Возвращает (ok, reason, conf).
+    Shadow-контур эти фильтры не применяет."""
+    from . import team_form
+    if not backed:
+        return True, "", 1.0
+    now = now or _now()
+    team = home if backed == "home" else away
+    try:
+        f = team_form.latest(db, team, now)
+    except Exception:
+        f = None
+    if not f:
+        return True, "", 1.0
+    if is_fatigued(f.get("b2b_flag"), f.get("travel_km")):
+        return False, f"B2B+travel {f.get('travel_km') or 0:.0f}км", 1.0
+    if is_stopping_team(f.get("losing_streak")):
+        return False, f"серия {f['losing_streak']} поражений", 1.0
+    conf = FACT_CONF_MULT if (f.get("goalie_status") or "unknown") != "confirmed" else 1.0
+    return True, "", conf
+
+
+def _apply_fact(db, cands: List[dict], now) -> None:
+    """Fact-гейты ДО отбора (22.12): блокирует усталые/серийные ноги NHL и
+    снижает padj/EV при неподтверждённом вратаре. Только отображение/отбор —
+    записанные cands и shadow не меняются."""
+    for c in cands:
+        c["fact_blocked"] = False
+        if (c.get("sport") or "football") != "hockey":
+            continue
+        ok, reason, conf = check_fact_filters(
+            db, c["home"], c["away"], _backed_team(c), now)
+        if not ok:
+            c["fact_blocked"] = True
+            c["fact_reason"] = reason
+        elif conf < 1.0:
+            c["padj"] = (c["padj"] or 0.0) * conf
+            if c["price"]:
+                c["ev"] = c["padj"] * c["price"] - 1
+
+
 def _cand_key(c):
     ref = json.loads(c.get("ref") or "{}")
     k = ref.get("key") or []
@@ -204,6 +275,7 @@ def connect(path: Optional[str] = None):
     db.executescript(SCHEMA)
     _migrate(db)
     _migrate_corridors(db)
+    _migrate_period_blend(db)
     return db
 
 
@@ -239,6 +311,39 @@ def _migrate(db) -> None:
                  ("best_price", "TEXT")):
         if c not in cols:   # ref — как найти этот исход в линии конторы (для watch)
             db.execute(f"ALTER TABLE vbank_cands ADD COLUMN {c} {t}")
+    db.commit()
+
+
+def _migrate_period_blend(db) -> None:
+    """Разово (22.12): уже записанные used=0 периодные cands пересчитываются
+    с миксом rolling/fair PERIOD_BLEND тем же adjust(), что и record_us —
+    иначе борд показывал бы старый завышенный EV до ближайшего снимка.
+    Маркер ref.pblend делает пересчёт идемпотентным; used=1 не трогаем."""
+    todo = []
+    for r in db.execute("SELECT rowid AS rid, sport, grp, prob, padj, price, ref "
+                        "FROM vbank_cands WHERE used=0 AND src='ru'").fetchall():
+        try:
+            ref = json.loads(r["ref"] or "{}")
+        except (TypeError, ValueError):
+            continue
+        if ref.get("k") != "extra" or ref.get("pblend") is not None:
+            continue
+        adj = (ref.get("rolling") or {}).get("adj")
+        if adj is None or not r["prob"] or not r["padj"]:
+            continue
+        if not is_period_market(ref.get("market", ""), ""):
+            continue
+        todo.append((r, ref, adj))
+    if not todo:
+        return
+    seg = learn(db)
+    for r, ref, adj in todo:
+        w = _period_weight(db, r["sport"], ref.get("market", ""))
+        p_in = w * adj + (1 - w) * r["prob"]
+        pa = adjust(p_in, r["grp"], seg, r["sport"])
+        ref["pblend"] = w
+        db.execute("UPDATE vbank_cands SET padj=?, ev=?, ref=? WHERE rowid=?",
+                   (pa, pa * (r["price"] or 0) - 1, json.dumps(ref), r["rid"]))
     db.commit()
 
 
@@ -444,9 +549,16 @@ def record_us(sport: str, v, db=None) -> int:
             est = rolling_form.leg_estimate(db, leg, g.home, g.away)
         except Exception:
             est = None
-        pa = adjust(est["adj"] if est else p, grp, seg, sport)
+        per = is_period_market(leg["market"], leg["label"])
+        p_in = est["adj"] if est else p
+        w = _period_weight(db, sport, leg["market"]) if est and per else 1.0
+        if est and per:
+            p_in = w * p_in + (1 - w) * p
+        pa = adjust(p_in, grp, seg, sport)
         refd = {"k": "extra", "sp": sport, "market": leg["market"],
                 "side": leg["side"], "point": leg["point"], "rolling": est}
+        if est and per:
+            refd["pblend"] = w
         _upsert_cand(db, (g.start[:10], g.start, sport.upper(), g.home, g.away,
                           leg["label"], grp, sport, p, pa, price,
                           leg.get("best_book") or "pari", pa * price - 1,
@@ -586,7 +698,7 @@ def goalies_ok(c: dict) -> bool:
 
 def _sand_ok(c: dict) -> bool:
     """Фильтр «Песка» (институциональная схема): EV ≥ sport-specific порога
-    (NHL 8%, остальные 5%), edge ≥ 3 п.п., вероятность ≥ 60%,
+    (NHL 5% с 22.12, остальные 5%), edge ≥ 3 п.п., вероятность ≥ 60%,
     кэф ≥ sport-specific пола (NHL 1.4, остальные SAND_MIN_ODDS).
     Общие тоталы не исключены."""
     p, price = c["padj"] or 0.0, c["price"] or 0.0
@@ -637,7 +749,9 @@ def decide(db, now: Optional[datetime] = None, sport: Optional[str] = None) -> i
         "SELECT * FROM vbank_cands WHERE used=0 AND kickoff > ?",
         (now.isoformat(),)).fetchall()]
     _apply_ot(db, raw, now)
+    _apply_fact(db, raw, now)
     raw = [c for c in raw if not _has_bet(db, c["home"], c["away"], c["day"])
+           and not c.get("fact_blocked")
            and goalies_ok(c) and (sport is None or (c.get("sport") or "football") == sport)]
     cands = [c for c in raw if _sand_ok(c)
              and check_price_corridor(*_cand_key(c)[:2], c["price"], db)]
@@ -764,7 +878,9 @@ def premium_decide(db, now: Optional[datetime] = None) -> int:
     rows = [r for r in rows if not _cand_period(r)]
     # OT-коррекция до гейта p ≥ PREMIUM_MIN_P (иначе сниженная нога проскочит)
     _apply_ot(db, rows, now)
-    rows = [c for c in rows if (c["padj"] or 0.0) >= PREMIUM_MIN_P]
+    _apply_fact(db, rows, now)
+    rows = [c for c in rows if not c.get("fact_blocked")
+            and (c["padj"] or 0.0) >= PREMIUM_MIN_P]
     rows = [c for c in rows
             if check_price_corridor(*_cand_key(c)[:2], c["price"], db)]
     # гейт reliability: бакеты, где модель завышает p (Δ≤−3 п.п., n≥30) и CLV

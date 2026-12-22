@@ -53,8 +53,8 @@ def test_payload_and_ev_unchanged(tmp_path):
     db.executescript(team_form.SCHEMA)
     base = {p["label"]: p for p in pp.collect_picks(db, now=PNOW)}
     for team in ("Колорадо", "Айлендерс"):
-        db.execute("INSERT INTO nhl_team_form (team, taken_at, ot_rate) VALUES (?,?,0.25)",
-                   (team, PNOW.isoformat()))
+        db.execute("INSERT INTO nhl_team_form (team, taken_at, ot_rate, goalie_status) "
+                   "VALUES (?,?,0.25,'confirmed')", (team, PNOW.isoformat()))
     db.commit()
     legs = pp.collect_picks(db, now=PNOW)
     col = next(p for p in legs if p["home"] == "Колорадо" and p["market"] == "ml")

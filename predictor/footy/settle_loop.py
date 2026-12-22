@@ -631,6 +631,77 @@ def render_patterns(pats: List[dict], days: int = 7,
     return "\n".join(lines)
 
 
+COMBO_WR = 0.70            # комбо только из паттернов с winrate > 70%
+COMBO_ODDS_LO, COMBO_ODDS_HI = 2.5, 3.5
+COMBO_MAX = 5
+
+
+def build_combo_candidates(db, day: str, days: int = 7,
+                           now: Optional[datetime] = None) -> List[dict]:
+    """🎲 Комбо-кандидаты из рабочих паттернов (спека 22.12, ТОЛЬКО наблюдение,
+    не ставка): ноги дня с winrate паттерна > 70%, по 2-3 из РАЗНЫХ матчей,
+    общий кэф 2.5-3.5, каждая нога EV > 0; сортировка по joint probability."""
+    from itertools import combinations
+    pats = {(g["market"], g["side"]): g["winrate"]
+            for g in working_patterns(db, days=days, now=now)
+            if g["winrate"] is not None and g["winrate"] > COMBO_WR}
+    if not pats:
+        return []
+    legs = []
+    for s_t, p_t in (("nhl_snapshots", "nhl_picks"), ("nba_snapshots", "nba_picks")):
+        try:
+            rows = db.execute(
+                f"SELECT s.home, s.away, p.label, p.market, p.side, p.point, "
+                f"p.model, p.price FROM {p_t} p JOIN {s_t} s ON s.id=p.snapshot_id "
+                f"WHERE substr(s.start,1,10)=? AND p.snapshot_id=("
+                f"SELECT MAX(p2.snapshot_id) FROM {p_t} p2 JOIN {s_t} s2 "
+                f"ON s2.id=p2.snapshot_id WHERE p2.game_id=p.game_id "
+                f"AND p2.market=p.market AND p2.side=p.side AND p2.point=p.point "
+                f"AND substr(s2.start,1,10)=?)", (day, day)).fetchall()
+        except sqlite3.Error:
+            continue
+        for r in rows:
+            wr = pats.get((r["market"], r["side"]))
+            if wr is None or not r["price"] or r["model"] is None:
+                continue
+            ev = r["model"] * r["price"] - 1
+            if ev <= 0:
+                continue
+            legs.append({"home": r["home"], "away": r["away"], "label": r["label"],
+                         "price": r["price"], "prob": r["model"], "ev": ev,
+                         "winrate": wr})
+    out = []
+    for n in (2, 3):
+        for combo in combinations(legs, n):
+            if len({(c["home"], c["away"]) for c in combo}) != n:
+                continue
+            odds = 1.0
+            joint = 1.0
+            for c in combo:
+                odds *= c["price"]
+                joint *= c["prob"]
+            if not (COMBO_ODDS_LO <= odds <= COMBO_ODDS_HI):
+                continue
+            out.append({"legs": list(combo), "odds": round(odds, 2),
+                        "joint": joint, "ev": joint * odds - 1})
+    out.sort(key=lambda c: -c["joint"])
+    return out[:COMBO_MAX]
+
+
+def render_combo_candidates(combos: list) -> str:
+    lines = ["", "*🎲 Комбо-кандидаты (из рабочих паттернов):*"]
+    if not combos:
+        lines.append("— пока нет (паттерны winrate>70%, 2-3 ноги разных матчей, "
+                     "кэф 2.5-3.5)")
+        return "\n".join(lines)
+    for c in combos:
+        legs_s = " + ".join(f"{_esc(l['label'])} @{l['price']:.2f}" for l in c["legs"])
+        lines.append(f"• {legs_s}")
+        lines.append(f"  кэф {c['odds']:.2f}, joint p={c['joint'] * 100:.0f}%, "
+                     f"EV{c['ev'] * 100:+.1f}%")
+    return "\n".join(lines)
+
+
 def _esc(s: str) -> str:
     return str(s).replace("*", "\\*").replace("_", "\\_").replace("`", "\\`")
 
@@ -848,14 +919,45 @@ _RES_MARK = {"won": "✅", "lost": "❌", "void": "↩️", "open": "⏳"}
 SHADOW_LIST_CAP = 10   # список ног в категории: дальше «… ещё N» (лимит Telegram)
 
 
-def shadow_categories(db, day: str) -> list:
+UCL_WORDS = ("ucl", "champions", "лига чемпионов")
+
+
+def _is_ucl(db, day: str, match: str) -> bool:
+    """ЛЧ-маркер football-shadow: competition матча из vbank_cands (в
+    real_bets колонки competition нет). Спека 22.12: футбол в отчёте только ЛЧ."""
+    parts = (match or "").split(" vs ")
+    if len(parts) != 2:
+        return False
+    try:
+        rows = db.execute("SELECT competition FROM vbank_cands "
+                          "WHERE day=? AND home=? AND away=?",
+                          (day, parts[0], parts[1])).fetchall()
+    except sqlite3.Error:
+        return False
+    return any(any(w in (r["competition"] or "").lower() for w in UCL_WORDS)
+               for r in rows)
+
+
+def _keep_sport(db, r) -> bool:
+    """Футбол в отчёте только ЛЧ (спека 22.12, только отображение)."""
+    return ((r["sport"] or "").lower() != "football"
+            or _is_ucl(db, r["date"], r["match"]))
+
+
+def _shadow_rows(db, day: str) -> list:
+    """Shadow дня отчёта без футбола вне ЛЧ (спека 22.12, только отображение)."""
+    rows = [dict(r) for r in db.execute(
+        "SELECT * FROM real_bets WHERE origin='shadow' AND date=? ORDER BY id",
+        (day,))]
+    return [r for r in rows if _keep_sport(db, r)]
+
+
+def shadow_categories(db, day: str, rows: Optional[list] = None) -> list:
     """👁️ Shadow-советы дня отчёта по категориям EV (💎≥8%, ✅3–8%, ⚠️<3%):
     n/won/lost/void/open, winrate=won/(won+lost), avg CLV по ненулевым +
     список конкретных ног с исходами. Только отображение: stake=0, EV не
     меняются. EV NULL считается слабой категорией."""
-    rows = [dict(r) for r in db.execute(
-        "SELECT * FROM real_bets WHERE origin='shadow' AND date=? ORDER BY id",
-        (day,))]
+    rows = _shadow_rows(db, day) if rows is None else rows
     out = []
     for name, lo, hi in SHADOW_CATS:
         cat = [r for r in rows
@@ -894,6 +996,45 @@ def render_shadow_cats(cats: list) -> str:
     return "\n".join(lines)
 
 
+def shadow_sports(db, day: str, rows: Optional[list] = None) -> list:
+    """👁️ Shadow дня отчёта по спорту (NHL/NBA отдельно, футбол только ЛЧ):
+    счётчики категорий 💎/✅/⚠️ + n/won/lost/void/open, winrate=won/(won+lost),
+    avg CLV по ненулевым. Только отображение (спека 22.12)."""
+    from . import real_bets as rb
+    rows = _shadow_rows(db, day) if rows is None else rows
+    out = []
+    for key, title in (("NHL", "NHL"), ("NBA", "NBA"), ("football", "ЛЧ")):
+        cat = [r for r in rows if rb.norm_sport(r["sport"]) == key]
+        if not cat:
+            continue
+        won = sum(1 for r in cat if r["actual_result"] == "won")
+        lost = sum(1 for r in cat if r["actual_result"] == "lost")
+        void = sum(1 for r in cat if r["actual_result"] == "void")
+        clvs = [r["clv"] for r in cat if r["clv"] is not None]
+        value, ok, weak = (
+            sum(1 for r in cat
+                if (lo is None or (r["ev"] or 0) >= lo)
+                and (hi is None or (r["ev"] or 0) < hi))
+            for _, lo, hi in SHADOW_CATS)
+        out.append({"sport": title, "n": len(cat), "won": won, "lost": lost,
+                    "void": void, "open": len(cat) - won - lost - void,
+                    "value": value, "ok": ok, "weak": weak,
+                    "winrate": won / (won + lost) if won + lost else None,
+                    "avg_clv": sum(clvs) / len(clvs) if clvs else None,
+                    "clv_n": len(clvs)})
+    return out
+
+
+def render_shadow_sports(rows: list) -> str:
+    lines = ["", "*👁️ Shadow по категориям и спорту:*"]
+    for c in rows:
+        wr = f"{c['winrate'] * 100:.0f}%" if c["winrate"] is not None else "—"
+        cl = f"{c['avg_clv'] * 100:+.1f}%" if c["avg_clv"] is not None else "—"
+        lines.append(f"{c['sport']}: 💎{c['value']} ✅{c['ok']} ⚠️{c['weak']} "
+                     f"→ winrate {wr}, CLV {cl}")
+    return "\n".join(lines)
+
+
 VALUE_TOP_N = 10
 VALUE_TOP_EV = 0.05
 VALUE_TOP_DAYS = 7
@@ -905,11 +1046,12 @@ def value_top(db, day: str, days: int = VALUE_TOP_DAYS) -> list:
     отображение: расчёт EV/prob/blend не трогается."""
     d0 = (datetime.fromisoformat(day) - timedelta(days=days)).date().isoformat()
     try:
-        return [dict(r) for r in db.execute(
+        rows = [dict(r) for r in db.execute(
             "SELECT * FROM real_bets WHERE origin='shadow' AND ev>=? AND date>=? "
-            "ORDER BY ev DESC, id DESC LIMIT ?", (VALUE_TOP_EV, d0, VALUE_TOP_N))]
+            "ORDER BY ev DESC, id DESC", (VALUE_TOP_EV, d0))]
     except sqlite3.Error:
         return []
+    return [r for r in rows if _keep_sport(db, r)][:VALUE_TOP_N]
 
 
 def render_value_top(rows: list) -> str:
@@ -944,6 +1086,7 @@ def category_table(db, day: str, days: int = CAT_DAYS) -> list:
             "AND date>=? AND date<=?", (d0, day))]
     except sqlite3.Error:
         return []
+    rows = [r for r in rows if _keep_sport(db, r)]
     cats = [("период", lambda r: rb._is_period_market(r["market"] or "")),
             ("премиум", lambda r: (r["fair_prob"] or 0) >= vbank.PREMIUM_MIN_P
              and (r["odds"] or 0) >= PREMIUM_MIN_PRICE and (r["ev"] or 0) > 0),
@@ -1089,6 +1232,12 @@ def morning_report(db, date: Optional[str] = None,
         t["us_best"] = us0.best_for_leg(db, t["sport"], t["home"], t["away"],
                                         pm.get("market"), pm.get("side"),
                                         pm.get("point"))
+    try:   # плашки fact-check у ног отчёта (22.12, только отображение)
+        for t in tips:
+            t["fact_flags"], t["fact_color"] = pp0.fact_flags(
+                db, t["home"], t["away"], now)
+    except Exception:
+        pass
     won = [t for t in tips if t["result"] == 1]
     lost = [t for t in tips if t["result"] == 0]
     void = [t for t in tips if t["result"] == 0.5]
@@ -1121,17 +1270,17 @@ def morning_report(db, date: Optional[str] = None,
                 real[-1]["us_best"] = us0.best_for_leg(
                     db, r["sport"], parts[0], parts[1],
                     r["market"], r["side"], r["point"])
+                real[-1]["fact_flags"], real[-1]["fact_color"] = pp0.fact_flags(
+                    db, parts[0], parts[1], now)
     except Exception:
         pass
-    shadow = None
-    try:   # 👁️ shadow-советы за день: winrate/CLV без P&L (stake=0)
+    shadow, shadow_cats, sh_sports = None, [], []
+    try:   # 👁️ shadow за день: агрегат + категории + разбивка по спорту
         from . import real_bets as rb
-        shadow = rb.shadow_report(db, date=day, now=now)
-    except Exception:
-        pass
-    shadow_cats = []
-    try:   # 👁️ shadow по категориям EV + конкретные ноги (только отображение)
-        shadow_cats = shadow_categories(db, day)
+        sh_rows = _shadow_rows(db, day)   # футбол вне ЛЧ скрыт (спека 22.12)
+        shadow = rb.shadow_report(db, date=day, now=now, rows=sh_rows)
+        shadow_cats = shadow_categories(db, day, rows=sh_rows)
+        sh_sports = shadow_sports(db, day, rows=sh_rows)
     except Exception:
         pass
     prem_legs = premium_legs(db, day)
@@ -1143,6 +1292,11 @@ def morning_report(db, date: Optional[str] = None,
     cat_tbl = []
     try:   # 📊 категории за 7 дней: период/премиум/валуй/можно
         cat_tbl = category_table(db, day)
+    except Exception:
+        pass
+    combos = []
+    try:   # 🎲 комбо-кандидаты из рабочих паттернов — только наблюдение
+        combos = build_combo_candidates(db, day, now=now)
     except Exception:
         pass
     conf_grades = {}
@@ -1177,7 +1331,9 @@ def morning_report(db, date: Optional[str] = None,
     blend_picks = {}
     try:
         from . import calibration
-        blend = calibration.blend_board(db)
+        # футбол в отчёте не показываем (спека 22.12: только ЛЧ-матчи)
+        blend = [b for b in calibration.blend_board(db)
+                 if b["sport"] != "FOOTBALL"]
         for sp in ("NHL", "NBA"):
             r = db.execute("SELECT market, side, blend_n FROM calibration_params "
                            "WHERE sport=? AND market IS NOT NULL AND blend_n IS NOT NULL "
@@ -1192,7 +1348,9 @@ def morning_report(db, date: Optional[str] = None,
             "lag": lag, "lag_started": lag_started, "blend": blend,
             "blend_picks": blend_picks,
             "shadow": shadow, "shadow_cats": shadow_cats,
+            "shadow_sports": sh_sports,
             "premium_legs": prem_legs, "value_top": vtop, "cat_table": cat_tbl,
+            "combo_candidates": combos,
             "conf_grades": conf_grades, "patterns": patterns,
             "bank": extras["bank"], "facts": extras["facts"],
             "periods": extras["periods"], "antilist": extras["antilist"],
@@ -1235,8 +1393,11 @@ def render_report(rep: dict) -> str:
         role = f" {t['price_role']}" if t.get("price_role") else ""
         us = (f" · 🌍 @{t['us_best']['price']:.2f} ({t['us_best']['bookmaker']}) "
               f"vs @{t['price']:.2f} (Пари)" if t.get("us_best") else "")
+        ff = (f" {t['fact_color']} [{', '.join(t['fact_flags'])}]"
+              if t.get("fact_flags") else
+              (f" {t['fact_color']}" if t.get("fact_color") else ""))
         return (f"• [{t['source']}] {_esc(t['home'])} — {_esc(t['away'])}: "
-                f"{_esc(t['bet'])} @{t['price']:.2f}{role}{us}\n"
+                f"{_esc(t['bet'])} @{t['price']:.2f}{role}{us}{ff}\n"
                 f"  модель {pct(a['prob'])} против {market_s}{trend} · {ev_s} — {why}")
 
     if rep["top_missed"]:
@@ -1258,13 +1419,18 @@ def render_report(rep: dict) -> str:
             role = f" {r['price_role']}" if r.get("price_role") else ""
             us = (f" · 🌍 @{r['us_best']['price']:.2f} ({r['us_best']['bookmaker']}) "
                   f"vs @{r['odds']:.2f} (Пари)" if r.get("us_best") else "")
+            ff = (f" {r['fact_color']} [{', '.join(r['fact_flags'])}]"
+                  if r.get("fact_flags") else
+                  (f" {r['fact_color']}" if r.get("fact_color") else ""))
             lines.append(f"{mark} {_esc(r['match'])}: {r['market']} {r['side']} "
-                         f"{r['point'] or ''}{trend} @{r['odds']:.2f}{role}{us}{pnl}{clv}")
+                         f"{r['point'] or ''}{trend} @{r['odds']:.2f}{role}{us}{ff}{pnl}{clv}")
     if rep.get("shadow") is not None:
         from . import real_bets as rb
         lines += ["", rb.render_shadow(rep["shadow"])]
     if rep.get("shadow_cats"):
         lines.append(render_shadow_cats(rep["shadow_cats"]))
+    if rep.get("shadow_sports"):
+        lines.append(render_shadow_sports(rep["shadow_sports"]))
     if rep.get("premium_legs") is not None:
         lines.append(render_premium_legs(rep["premium_legs"]))
     if rep.get("value_top") is not None:
@@ -1284,6 +1450,8 @@ def render_report(rep: dict) -> str:
                              f"{g['won']} зашло ({wr}), {ev}, {cl}")
     if rep.get("patterns") is not None:
         lines += ["", render_patterns(rep["patterns"], days=7, top=5)]
+    if rep.get("combo_candidates") is not None:
+        lines.append(render_combo_candidates(rep["combo_candidates"]))
     lines += render_extras(rep)
     if rep.get("lag"):
         from .pari_lag import start_label

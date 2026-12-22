@@ -3,6 +3,8 @@
 Офлайн: NhlData/MoneyPuck подменены моками (гард conftest)."""
 from datetime import datetime, timezone
 
+import pytest
+
 from footy import preliminary_picks as pp, team_form
 from footy.data.nhl import NhlGame, NHL_TEAMS
 
@@ -87,7 +89,8 @@ def test_features_shown_and_ev_unchanged(tmp_path):
     before = pp.collect_picks(db, now=NOW)
     assert before[0]["features"]["pdo"] is None       # до сбора — «нет данных»
     team_form.fill(db, [{"home": HOME, "away": AWAY, "start": START,
-                         "g_home": "Goalie H", "g_away": "Goalie A"}],
+                         "g_home": "Goalie H", "g_away": "Goalie A",
+                         "confirmed": 1}],   # вратарь confirmed: гейт −10% не активен
                    now=NOW, nhl=_FakeNhl(_games()), moneypuck=_FakePuck())
     after = pp.collect_picks(db, now=NOW)
     # защита от включения shadow-фич в расчёт: p/EV/стейк не изменились
@@ -143,14 +146,15 @@ def test_goalie_disagree_top2_denoise(tmp_path):
     # DF=Stolarz в топ-2 TOR (Bobrovsky 20, Stolarz 17) → None
     p = _fill(db)
     assert p["features"]["goalie_disagree"] is None
-    assert p["ev"] == 0.72 * 1.5 - 1               # EV не тронут
+    # вратарь не confirmed → confidence ×0.9 (гейт 22.12), EV следует за prob
+    assert p["ev"] == pytest.approx(0.72 * 0.9 * 1.5 - 1)
     assert "⚠️" not in pp.render([p]) and "⏳" not in pp.render([p])
     # DF=роук из AHL, имени нет в MP команды → fail-open, бейдж-аномалия
     p = _fill(db, g_home="AHL Rookie")
     gd = p["features"]["goalie_disagree"]["home"]
     assert gd == ("⚠️ DF ставит AHL Rookie — его нет в топ-2 по gp у MP "
                   "(проверь: вызов/трейд/травма)")
-    assert p["ev"] == 0.72 * 1.5 - 1
+    assert p["ev"] == pytest.approx(0.72 * 0.9 * 1.5 - 1)
     assert "⚠️ NJD: DF ставит AHL Rookie" in pp.render([p])
     # DF=Pickard с gp=2 (<5) — не «реальный» кандидат топ-2 → бейдж
     p = _fill(db, g_home="Calvin Pickard")

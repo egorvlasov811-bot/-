@@ -788,20 +788,24 @@ def backfill_shadow_extra(db, now: Optional[datetime] = None) -> int:
 
 
 def shadow_report(db, days: int = 7, now: Optional[datetime] = None,
-                  date: Optional[str] = None) -> dict:
-    """Агрегат shadow-ставок: winrate и средний CLV БЕЗ P&L (stake=0)."""
+                  date: Optional[str] = None,
+                  rows: Optional[list] = None) -> dict:
+    """Агрегат shadow-ставок: winrate и средний CLV БЕЗ P&L (stake=0).
+    rows — уже отфильтрованные строки (утренний отчёт прячет футбол вне ЛЧ);
+    по умолчанию читает все shadow из базы."""
     db.executescript(SCHEMA)
     _migrate_origin(db)
     now = now or datetime.now(timezone.utc)
-    q = "SELECT * FROM real_bets WHERE origin='shadow'"
-    params: list = []
-    if date:
-        q += " AND date=?"
-        params.append(date)
-    elif days and days > 0:
-        q += " AND date>=?"
-        params.append((now - timedelta(days=days)).date().isoformat())
-    rows = [dict(r) for r in db.execute(q + " ORDER BY date DESC, id DESC", params)]
+    if rows is None:
+        q = "SELECT * FROM real_bets WHERE origin='shadow'"
+        params: list = []
+        if date:
+            q += " AND date=?"
+            params.append(date)
+        elif days and days > 0:
+            q += " AND date>=?"
+            params.append((now - timedelta(days=days)).date().isoformat())
+        rows = [dict(r) for r in db.execute(q + " ORDER BY date DESC, id DESC", params)]
     decided = [r for r in rows if r["actual_result"] in ("won", "lost")]
     won = [r for r in decided if r["actual_result"] == "won"]
     lost = [r for r in decided if r["actual_result"] == "lost"]

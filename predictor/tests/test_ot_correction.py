@@ -28,8 +28,8 @@ def test_formula_threshold_and_cap():
 def _form(db, teams, rate, when):
     db.executescript(team_form.SCHEMA)
     for t in teams:
-        db.execute("INSERT INTO nhl_team_form (team, taken_at, ot_rate) VALUES (?,?,?)",
-                   (t, when.isoformat(), rate))
+        db.execute("INSERT INTO nhl_team_form (team, taken_at, ot_rate, goalie_status) "
+                   "VALUES (?,?,?,'confirmed')", (t, when.isoformat(), rate))
     db.commit()
 
 

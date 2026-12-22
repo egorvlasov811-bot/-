@@ -54,6 +54,14 @@ SEED_MARKET_BLEND = {("NHL", "team", "home_over"): 1.0,
                      ("NHL", "team", "away_over"): 0.7,
                      ("NBA", "team", "home_over"): 1.0,
                      ("NHL", "regsp", None): 0.8}
+# периодные рынки (22.12): доверие rolling-модели снижено до 0.5 — модель
+# системно переоценивает периоды (EV+40…65% при winrate ~50%); остальной
+# вес смеси — рыночной fair. Читается vbank.record_us/_migrate_period_blend.
+PERIOD_SEED = 0.5
+for _m in ("totals_p1", "totals_p2", "totals_p3", "team_totals_p1",
+           "team_totals_p2", "spreads_p1", "spreads_p2",
+           "ptot", "pteam", "pspread"):
+    SEED_MARKET_BLEND[("NHL", _m, None)] = PERIOD_SEED
 _SPORT_ALIAS = {"HOCKEY": "NHL", "BASKETBALL": "NBA", "SOCCER": "FOOTBALL"}
 
 SCHEMA = """
