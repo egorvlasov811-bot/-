@@ -18,6 +18,7 @@ CLI: python -m footy evening-settle [--date YYYY-MM-DD]
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -826,6 +827,144 @@ def render_extras(rep: dict) -> List[str]:
     return lines
 
 
+SHADOW_CATS = (("💎 ВАЛУЙ", 0.08, None), ("✅ МОЖНО", 0.03, 0.08),
+               ("⚠️ СЛАБЫЙ", None, 0.03))
+_RES_MARK = {"won": "✅", "lost": "❌", "void": "↩️", "open": "⏳"}
+SHADOW_LIST_CAP = 10   # список ног в категории: дальше «… ещё N» (лимит Telegram)
+
+
+def shadow_categories(db, day: str) -> list:
+    """👁️ Shadow-советы дня отчёта по категориям EV (💎≥8%, ✅3–8%, ⚠️<3%):
+    n/won/lost/void/open, winrate=won/(won+lost), avg CLV по ненулевым +
+    список конкретных ног с исходами. Только отображение: stake=0, EV не
+    меняются. EV NULL считается слабой категорией."""
+    rows = [dict(r) for r in db.execute(
+        "SELECT * FROM real_bets WHERE origin='shadow' AND date=? ORDER BY id",
+        (day,))]
+    out = []
+    for name, lo, hi in SHADOW_CATS:
+        cat = [r for r in rows
+               if (lo is None or (r["ev"] or 0) >= lo)
+               and (hi is None or (r["ev"] or 0) < hi)]
+        won = sum(1 for r in cat if r["actual_result"] == "won")
+        lost = sum(1 for r in cat if r["actual_result"] == "lost")
+        void = sum(1 for r in cat if r["actual_result"] == "void")
+        clvs = [r["clv"] for r in cat if r["clv"] is not None]
+        out.append({"name": name, "n": len(cat), "won": won, "lost": lost,
+                    "void": void, "open": len(cat) - won - lost - void,
+                    "winrate": won / (won + lost) if won + lost else None,
+                    "avg_clv": sum(clvs) / len(clvs) if clvs else None,
+                    "clv_n": len(clvs), "rows": cat})
+    return out
+
+
+def render_shadow_cats(cats: list) -> str:
+    lines = ["", "*👁️ Shadow-советы по категориям:*"]
+    if not any(c["n"] for c in cats):
+        lines.append("• нет shadow-советов за день")
+        return "\n".join(lines)
+    for c in cats:
+        wr = f"{c['winrate'] * 100:.0f}%" if c["winrate"] is not None else "—"
+        cl = f"{c['avg_clv'] * 100:+.1f}%" if c["avg_clv"] is not None else "—"
+        lines.append(f"{c['name']}: n={c['n']}, ✅{c['won']} ❌{c['lost']} "
+                     f"↩️{c['void']} ⏳{c['open']}, winrate {wr}, "
+                     f"avg CLV {cl} (n={c['clv_n']})")
+        for r in c["rows"][:SHADOW_LIST_CAP]:
+            sel = " ".join(x for x in (r["market"], r["side"], r["point"]) if x)
+            clv = f" CLV{r['clv'] * 100:+.1f}%" if r["clv"] is not None else ""
+            lines.append(f"  {_RES_MARK.get(r['actual_result'], '⏳')} "
+                         f"{_esc(r['match'])}: {sel} EV{(r['ev'] or 0) * 100:+.0f}%{clv}")
+        if len(c["rows"]) > SHADOW_LIST_CAP:
+            lines.append(f"  … ещё {len(c['rows']) - SHADOW_LIST_CAP} ног")
+    return "\n".join(lines)
+
+
+VALUE_TOP_N = 10
+VALUE_TOP_EV = 0.05
+VALUE_TOP_DAYS = 7
+
+
+def value_top(db, day: str, days: int = VALUE_TOP_DAYS) -> list:
+    """📊 Топ-10 валуйных shadow-советов (EV≥5%) за days дней до дня отчёта:
+    date/match/исход/кэф/EV/результат/CLV, сортировка EV DESC. Только
+    отображение: расчёт EV/prob/blend не трогается."""
+    d0 = (datetime.fromisoformat(day) - timedelta(days=days)).date().isoformat()
+    try:
+        return [dict(r) for r in db.execute(
+            "SELECT * FROM real_bets WHERE origin='shadow' AND ev>=? AND date>=? "
+            "ORDER BY ev DESC, id DESC LIMIT ?", (VALUE_TOP_EV, d0, VALUE_TOP_N))]
+    except sqlite3.Error:
+        return []
+
+
+def render_value_top(rows: list) -> str:
+    lines = ["", f"*📊 Топ-{VALUE_TOP_N} валуйных советов "
+             f"(EV≥{VALUE_TOP_EV:.0%}) за {VALUE_TOP_DAYS} дней:*"]
+    if not rows:
+        lines.append(f"• нет валуйных shadow-советов за {VALUE_TOP_DAYS} дней")
+        return "\n".join(lines)
+    for r in rows:
+        sel = " ".join(x for x in (r["market"], r["side"], r["point"]) if x)
+        clv = f" CLV{r['clv'] * 100:+.1f}%" if r["clv"] is not None else " CLV —"
+        lines.append(f"• {r['date']} {_esc(r['match'])}: {sel} @{r['odds']:.2f} "
+                     f"EV{r['ev'] * 100:+.1f}% "
+                     f"{_RES_MARK.get(r['actual_result'], '⏳')}{clv}")
+    return "\n".join(lines)
+
+
+PREMIUM_MIN_PRICE = 1.25   # спека 22.12: кэф≥1.25 для premium-блока отчёта
+
+
+def premium_legs(db, day: str) -> list:
+    """💎 Premium-кандидаты дня отчёта по спеке: vbank_cands src='ru',
+    padj≥PREMIUM_MIN_P, price≥1.25, ev>0; home/away/bet/p/кэф/EV/used.
+    Для used=1 — исход из real_bets (если строка есть; sandbox-ноги банка
+    живут в picks, поэтому join может не найти — маркер тогда не ставим).
+    Только отображение."""
+    from . import vbank
+    try:
+        rows = [dict(r) for r in db.execute(
+            "SELECT * FROM vbank_cands WHERE day=? AND src='ru' AND padj>=? "
+            "AND price>=? AND ev>0 ORDER BY padj DESC, home, away, bet",
+            (day, vbank.PREMIUM_MIN_P, PREMIUM_MIN_PRICE))]
+    except sqlite3.Error:
+        return []
+    for c in rows:
+        c["result"] = None
+        if not c["used"]:
+            continue
+        try:
+            ref = json.loads(c.get("ref") or "{}")
+        except (TypeError, ValueError):
+            ref = {}
+        key = ref.get("key") or []
+        market = key[0] if key else None
+        side = key[1] if len(key) > 1 else ""
+        point = str(key[2]) if len(key) > 2 and key[2] is not None else ""
+        r = db.execute(
+            "SELECT actual_result FROM real_bets WHERE date=? AND match=? "
+            "AND market=? AND side=? AND point=? ORDER BY id DESC LIMIT 1",
+            (day, f"{c['home']} vs {c['away']}", market, side, point)).fetchone()
+        if r:
+            c["result"] = r["actual_result"]
+    return rows
+
+
+def render_premium_legs(rows: list) -> str:
+    from . import vbank
+    lines = ["", f"*💎 Premium-ноги (p≥{vbank.PREMIUM_MIN_P:.0%}, "
+             f"кэф≥{PREMIUM_MIN_PRICE:.2f}, EV>0):*"]
+    if not rows:
+        lines.append("• нет premium-кандидатов за день")
+        return "\n".join(lines)
+    for c in rows:
+        mark = f" {_RES_MARK[c['result']]}" if c["result"] in _RES_MARK else ""
+        lines.append(f"• {_esc(c['home'])} — {_esc(c['away'])}: {_esc(c['bet'])} "
+                     f"p{c['padj']:.0%} @{c['price']:.2f} EV{c['ev']:+.1%} "
+                     f"used={c['used']}{mark}")
+    return "\n".join(lines)
+
+
 def morning_report(db, date: Optional[str] = None,
                    now: Optional[datetime] = None) -> dict:
     """Отчёт за день (деф. вчерашний по МСК): советы betting_journal +
@@ -922,6 +1061,17 @@ def morning_report(db, date: Optional[str] = None,
         shadow = rb.shadow_report(db, date=day, now=now)
     except Exception:
         pass
+    shadow_cats = []
+    try:   # 👁️ shadow по категориям EV + конкретные ноги (только отображение)
+        shadow_cats = shadow_categories(db, day)
+    except Exception:
+        pass
+    prem_legs = premium_legs(db, day)
+    vtop = []
+    try:   # 📊 топ-10 валуйных shadow за 7 дней — только отображение
+        vtop = value_top(db, day)
+    except Exception:
+        pass
     conf_grades = {}
     try:   # 👁️ все советы дня по категориям confidence (аналитика, не банк)
         for sp in ("nhl", "nba"):
@@ -966,7 +1116,9 @@ def morning_report(db, date: Optional[str] = None,
         pass
     return {"date": day, "lag": lag, "lag_started": lag_started, "blend": blend,
             "blend_picks": blend_picks,
-            "shadow": shadow, "conf_grades": conf_grades, "patterns": patterns,
+            "shadow": shadow, "shadow_cats": shadow_cats,
+            "premium_legs": prem_legs, "value_top": vtop,
+            "conf_grades": conf_grades, "patterns": patterns,
             "bank": extras["bank"], "facts": extras["facts"],
             "periods": extras["periods"], "antilist": extras["antilist"],
             "summary": {"n": len(tips), "won": len(won), "lost": len(lost),
@@ -1035,6 +1187,12 @@ def render_report(rep: dict) -> str:
     if rep.get("shadow") is not None:
         from . import real_bets as rb
         lines += ["", rb.render_shadow(rep["shadow"])]
+    if rep.get("shadow_cats"):
+        lines.append(render_shadow_cats(rep["shadow_cats"]))
+    if rep.get("premium_legs") is not None:
+        lines.append(render_premium_legs(rep["premium_legs"]))
+    if rep.get("value_top") is not None:
+        lines.append(render_value_top(rep["value_top"]))
     cg = rep.get("conf_grades") or {}
     if any(cg.values()):
         lines += ["", "👁️ *Советы модели по категориям* (все советы дня, аналитика без P&L):"]
