@@ -20,9 +20,9 @@ def test_sport_min_odds_thresholds(tmp_path):
     db.execute("INSERT INTO vbank_cands (day, kickoff, competition, home, away, bet, "
                "grp, sport, prob, padj, price, book, ev, ref, ts, src) "
                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-               (ko[:10], ko, "NBA", "H3", "A3", "Победа H3", "ml", "basketball",
-                1.05 / 1.35, 1.05 / 1.35, 1.35, "pari", 0.05, "{}",
-                NOW.isoformat(), "ru"))
+               (ko[:10], ko, "NBA", "H3", "A3", "ТМ 220.5", "total", "basketball",
+                1.05 / 1.35, 1.05 / 1.35, 1.35, "pari", 0.05,
+                '{"key": ["totals", "under", "220.5"]}', NOW.isoformat(), "ru"))
     db.commit()
     assert vbank.decide(db, NOW) == 1     # NBA кэф 1.35 ≥ 1.3, EV +5% ≥ 5%
     db.close()

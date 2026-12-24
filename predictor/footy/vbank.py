@@ -114,6 +114,7 @@ CREATE TABLE IF NOT EXISTS vbank_cands (
   prob REAL, padj REAL, price REAL, book TEXT, ev REAL, used INTEGER DEFAULT 0,
   src TEXT DEFAULT 'ru',        -- 'ru' — цена Пари/Фонбет; 'best' — лучшая цена контор
   anomaly INTEGER DEFAULT 0,    -- Пари отклоняется от консенсуса 3+ us-БК >2%
+  overheated INTEGER DEFAULT 0, -- тень: перегретая атака периодной ноги (не гейт)
   PRIMARY KEY (day, home, away, bet, src)
 );
 CREATE TABLE IF NOT EXISTS vbank_reports (ts TEXT, bank REAL);
@@ -273,8 +274,10 @@ def _apply_fact(db, cands: List[dict], now) -> None:
 def _cand_key(c):
     ref = json.loads(c.get("ref") or "{}")
     k = ref.get("key") or []
+    # extra-ноги хранят market/side/point прямо в ref (без key)
     return (ref.get("market") or (k[0] if k else ""),
-            k[1] if len(k) > 1 else "", k[2] if len(k) > 2 else "")
+            k[1] if len(k) > 1 else ref.get("side", ""),
+            k[2] if len(k) > 2 else ref.get("point", ""))
 
 
 def enabled() -> bool:
@@ -301,13 +304,13 @@ def _migrate(db) -> None:
         ncols = {r[1] for r in db.execute("PRAGMA table_info(vbank_cands)")}
         for c, t in (("sport", "TEXT DEFAULT 'football'"), ("ref", "TEXT"), ("ts", "TEXT"),
                      ("alerted", "REAL"), ("q0", "REAL"), ("qbook", "TEXT"),
-                     ("best_price", "TEXT"), ("anomaly", "INTEGER DEFAULT 0")):
+                     ("best_price", "TEXT"), ("anomaly", "INTEGER DEFAULT 0"), ("overheated", "INTEGER DEFAULT 0")):
             if c not in ncols:
                 db.execute(f"ALTER TABLE vbank_cands ADD COLUMN {c} {t}")
         ocols = {r[1] for r in db.execute("PRAGMA table_info(vbank_cands_old)")}
         for c, t in (("sport", "TEXT DEFAULT 'football'"), ("ref", "TEXT"), ("ts", "TEXT"),
                      ("alerted", "REAL"), ("q0", "REAL"), ("qbook", "TEXT"),
-                     ("best_price", "TEXT"), ("anomaly", "INTEGER DEFAULT 0")):
+                     ("best_price", "TEXT"), ("anomaly", "INTEGER DEFAULT 0"), ("overheated", "INTEGER DEFAULT 0")):
             if c not in ocols:
                 db.execute(f"ALTER TABLE vbank_cands_old ADD COLUMN {c} {t}")
         db.execute("INSERT OR IGNORE INTO vbank_cands (day, kickoff, competition, home, "
@@ -320,7 +323,7 @@ def _migrate(db) -> None:
         cols = {r[1] for r in db.execute("PRAGMA table_info(vbank_cands)")}
     for c, t in (("sport", "TEXT DEFAULT 'football'"), ("ref", "TEXT"), ("ts", "TEXT"),
                  ("alerted", "REAL"), ("q0", "REAL"), ("qbook", "TEXT"),
-                 ("best_price", "TEXT"), ("anomaly", "INTEGER DEFAULT 0")):
+                 ("best_price", "TEXT"), ("anomaly", "INTEGER DEFAULT 0"), ("overheated", "INTEGER DEFAULT 0")):
         if c not in cols:   # ref — как найти этот исход в линии конторы (для watch)
             db.execute(f"ALTER TABLE vbank_cands ADD COLUMN {c} {t}")
     db.commit()
@@ -589,8 +592,51 @@ def record_us(sport: str, v, db=None) -> int:
             except (ValueError, KeyError):
                 continue        # неподдерживаемая нога — комбо по ней запрещено
     _update_anomaly(db, g.start[:10])
+    check_overheated(db, g.start[:10])
     db.commit()
     return decide(db)
+
+
+OVERHEAT_P = 0.75
+OVERHEAT_EV = 0.20
+OVERHEAT_DISPLAY_FACTOR = 0.7   # отображаемый EV перегретой ноги −30%
+
+
+def check_overheated(db, day: str) -> int:
+    """Тень-фильтр «перегретая атака» (спека 22.12, НЕ гейт): периодная
+    атакующая нога (ИТБ/ТБ) с padj>=0.75 и ev>=0.20, команда которой в серии
+    >=3 побед или L10>=0.7 → overheated=1. used/отбор и EV в БД не меняются;
+    снижается только отображаемый EV в отчёте (OVERHEAT_DISPLAY_FACTOR)."""
+    from . import team_form
+    n = 0
+    try:
+        rows = db.execute("SELECT rowid AS rid, home, away, bet, padj, ev, ref "
+                          "FROM vbank_cands WHERE day=? AND src='ru'",
+                          (day,)).fetchall()
+    except sqlite3.Error:
+        return 0
+    for r in rows:
+        c = dict(r)
+        hot = 0
+        bet = r["bet"] or ""
+        if ((r["padj"] or 0) >= OVERHEAT_P and (r["ev"] or 0) >= OVERHEAT_EV
+                and ("ИТБ" in bet or "ТБ" in bet) and _cand_period(c)):
+            backed = _backed_team(c)
+            team = (r["home"] if backed == "home"
+                    else r["away"] if backed == "away" else None)
+            if team:
+                try:
+                    f = team_form.latest(db, team, _now())
+                except Exception:
+                    f = None
+                if f and ((f.get("winning_streak") or 0) >= 3
+                          or (f.get("win_rate_l10") or 0) >= 0.7):
+                    hot = 1
+        db.execute("UPDATE vbank_cands SET overheated=? WHERE rowid=?",
+                   (hot, r["rid"]))
+        n += hot
+    db.commit()
+    return n
 
 
 def _update_anomaly(db, day: str) -> None:
@@ -727,6 +773,16 @@ def goalies_ok(c: dict) -> bool:
         return False
 
 
+def _nba_strategy_ok(c: dict) -> bool:
+    """NBA strategy (спека 24.12): только market='totals' AND side='under' —
+    ml/spreads/over дают отрицательный CLV (totals/under CLV +10.7%).
+    NHL/premium/shadow не трогаются; влияет только на used=1 NBA strategy."""
+    if (c.get("sport") or "football") != "basketball":
+        return True
+    m, s, _ = _cand_key(c)
+    return m == "totals" and s == "under"
+
+
 def _sand_ok(c: dict) -> bool:
     """Фильтр «Песка» (институциональная схема): EV ≥ sport-specific порога
     (NHL 5% с 22.12, остальные 5%), edge ≥ 3 п.п., вероятность ≥ 60%,
@@ -783,7 +839,8 @@ def decide(db, now: Optional[datetime] = None, sport: Optional[str] = None) -> i
     _apply_fact(db, raw, now)
     raw = [c for c in raw if not _has_bet(db, c["home"], c["away"], c["day"])
            and not c.get("fact_blocked")
-           and goalies_ok(c) and (sport is None or (c.get("sport") or "football") == sport)]
+           and goalies_ok(c) and (sport is None or (c.get("sport") or "football") == sport)
+           and _nba_strategy_ok(c)]
     cands = [c for c in raw if _sand_ok(c)
              and check_price_corridor(*_cand_key(c)[:2], c["price"], db)]
     best: Dict[tuple, dict] = {}            # лучший кандидат на матч

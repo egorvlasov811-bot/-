@@ -1167,12 +1167,32 @@ def render_premium_legs(rows: list) -> str:
     if not rows:
         lines.append("• нет premium-кандидатов за день")
         return "\n".join(lines)
+    from . import vbank
     for c in rows:
         mark = f" {_RES_MARK[c['result']]}" if c["result"] in _RES_MARK else ""
         anom = " ⚠️ anomaly" if c.get("anomaly") else ""
+        hot = " 🔥 перегрет" if c.get("overheated") else ""
+        ev = (c["ev"] * vbank.OVERHEAT_DISPLAY_FACTOR
+              if c.get("overheated") else c["ev"])
         lines.append(f"• {_esc(c['home'])} — {_esc(c['away'])}: {_esc(c['bet'])} "
-                     f"p{c['padj']:.0%} @{c['price']:.2f} EV{c['ev']:+.1%} "
-                     f"used={c['used']}{mark}{anom}")
+                     f"p{c['padj']:.0%} @{c['price']:.2f} EV{ev:+.1%} "
+                     f"used={c['used']}{mark}{anom}{hot}")
+    return "\n".join(lines)
+
+
+def render_overheated(rows: list) -> str:
+    """🔥 Перегретые атаки (спека 22.12, тень — не гейт): периодные атакующие
+    ноги с высоким EV и горячей командой; отображаемый EV снижен на 30%."""
+    from . import vbank
+    lines = ["", "*🔥 Перегретые атаки (тень, не гейт):*"]
+    if not rows:
+        lines.append("• перегретых атак за день нет")
+        return "\n".join(lines)
+    for c in rows:
+        ev = c["ev"] * vbank.OVERHEAT_DISPLAY_FACTOR
+        lines.append(f"• {_esc(c['home'])} — {_esc(c['away'])}: {_esc(c['bet'])} "
+                     f"p{c['padj']:.0%} EV{c['ev']:+.1%} → отображ. EV{ev:+.1%} "
+                     f"⚠️ высокий EV ≠ winrate; ставка не блокируется")
     return "\n".join(lines)
 
 
@@ -1334,6 +1354,13 @@ def morning_report(db, date: Optional[str] = None,
             anomalies.append(c)
     except Exception:
         pass
+    overheated = []
+    try:   # 🔥 перегретые атаки (тень, не гейт) — только отображение
+        overheated = [dict(r) for r in db.execute(
+            "SELECT * FROM vbank_cands WHERE day=? AND src='ru' AND overheated=1 "
+            "ORDER BY ev DESC", (day,))]
+    except Exception:
+        pass
     conf_grades = {}
     try:   # 👁️ все советы дня по категориям confidence (аналитика, не банк)
         for sp in ("nhl", "nba"):
@@ -1386,6 +1413,7 @@ def morning_report(db, date: Optional[str] = None,
             "shadow_sports": sh_sports,
             "premium_legs": prem_legs, "value_top": vtop, "cat_table": cat_tbl,
             "combo_candidates": combos, "anomalies": anomalies,
+            "overheated": overheated,
             "conf_grades": conf_grades, "patterns": patterns,
             "bank": extras["bank"], "facts": extras["facts"],
             "periods": extras["periods"], "antilist": extras["antilist"],
@@ -1477,6 +1505,8 @@ def render_report(rep: dict) -> str:
         lines.append(render_shadow_sports(rep["shadow_sports"]))
     if rep.get("premium_legs") is not None:
         lines.append(render_premium_legs(rep["premium_legs"]))
+    if rep.get("overheated") is not None:
+        lines.append(render_overheated(rep["overheated"]))
     if rep.get("anomalies") is not None:
         lines.append(render_anomalies(rep["anomalies"]))
     if rep.get("value_top") is not None:

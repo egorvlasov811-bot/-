@@ -52,7 +52,8 @@ def test_daily_pnl_stress_test_diversification(tmp_path):
     """Стресс-тест: NHL 1/4 (−1.35% банка) + NBA 2/4 (+1.83% банка) = +0.48% банка."""
     from footy import daily_alerts, value_bets as vb
     db = aj.connect(str(tmp_path / "pnl.db"))
-    day = "2026-12-16"
+    # дата относительно now: daily_pnl(days=7) не видит запиненный прошлый день
+    day = (datetime.now(timezone.utc) - timedelta(days=1)).date().isoformat()
     db.execute("INSERT INTO settings VALUES ('bankroll', ?)", (json.dumps({"amount": 20000, "auto": False}),))
     specs = [("NHL", f"N{i}", 1.30, 1 if i == 0 else 0) for i in range(4)] + \
             [("NBA", f"B{i}", 3.83, 1 if i < 2 else 0) for i in range(4)]

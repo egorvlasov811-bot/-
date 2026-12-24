@@ -130,7 +130,8 @@ def test_fact_goalie_unconfirmed_reduces_confidence(tmp_path):
 def test_nba_strategy_clean_passes(tmp_path):
     db = _db(tmp_path)
     _nba_form(db, "H", b2b_flag=0, losing_streak=0)
-    _cand(db, sport="basketball", padj=0.70, price=1.60)   # EV +12%
+    _cand(db, sport="basketball", market="totals", side="under",
+          padj=0.70, price=1.60)   # EV +12%, totals/under — разрешён NBA
     assert vbank.decide(db, now=NOW) == 1   # чистая NBA-нога проходит
 
 
@@ -140,11 +141,16 @@ def test_nba_b2b_blocks(tmp_path):
     ok, reason, _ = vbank.check_fact_filters(db, "H", "A", "home", NOW,
                                              sport="basketball")
     assert ok is False and reason == "B2B"
-    _cand(db, sport="basketball", side="home", padj=0.80, price=1.55)
-    assert vbank.decide(db, now=NOW) == 0
+    # гейт проверяем на team-backed ноге: totals/under не имеет команды ноги
+    c = {"sport": "basketball", "home": "H", "away": "A", "padj": 0.80,
+         "price": 1.55, "ref": json.dumps({"k": "us", "key": ["ml", "home", ""]})}
+    vbank._apply_fact(db, [c], NOW)
+    assert c["fact_blocked"] is True
     db.execute("DELETE FROM nba_team_form")
     db.commit()
-    assert vbank.decide(db, now=NOW) == 1   # контроль: без B2B проходит
+    c2 = dict(c)
+    vbank._apply_fact(db, [c2], NOW)
+    assert c2["fact_blocked"] is False   # контроль: без B2B не блокируется
 
 
 def test_nba_streak_blocks(tmp_path):
@@ -153,8 +159,10 @@ def test_nba_streak_blocks(tmp_path):
     ok, reason, _ = vbank.check_fact_filters(db, "H", "A", "home", NOW,
                                              sport="basketball")
     assert ok is False and "серия 4" in reason
-    _cand(db, sport="basketball", side="home", padj=0.80, price=1.55)
-    assert vbank.decide(db, now=NOW) == 0
+    c = {"sport": "basketball", "home": "H", "away": "A", "padj": 0.80,
+         "price": 1.55, "ref": json.dumps({"k": "us", "key": ["ml", "home", ""]})}
+    vbank._apply_fact(db, [c], NOW)
+    assert c["fact_blocked"] is True
 
 
 def test_nba_no_goalie_reduction(tmp_path):
