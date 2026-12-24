@@ -22,6 +22,10 @@ from .http import HttpClient, HttpError, client_from_env
 
 BASE_URL = "https://api.the-odds-api.com/v4"
 
+# рабочий ключ, найденный пробой /sports; живёт в процессе (сессию),
+# перезапуск сервиса сбрасывает — смена ключей в .env подхватывается
+_SESSION_WORKING_KEY: Optional[str] = None
+
 # коды турниров (football-data.org / football-data.co.uk) -> ключ The Odds API
 SPORT_KEYS = {
     "CL": "soccer_uefa_champs_league",
@@ -252,6 +256,7 @@ class OddsApiProvider:
         raw = api_key or os.environ.get("ODDS_API_KEY", "")
         self.keys = [k.strip() for k in raw.split(",") if k.strip()]
         self._i = 0
+        self._resolved = False
         if not self.keys:
             raise RuntimeError(
                 "Нет ключа The Odds API. Зарегистрируйся на https://the-odds-api.com "
@@ -267,19 +272,63 @@ class OddsApiProvider:
     def api_key(self) -> str:
         return self.keys[self._i]
 
+    def _get_working_key(self) -> Optional[int]:
+        """Первый рабочий ключ (проба /sports бесплатна): кэшируется на сессию
+        (процесс), чтобы не бить мёртвые ключи каждым снимком. Перезапуск
+        сервиса сбрасывает кэш; смена пула в .env тоже (кэша нет в новых keys).
+        Сеть упала/иная ошибка → None (остаётся реактивная ротация на 401).
+        Все ключи 401 → честная ошибка со списком остатков кредитов."""
+        global _SESSION_WORKING_KEY
+        if _SESSION_WORKING_KEY in self.keys:
+            return self.keys.index(_SESSION_WORKING_KEY)
+        import requests
+        for i, k in enumerate(self.keys):
+            try:
+                r = requests.get(f"{BASE_URL}/sports", params={"apiKey": k},
+                                 timeout=15)
+            except Exception:
+                return None      # сеть упала — остаётся реактивная ротация
+            if r.status_code == 200:
+                # /sports отдаёт 200 и при нуле кредитов — рабочий только
+                # если x-requests-remaining > 0 (на /odds нулевой ключ даст 401)
+                try:
+                    rem = int(r.headers.get("x-requests-remaining") or 0)
+                except (TypeError, ValueError):
+                    rem = 0
+                if rem > 0:
+                    _SESSION_WORKING_KEY = k
+                    return i
+                continue
+            if r.status_code != 401:
+                return None
+        raise RuntimeError(
+            "Все ключи The Odds API неверны или на нуле. Остатки кредитов: "
+            + ", ".join(f"{k[:4]}…={r}" for k, r in
+                        zip(self.keys, self.remaining_by_key())))
+
     def _get(self, url: str, params: dict):
         """Запрос с текущим ключом; 401 (кредиты кончились / ключ неверный) —
-        переходим к следующему ключу."""
+        переходим к следующему ключу; все на нуле — честная ошибка."""
+        if not self._resolved:
+            self._resolved = True
+            idx = self._get_working_key()
+            if idx is not None:
+                self._i = idx
         last = None
         for _ in range(len(self.keys)):
             try:
                 return self.http.get_json(url, params={**params, "apiKey": self.api_key})
             except HttpError as e:
-                if "HTTP 401" not in str(e) or self._i + 1 >= len(self.keys):
+                if "HTTP 401" not in str(e):
                     raise
                 last = e
+                if self._i + 1 >= len(self.keys):
+                    break
                 self._i += 1
-        raise last  # type: ignore[misc]
+        raise RuntimeError(
+            f"Все ключи The Odds API на нуле/неверны ({last}). Остатки кредитов: "
+            + ", ".join(f"{k[:4]}…={r}" for k, r in
+                        zip(self.keys, self.remaining_by_key())))
 
     def remaining_by_key(self) -> List[Optional[int]]:
         out = []
