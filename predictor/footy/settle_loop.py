@@ -377,7 +377,7 @@ def _graded_picks(db, day: str, sport: str) -> List[dict]:
                      else ("nba_snapshots", "nba_picks", "nba_results"))
     try:
         rows = db.execute(
-            f"SELECT p.*, s.start, s.taken_at FROM {p_t} p "
+            f"SELECT p.*, s.start, s.taken_at, s.home, s.away FROM {p_t} p "
             f"JOIN {s_t} s ON s.id = p.snapshot_id "
             f"WHERE substr(s.start,1,10)=? AND p.snapshot_id = ("
             f"SELECT MAX(p2.snapshot_id) FROM {p_t} p2 JOIN {s_t} s2 ON s2.id=p2.snapshot_id "
@@ -408,10 +408,14 @@ def _graded_picks(db, day: str, sport: str) -> List[dict]:
                                             r["hs"], r["as_"])
                 if p["market"] == "ml":
                     closing = r.get("close_ml_h" if p["side"] == "home" else "close_ml_a")
-                elif p["market"] == "spreads":
-                    closing = r.get("close_spread")
-                elif p["market"] == "totals":
-                    closing = r.get("close_total")
+                elif p["market"] in ("spreads", "totals"):
+                    # close_spread/close_total — ЛИНИЯ, не кэф: closing берём
+                    # из us_odds (последняя до старта цена); нет → clv=None
+                    from . import us_odds
+                    c = us_odds.closing_for_leg(db, "nba", p["home"], p["away"],
+                                                p["market"], p["side"],
+                                                p["point"] or "", day)
+                    closing = c["price"] if c else None
             if closing and closing > 1.0 and p["price"]:
                 leg["clv"] = p["price"] / closing - 1.0
         out.append(leg)

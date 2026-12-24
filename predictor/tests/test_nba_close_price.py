@@ -77,3 +77,28 @@ def test_no_data_close_stays_null_no_crash(tmp_path):
                      (pid,)).fetchone()
     assert row["close_price"] is None        # не выдумываем
     assert row["status"] == "PLAY" and row["sport"] == "basketball"
+
+
+def test_graded_picks_clv_uses_us_close_not_line(tmp_path):
+    """close_total/close_spread — линия, не кэф: CLV грейднутых ног считается
+    против us_odds closing; нет us-цены → clv=None (не −99%)."""
+    from footy import settle_loop
+    db = _db(tmp_path)
+    db.execute("INSERT INTO nba_snapshots (id, taken_at, game_id, home, away, start) "
+               "VALUES (1, ?, 7, 'H', 'A', ?)", (NOW.isoformat(), START))
+    db.execute("INSERT INTO nba_picks (snapshot_id, game_id, label, market, side, "
+               "point, price, prob, model, ev) "
+               "VALUES (1, 7, 'ТБ 220.5', 'totals', 'over', '220.5', 1.85, 0.6, 0.6, 0.05)")
+    db.execute("INSERT INTO nba_results (game_id, hs, as_, close_total) "
+               "VALUES (7, 230, 200, 220.5)")
+    _us(db, "totals", "over", "220.5", 1.90)
+    db.commit()
+    leg = [l for l in settle_loop._graded_picks(db, DAY, "nba")
+           if l["market"] == "totals"][0]
+    assert leg["outcome"] == 1
+    assert leg["clv"] == pytest.approx(1.85 / 1.90 - 1)
+    db.execute("DELETE FROM us_odds")
+    db.commit()
+    leg = [l for l in settle_loop._graded_picks(db, DAY, "nba")
+           if l["market"] == "totals"][0]
+    assert leg["clv"] is None                # линии close_total не хватает

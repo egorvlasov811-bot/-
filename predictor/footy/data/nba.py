@@ -173,7 +173,7 @@ def parse_quarters(js: dict) -> Optional[dict]:
     return out
 
 
-def fetch_nba_boxscore(game_id, get: Optional[Callable[[str], dict]] = None) -> Optional[dict]:
+def fetch_nba_quarters(game_id, get: Optional[Callable[[str], dict]] = None) -> Optional[dict]:
     """Четверти сыгранного матча NBA из ESPN summary (бесплатно, без ключа).
     Кэш на диск навсегда; ESPN не вернул linescores → None (не crash)."""
     path = os.path.join(history.DEFAULT_DIR, "nba", "quarters", f"{game_id}.json")
@@ -196,6 +196,9 @@ def fetch_nba_boxscore(game_id, get: Optional[Callable[[str], dict]] = None) -> 
         except OSError:
             pass
     return q
+
+
+fetch_nba_boxscore = fetch_nba_quarters   # прежнее имя (совместимость)
 
 
 def parse_pickcenter(js: dict) -> Optional[NbaLine]:

@@ -61,8 +61,8 @@ def connect(path: Optional[str] = None) -> sqlite3.Connection:
 
 def fill_quarters(db: sqlite3.Connection, game_id: int, fetch=None) -> bool:
     """Подтянуть четверти ESPN в nba_results; нет данных → False (NULL остаётся)."""
-    from .data.nba import fetch_nba_boxscore
-    q = (fetch or fetch_nba_boxscore)(game_id)
+    from .data.nba import fetch_nba_quarters
+    q = (fetch or fetch_nba_quarters)(game_id)
     if not q:
         return False
     db.execute("UPDATE nba_results SET " + ", ".join(f"{c}=?" for c in QUARTER_COLS)

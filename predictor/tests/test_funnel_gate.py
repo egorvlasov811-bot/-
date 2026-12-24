@@ -50,7 +50,7 @@ def test_insufficient_not_gated_and_compute_smoke(tmp_path, monkeypatch):
     legs = [{"market": "totals", "side": "over", "price": 1.9, "ev": 0.1,
              "outcome": 1, "clv": 0.02},
             {"market": "totals", "side": "over", "price": 1.9, "ev": 0.1,
-             "outcome": 0, "clv": 0.01}]
+             "outcome": -1, "clv": 0.01}]
     monkeypatch.setattr(settle_loop, "_graded_picks",
                         lambda db, day, sport: legs if sport == "nhl" else [])
     n = funnel.compute_funnel_stats(db, days=1, now=NOW)
@@ -90,7 +90,7 @@ def test_nhl_working_market_not_cut_even_negative_clv(tmp_path):
 def test_nba_ml_toxic_on_live_like_sample(tmp_path, monkeypatch):
     db = _db(tmp_path)
     legs = [{"market": "ml", "side": "home", "price": 1.53, "ev": 0.05,
-             "outcome": 1 if i < 49 else 0, "clv": 0.01} for i in range(81)]
+             "outcome": 1 if i < 49 else -1, "clv": 0.01} for i in range(81)]
     monkeypatch.setattr(settle_loop, "_graded_picks",
                         lambda db, day, sport: legs if sport == "nba" else [])
     funnel.compute_funnel_stats(db, days=1, now=NOW)

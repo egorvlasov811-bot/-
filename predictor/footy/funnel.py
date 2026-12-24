@@ -3,6 +3,9 @@
 funnel_stats считается по закрытым ногам советов (nhl/nba_picks с исходом и
 известным closing-кэфом → CLV) за 30 дней, группа (sport, market, side):
 n_closed, winrate=won/(won+lost), break_even=1/avg(price), avg CLV, avg model_ev.
+Quarters NBA (totals_q1/spreads_q1) считаются отдельной группой из тени
+extra_lines по счетам четвертей nba_results; CLV для них н/д (closing неизвестен).
+Исход: +1 выигрыш, −1 проигрыш, 0 возврат (пропускаем).
 
 ГЕЙТ (применяется к decide/песочнице; premium_decide НЕ трогается):
   n_closed < MIN_SAMPLE(30)      → 'insufficient' — НЕ гейтит (аналитика);
@@ -36,47 +39,90 @@ def canon(sport: str) -> str:
     return SPORT_CANON.get((sport or "").lower(), (sport or "").lower())
 
 
+QUARTER_MARKETS = ("totals_q1", "spreads_q1")
+
+
+def _quarter_legs(db: sqlite3.Connection, day: str) -> List[dict]:
+    """Закрытые quarters-ноги тени (extra_lines) по счетам четвертей nba_results.
+    extra_lines.game_id — хэш Odds API → ESPN game_id через nba_snapshots
+    (home/away+день; DISTINCT против фанаута снимков). CLV=None честно:
+    extra_lines хранит только последнюю цену (UNIQUE по исходу), us_odds
+    quarters не покрывает — closing для quarters неизвестен."""
+    from . import basketball_journal as bj
+    try:
+        rows = db.execute(
+            "SELECT e.market, e.side, e.point, e.ru, e.ev, r.* FROM extra_lines e "
+            "JOIN (SELECT DISTINCT game_id, home, away, substr(start,1,10) d "
+            "      FROM nba_snapshots) s "
+            "  ON s.home=e.home AND s.away=e.away AND s.d=substr(e.start,1,10) "
+            "JOIN nba_results r ON r.game_id=s.game_id "
+            "WHERE e.sport='basketball' AND e.market IN ('totals_q1','spreads_q1') "
+            "AND substr(e.start,1,10)=? AND r.p1_h IS NOT NULL", (day,)).fetchall()
+    except sqlite3.Error:
+        return []
+    out = []
+    for r in rows:
+        tp = tuple(r[c] for c in bj.QUARTER_COLS)
+        o = bj.outcome(r["market"], r["side"], r["point"] or "",
+                       r["hs"], r["as_"], team_periods=tp)
+        if o is None or o == 0:
+            continue
+        out.append({"market": r["market"], "side": r["side"], "price": r["ru"],
+                    "ev": r["ev"], "outcome": o, "clv": None})
+    return out
+
+
 def compute_funnel_stats(db: sqlite3.Connection, days: int = 30,
                          now: Optional[datetime] = None) -> int:
-    """Агрегирует закрытые ноги советов за days дней в funnel_stats (upsert).
-    Источник — settle_loop._graded_picks: outcome IN (0,1) и clv NOT NULL
-    (closing известен). Возвращает число групп."""
+    """Агрегирует закрытые ноги за days дней в funnel_stats (upsert).
+    Источники: settle_loop._graded_picks (outcome +1/−1, 0=возврат пропускаем;
+    clv NOT NULL) и quarters-ноги тени extra_lines (_quarter_legs, clv=None).
+    Возвращает число групп."""
     from . import settle_loop
     now = now or datetime.now(timezone.utc)
     groups: dict = {}
+
+    def add(sport, leg):
+        if leg["outcome"] not in (1, -1):
+            return
+        key = (sport, leg["market"], leg["side"])
+        g = groups.setdefault(key, {"n": 0, "w": 0, "l": 0, "price": 0.0,
+                                    "clv": 0.0, "clv_n": 0, "ev": 0.0})
+        g["n"] += 1
+        g["w"] += 1 if leg["outcome"] == 1 else 0
+        g["l"] += 1 if leg["outcome"] == -1 else 0
+        g["price"] += leg["price"] or 0.0
+        if leg["clv"] is not None:
+            g["clv"] += leg["clv"]
+            g["clv_n"] += 1
+        g["ev"] += leg["ev"] or 0.0
+
     for d in range(days):
         day = (now - timedelta(days=d)).date().isoformat()
         for sport in ("nhl", "nba"):
             try:
                 legs = settle_loop._graded_picks(db, day, sport)
             except Exception:
-                continue
+                legs = []
             for leg in legs:
-                if leg["outcome"] not in (0, 1) or leg["clv"] is None:
-                    continue
-                key = (sport, leg["market"], leg["side"])
-                g = groups.setdefault(key, {"n": 0, "w": 0, "l": 0,
-                                            "price": 0.0, "clv": 0.0, "ev": 0.0})
-                g["n"] += 1
-                g["w"] += 1 if leg["outcome"] == 1 else 0
-                g["l"] += 1 if leg["outcome"] == 0 else 0
-                g["price"] += leg["price"] or 0.0
-                g["clv"] += leg["clv"]
-                g["ev"] += leg["ev"] or 0.0
+                if leg["clv"] is not None:
+                    add(sport, leg)
+        for leg in _quarter_legs(db, day):
+            add("nba", leg)
     db.executescript(SCHEMA)
     ts = now.isoformat(timespec="seconds")
     for (sport, market, side), g in groups.items():
         dec = g["w"] + g["l"]
         wr = g["w"] / dec if dec else 0.0
         be = 1.0 / (g["price"] / g["n"]) if g["n"] and g["price"] else 0.0
+        clv = g["clv"] / g["clv_n"] if g["clv_n"] else None
         db.execute(
             "INSERT INTO funnel_stats (sport, market, side, n_closed, winrate, "
             "break_even, clv, model_ev, updated_at) VALUES (?,?,?,?,?,?,?,?,?) "
             "ON CONFLICT(sport, market, side) DO UPDATE SET n_closed=excluded.n_closed, "
             "winrate=excluded.winrate, break_even=excluded.break_even, clv=excluded.clv, "
             "model_ev=excluded.model_ev, updated_at=excluded.updated_at",
-            (sport, market, side, g["n"], wr, be, g["clv"] / g["n"],
-             g["ev"] / g["n"], ts))
+            (sport, market, side, g["n"], wr, be, clv, g["ev"] / g["n"], ts))
     db.commit()
     return len(groups)
 
@@ -86,9 +132,9 @@ def status(row) -> str:
         return "insufficient"
     if row["winrate"] < row["break_even"]:
         return "toxic"
-    if row["clv"] > 0:
+    if row["clv"] is not None and row["clv"] > 0:
         return "approved"
-    return "watch"
+    return "watch"   # clv=None (quarters: closing неизвестен) — не approved
 
 
 def get(db: sqlite3.Connection, sport: str, market: str, side: str):
@@ -124,8 +170,9 @@ def render_funnel(rows: List[dict]) -> str:
         st = status(r)
         mark = {"approved": "✅", "toxic": "⛔", "insufficient": "⏳",
                 "watch": "👁️"}[st]
+        clv = f"{r['clv']:+.1%}" if r["clv"] is not None else "н/д"
         lines.append(
             f"{mark} {r['sport']} {r['market']}/{r['side']}: n={r['n_closed']} "
             f"winrate {r['winrate']:.1%} vs break-even {r['break_even']:.1%}, "
-            f"CLV {r['clv']:+.1%}, model_ev {r['model_ev']:+.1%} — {st}")
+            f"CLV {clv}, model_ev {r['model_ev']:+.1%} — {st}")
     return "\n".join(lines)
