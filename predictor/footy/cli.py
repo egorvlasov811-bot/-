@@ -438,6 +438,19 @@ def cmd_pattern_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_funnel_report(args: argparse.Namespace) -> int:
+    """Воронка отбора (24.12): статистика тени по (sport, market, side) и
+    статус гейта (approved/toxic/insufficient/watch). Пересчитывает funnel_stats."""
+    _load_dotenv()
+    from . import hockey_journal as hj, funnel
+    db = hj.connect(args.db)
+    funnel.compute_funnel_stats(db, days=args.days)
+    rows = funnel.all_rows(db)
+    print(json.dumps(rows, ensure_ascii=False, indent=2)
+          if args.json else funnel.render_funnel(rows))
+    return 0
+
+
 def cmd_snapshot_all(args: argparse.Namespace) -> int:
     """Плановые снимки линий (фикс-агент 21:00 МСК + динамик за 1–3 ч до матча).
     NHL/NBA — The Odds API (~3 кредита на вид спорта), футбол — бесплатный
@@ -1622,6 +1635,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--days", type=int, default=7, help="период в днях (деф. 7)")
     sp.add_argument("--db", default=None)
     sp.set_defaults(func=cmd_pattern_report)
+
+    sp = sub.add_parser("funnel-report", parents=[common],
+                        help="воронка отбора: статистика тени по (sport, market, "
+                             "side) + статус гейта (approved/toxic/insufficient)")
+    sp.add_argument("--days", type=int, default=30, help="окно статистики (деф. 30)")
+    sp.add_argument("--db", default=None)
+    sp.set_defaults(func=cmd_funnel_report)
 
     sp = sub.add_parser("snapshot-all", parents=[common],
                         help="плановые снимки линий NHL/NBA/футбола "

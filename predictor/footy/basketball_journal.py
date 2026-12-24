@@ -34,9 +34,13 @@ CREATE TABLE IF NOT EXISTS nba_picks (
 );
 CREATE TABLE IF NOT EXISTS nba_results (
   game_id INTEGER PRIMARY KEY, hs INTEGER, as_ INTEGER,
-  close_ml_h REAL, close_ml_a REAL, close_spread REAL, close_total REAL
+  close_ml_h REAL, close_ml_a REAL, close_spread REAL, close_total REAL,
+  p1_h INTEGER, p1_a INTEGER, p2_h INTEGER, p2_a INTEGER,
+  p3_h INTEGER, p3_a INTEGER, p4_h INTEGER, p4_a INTEGER
 );
 """
+
+QUARTER_COLS = ("p1_h", "p1_a", "p2_h", "p2_a", "p3_h", "p3_a", "p4_h", "p4_a")
 
 
 def connect(path: Optional[str] = None) -> sqlite3.Connection:
@@ -47,7 +51,37 @@ def connect(path: Optional[str] = None) -> sqlite3.Connection:
     if "advice_top" not in cols:   # все советы в picks; топ-2 бота помечены (19.12)
         db.execute("ALTER TABLE nba_picks ADD COLUMN advice_top INTEGER DEFAULT 0")
         db.execute("UPDATE nba_picks SET advice_top=1")   # старые строки были топ-2
+    rcols = {r[1] for r in db.execute("PRAGMA table_info(nba_results)")}
+    for c in QUARTER_COLS:   # четверти Q1..Q4 (24.12): старые строки NULL до бэкфилла
+        if c not in rcols:
+            db.execute(f"ALTER TABLE nba_results ADD COLUMN {c} INTEGER")
+    db.commit()
     return db
+
+
+def fill_quarters(db: sqlite3.Connection, game_id: int, fetch=None) -> bool:
+    """Подтянуть четверти ESPN в nba_results; нет данных → False (NULL остаётся)."""
+    from .data.nba import fetch_nba_boxscore
+    q = (fetch or fetch_nba_boxscore)(game_id)
+    if not q:
+        return False
+    db.execute("UPDATE nba_results SET " + ", ".join(f"{c}=?" for c in QUARTER_COLS)
+               + " WHERE game_id=?", (*[q[c] for c in QUARTER_COLS], game_id))
+    db.commit()
+    return True
+
+
+def backfill_quarters(db: sqlite3.Connection, fetch=None) -> int:
+    """Миграция истории: четверти для всех nba_results без p1_h (ESPN, бесплатно)."""
+    rows = db.execute("SELECT game_id FROM nba_results WHERE p1_h IS NULL").fetchall()
+    n = 0
+    for r in rows:
+        try:
+            if fill_quarters(db, r["game_id"], fetch=fetch):
+                n += 1
+        except Exception:
+            continue
+    return n
 
 
 def _key(b) -> tuple:
@@ -126,17 +160,27 @@ def update_results(db: sqlite3.Connection, data, now: Optional[datetime] = None)
                 ln = data.line(g)
             except Exception:
                 pass
-            db.execute("INSERT OR REPLACE INTO nba_results VALUES (?,?,?,?,?,?,?)",
+            db.execute("INSERT OR REPLACE INTO nba_results (game_id, hs, as_, "
+                       "close_ml_h, close_ml_a, close_spread, close_total) "
+                       "VALUES (?,?,?,?,?,?,?)",
                        (g.id, g.hs, g.as_,
                         getattr(ln, "ml_home", None), getattr(ln, "ml_away", None),
                         getattr(ln, "spread", None), getattr(ln, "total", None)))
+            try:   # четверти Q1..Q4 из ESPN summary (бесплатно); нет → NULL
+                fill_quarters(db, g.id)
+            except Exception:
+                pass
             done += 1
         db.commit()
     return done
 
 
-def outcome(market: str, side: str, point: str, hs: int, as_: int) -> Optional[int]:
-    """+1 выигрыш, 0 возврат (целая линия), −1 проигрыш. ОТ включён в счёт."""
+def outcome(market: str, side: str, point: str, hs: int, as_: int,
+            periods: Optional[tuple] = None,
+            team_periods: Optional[tuple] = None) -> Optional[int]:
+    """+1 выигрыш, 0 возврат (целая линия), −1 проигрыш. ОТ включён в счёт.
+    Четверти (totals_qN/spreads_qN, 24.12): periods=(Q1..Q4 тоталы) и/или
+    team_periods=(p1_h,p1_a,…); без данных — None (не грейдим)."""
     sgn = lambda x: (x > 0) - (x < 0)
     if market == "ml":
         return 1 if (hs > as_) == (side == "home") else -1
@@ -148,6 +192,23 @@ def outcome(market: str, side: str, point: str, hs: int, as_: int) -> Optional[i
         return sgn(hs + as_ - x) * (1 if side == "over" else -1)
     if market == "spreads":
         diff = hs - as_ if side == "home" else as_ - hs
+        return sgn(diff + x)
+    m = re.fullmatch(r"(totals|spreads)_q([1-4])", market)
+    if m:
+        q = int(m.group(2))
+        if team_periods and len(team_periods) >= 2 * q \
+                and team_periods[(q - 1) * 2] is not None:
+            th, ta = team_periods[(q - 1) * 2], team_periods[(q - 1) * 2 + 1]
+        elif periods and len(periods) >= q and periods[q - 1] is not None \
+                and m.group(1) == "totals":
+            th = ta = None
+            tot = periods[q - 1]
+            return sgn(tot - x) * (1 if side == "over" else -1)
+        else:
+            return None
+        if m.group(1) == "totals":
+            return sgn(th + ta - x) * (1 if side == "over" else -1)
+        diff = th - ta if side == "home" else ta - th
         return sgn(diff + x)
     if market == "team":
         if "_" not in side:

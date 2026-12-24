@@ -104,7 +104,11 @@ def _real_result(db, row) -> Optional[str]:
                        team_periods=(r.get("hp1"), r.get("ap1"), r.get("hp2"),
                                      r.get("ap2"), r.get("hp3"), r.get("ap3")))
     else:
-        o = bj.outcome(market, side, row["point"] or "", r["hs"], r["as_"])
+        tp = tuple(r.get(c) for c in bj.QUARTER_COLS)   # p1_h,p1_a,…,p4_a
+        per = tuple((tp[i] + tp[i + 1]) if tp[i] is not None and tp[i + 1] is not None
+                    else None for i in range(0, 8, 2))
+        o = bj.outcome(market, side, row["point"] or "", r["hs"], r["as_"],
+                       periods=per, team_periods=tp)
     return {1: "won", 0: "void", -1: "lost"}.get(o)
 
 
@@ -257,6 +261,11 @@ def evening_settle(db, date: Optional[str] = None,
         _record_team_totals(db)
     except Exception as e:
         logger.error("team totals: %s", e)
+    try:   # воронка отбора (24.12): статистика тени по (sport, market, side)
+        from . import funnel
+        funnel.compute_funnel_stats(db, now=now)
+    except Exception as e:
+        logger.error("funnel: %s", e)
     still_open = db.execute("SELECT COUNT(*) FROM betting_journal WHERE kind='tip' "
                             "AND result IS NULL").fetchone()[0]
     out = {"date": day, "graded": graded, "real_settled": settled_real,

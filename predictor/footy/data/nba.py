@@ -155,6 +155,49 @@ def parse_scoreboard(js: dict) -> List[NbaGame]:
     return out
 
 
+def parse_quarters(js: dict) -> Optional[dict]:
+    """Очки по четвертям из summary: header.competitions[0].competitors[]
+    .linescores[0..3].displayValue (Q1..Q4). Нет linescores/неполные → None."""
+    comp = ((js.get("header") or {}).get("competitions") or [{}])[0]
+    out: dict = {}
+    for c in comp.get("competitors") or []:
+        side = c.get("homeAway")
+        if side not in ("home", "away"):
+            continue
+        ls = c.get("linescores") or []
+        suf = "h" if side == "home" else "a"
+        for i in range(4):
+            out[f"p{i + 1}_{suf}"] = _int(ls[i].get("displayValue")) if i < len(ls) else None
+    if len(out) != 8 or any(v is None for v in out.values()):
+        return None
+    return out
+
+
+def fetch_nba_boxscore(game_id, get: Optional[Callable[[str], dict]] = None) -> Optional[dict]:
+    """Четверти сыгранного матча NBA из ESPN summary (бесплатно, без ключа).
+    Кэш на диск навсегда; ESPN не вернул linescores → None (не crash)."""
+    path = os.path.join(history.DEFAULT_DIR, "nba", "quarters", f"{game_id}.json")
+    if os.path.isfile(path):
+        try:
+            with open(path, encoding="utf-8") as f:
+                return json.load(f) or None
+        except (OSError, ValueError):
+            return None
+    try:
+        js = (get or _get)(f"{BASE}/summary?event={game_id}")
+    except Exception:
+        return None
+    q = parse_quarters(js)
+    if q:
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(q, f)
+        except OSError:
+            pass
+    return q
+
+
 def parse_pickcenter(js: dict) -> Optional[NbaLine]:
     pcs = js.get("pickcenter") or []
     if not pcs:

@@ -125,6 +125,14 @@ def nba_sgp(pred: dict, legs: List[tuple], model,
         elif k == "team":
             p = model.p_team_over(pred, float(key[3]), key[1]) if key[2] == "over" \
                 else 1 - model.p_team_over(pred, float(key[3]), key[1])
+        elif k.startswith("totals_q"):
+            # четверть ≈ ¼ игры: линия квартала ×4 против полного тотала
+            # (аппроксимация; квартальных проекций в модели нет)
+            p = model.p_over(pred, float(key[2]) * 4) if key[1] == "over" \
+                else 1 - model.p_over(pred, float(key[2]) * 4)
+        elif k.startswith("spreads_q"):
+            p = model.p_cover(pred, float(key[2]) * 4) if key[1] == "home" \
+                else model.p_cover(pred, -float(key[2]) * 4)
         else:
             raise ValueError(f"Непонятная нога SGP НБА: {key!r}")
         singles.append(p)

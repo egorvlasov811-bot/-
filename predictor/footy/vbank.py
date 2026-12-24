@@ -622,8 +622,9 @@ def record_us(sport: str, v, db=None) -> int:
         p = leg.get("fair")
         if not price or not p or not (P_LO <= p <= P_HI):
             continue
-        if sport == "basketball" and leg["market"] != "team_totals":
-            continue
+        if sport == "basketball" and leg["market"] not in (
+                "team_totals", "totals_q1", "spreads_q1"):
+            continue   # halves/quarters кроме Q1 не грейлятся; Q1 с 24.12 есть
         grp = picks.group_of(leg["label"])
         from . import rolling_form
         try:   # периодные ноги: модельная оценка из rolling-окна + гейты
@@ -911,10 +912,13 @@ def decide(db, now: Optional[datetime] = None, sport: Optional[str] = None) -> i
         elif ref.get("g_padj") is not None:
             c["padj"] = ref["g_padj"]
             c["ev"] = ref["g_ev"]
+    from . import funnel
     raw = [c for c in raw if not _has_bet(db, c["home"], c["away"], c["day"])
            and not c.get("fact_blocked") and not c.get("goalie_blocked")
            and goalies_ok(c) and (sport is None or (c.get("sport") or "football") == sport)
-           and _nba_strategy_ok(c)]
+           and _nba_strategy_ok(c)
+           and not funnel.gate_block(db, c.get("sport") or "football",
+                                     *_cand_key(c)[:2])]
     cands = [c for c in raw if _sand_ok(c)
              and check_price_corridor(*_cand_key(c)[:2], c["price"], db)]
     best: Dict[tuple, dict] = {}            # лучший кандидат на матч
