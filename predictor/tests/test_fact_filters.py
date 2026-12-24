@@ -122,9 +122,10 @@ def test_fact_goalie_unconfirmed_reduces_confidence(tmp_path):
     c = {"sport": "hockey", "home": "H", "away": "A", "padj": 0.80, "price": 1.50,
          "ref": json.dumps({"k": "us", "key": ["ml", "home", ""]})}
     vbank._apply_fact(db, [c], NOW)
-    assert c["padj"] == pytest.approx(0.72)
-    assert c["ev"] == pytest.approx(0.72 * 1.5 - 1)
+    assert c["padj"] == pytest.approx(0.80)   # вратарский рез теперь в _goalie_gate
     assert not c["fact_blocked"]
+    mult, block, _ = vbank._goalie_gate(db, c, NOW)
+    assert mult == 0.9 and not block          # projected + EV<15% → старое ×0.9
 
 
 def test_nba_strategy_clean_passes(tmp_path):

@@ -154,6 +154,43 @@ def fetch_nhl_goalie_status(game_id: int,
     return out
 
 
+ESPN_NHL_SCOREBOARD = ("https://site.api.espn.com/apis/site/v2/sports/hockey/"
+                       "nhl/scoreboard")
+# ESPN abbrev → NHL abbrev (ESPN короче для части команд)
+ESPN_ABBR_ALIAS = {"TB": "TBL", "NJ": "NJD", "SJ": "SJS", "LA": "LAK"}
+
+
+def fetch_nhl_goalie_pregame(day: Optional[str] = None,
+                             get: Optional[Callable[[str], dict]] = None) -> dict:
+    """Pre-game probable starters из ESPN (бесплатно, без ключа/квоты):
+    competitors[].probables[] с name='probableStartingGoalie' → athlete.fullName.
+    Поле присутствует уже у STATUS_SCHEDULED за сутки+ до игры (проверено
+    живым curl 24.12 на матчи 26-27.12) — в отличие от boxscore, который
+    появляется только после начала. Возвращает {abbr: имя|None(TBD)};
+    ошибка сети → {} (не бросает). day='YYYY-MM-DD' фильтрует по дате старта."""
+    try:
+        js = (get or _get)(ESPN_NHL_SCOREBOARD)
+    except Exception:
+        return {}
+    out: dict = {}
+    for ev in js.get("events") or []:
+        if day and not (ev.get("date") or "").startswith(day):
+            continue
+        for comp in ev.get("competitions") or []:
+            for c in comp.get("competitors") or []:
+                abbr = (c.get("team") or {}).get("abbreviation")
+                if not abbr:
+                    continue
+                abbr = ESPN_ABBR_ALIAS.get(abbr, abbr)
+                name = None
+                for p in c.get("probables") or []:
+                    if p.get("name") == "probableStartingGoalie":
+                        name = (p.get("athlete") or {}).get("fullName")
+                        break
+                out[abbr] = name
+    return out
+
+
 class NhlData:
     def __init__(self, directory: str = history.DEFAULT_DIR,
                  get: Callable[[str], dict] = _get, pause: float = 0.25,

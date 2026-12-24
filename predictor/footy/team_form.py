@@ -83,6 +83,7 @@ CREATE TABLE IF NOT EXISTS nhl_team_form (
   win_rate_l10 REAL, win_rate_l5 REAL, losing_streak INTEGER,
   winning_streak INTEGER,
   goalie_status TEXT DEFAULT 'unknown',
+  goalie_source TEXT DEFAULT '',
   PRIMARY KEY (team, taken_at)
 );
 """
@@ -98,7 +99,8 @@ def _ensure_columns(db: sqlite3.Connection) -> None:
         db.execute("ALTER TABLE nhl_team_form ADD COLUMN ot_rate REAL")
     for col, typ in (("pdo_l5", "REAL"), ("gsax60_l5", "REAL"), ("ot_rate_l5", "REAL"),
                      ("win_rate_l10", "REAL"), ("win_rate_l5", "REAL"),
-                     ("losing_streak", "INTEGER"), ("winning_streak", "INTEGER")):
+                     ("losing_streak", "INTEGER"), ("winning_streak", "INTEGER"),
+                     ("goalie_source", "TEXT")):
         if col not in have:
             db.execute(f"ALTER TABLE nhl_team_form ADD COLUMN {col} {typ}")
     if "goalie_status" not in have:
@@ -293,6 +295,52 @@ def fill(db: sqlite3.Connection, entries: List[dict],
 GOALIE_WINDOW_H = 2.0
 
 
+def apply_pregame_goalies(db: sqlite3.Connection, entries: List[dict],
+                          now: Optional[datetime] = None, fetch=None) -> int:
+    """Pre-game probable starters (ESPN, бесплатно) ДО boxscore-окна: знаем
+    кто, но не подтверждён стартером → goalie_status='projected' +
+    goalie_source='pregame_source'; endpoint дал TBD → 'pregame_tbd' без
+    имени. confirmed не трогаем (post-game путь цел). Сеть упала → 0, не
+    crash. Только отображение и projected-гейт; EV/prob не меняются."""
+    from .data.nhl import fetch_nhl_goalie_pregame, NHL_TEAMS
+    now = now or datetime.now(timezone.utc)
+    fetch = fetch or fetch_nhl_goalie_pregame
+    rev = {name: abbr for abbr, name in NHL_TEAMS.items()}
+    days = sorted({(e.get("start") or "")[:10] for e in entries if e.get("start")})
+    pre: dict = {}
+    for d in days:
+        try:
+            pre.update(fetch(d) or {})
+        except Exception:
+            continue
+    if not pre:
+        return 0
+    n = 0
+    for e in entries:
+        for side in ("home", "away"):
+            team = e.get(side)
+            abbr = rev.get(team)
+            if not team or abbr is None or abbr not in pre:
+                continue
+            row = db.execute("SELECT goalie_status FROM nhl_team_form WHERE team=? "
+                             "ORDER BY taken_at DESC LIMIT 1", (team,)).fetchone()
+            if row is None or row["goalie_status"] == "confirmed":
+                continue
+            name = pre[abbr]
+            if name:
+                db.execute("UPDATE nhl_team_form SET goalie=?, "
+                           "goalie_status='projected', goalie_source='pregame_source' "
+                           "WHERE team=? AND taken_at=(SELECT MAX(taken_at) "
+                           "FROM nhl_team_form WHERE team=?)", (name, team, team))
+            else:
+                db.execute("UPDATE nhl_team_form SET goalie_source='pregame_tbd' "
+                           "WHERE team=? AND taken_at=(SELECT MAX(taken_at) "
+                           "FROM nhl_team_form WHERE team=?)", (team, team))
+            n += 1
+    db.commit()
+    return n
+
+
 def update_goalie_status(db: sqlite3.Connection, entries: List[dict],
                          now: Optional[datetime] = None, fetch=None) -> int:
     """Официальный NHL boxscore за GOALIE_WINDOW_H часа до старта: стартер
@@ -300,11 +348,21 @@ def update_goalie_status(db: sqlite3.Connection, entries: List[dict],
     boxscore пуст → 'projected', запрос упал → 'unknown'. Вне окна запросов
     нет. Если официальный стартер отличается от DF-прогноза (фамилия), его
     имя замещает goalie — официальный состав авторитетнее прогноза сайта.
-    Только отображение: EV/prob не меняются. Возвращает число строк."""
+    Только отображение: EV/prob не меняются. Возвращает число строк.
+
+    Предел источника: 'confirmed' физически невозможен ДО игры — boxscore
+    публикуется только после начала; pre-game максимум = 'projected' с именем
+    (ESPN probableStartingGoalie, apply_pregame_goalies вызывается ниже до
+    boxscore-окна). Ночной снимок сам по себе confirmed не даёт — защита от
+    переоценки projected-ног живёт в гейте vbank._goalie_gate."""
     from .data.nhl import fetch_nhl_goalie_status
     now = now or datetime.now(timezone.utc)
     db.executescript(SCHEMA)
     _ensure_columns(db)
+    try:   # pre-game имя вратаря (ESPN) до boxscore-окна; сеть упала — пропуск
+        apply_pregame_goalies(db, entries, now)
+    except Exception:
+        pass
     fetch = fetch or fetch_nhl_goalie_status
     cache: Dict[int, dict] = {}
     n = 0
@@ -324,8 +382,9 @@ def update_goalie_status(db: sqlite3.Connection, entries: List[dict],
         js = cache[gid]
         for side in ("home", "away"):
             team = e[side]
-            row = db.execute("SELECT goalie FROM nhl_team_form WHERE team=? "
-                             "ORDER BY taken_at DESC LIMIT 1", (team,)).fetchone()
+            row = db.execute("SELECT goalie, goalie_source FROM nhl_team_form "
+                             "WHERE team=? ORDER BY taken_at DESC LIMIT 1",
+                             (team,)).fetchone()
             if row is None:
                 continue
             status = js.get(f"{side}_status") or "unknown"
@@ -335,6 +394,8 @@ def update_goalie_status(db: sqlite3.Connection, entries: List[dict],
                 cur = (goalie or "").split()
                 if not cur or cur[-1].lower() != name.split()[-1].lower():
                     goalie = name
+            elif row["goalie_source"] == "pregame_source":
+                status = "projected"   # пустой boxscore не затирает pregame-имя
             db.execute("UPDATE nhl_team_form SET goalie_status=?, goalie=? "
                        "WHERE team=? AND taken_at=(SELECT MAX(taken_at) "
                        "FROM nhl_team_form WHERE team=?)",

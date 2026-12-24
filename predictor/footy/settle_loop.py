@@ -1140,6 +1140,13 @@ def premium_legs(db, day: str) -> list:
     except sqlite3.Error:
         return []
     for c in rows:
+        try:
+            _ref = json.loads(c.get("ref") or "{}")
+        except (TypeError, ValueError):
+            _ref = {}
+        gg = _ref.get("goalie_gate")
+        if isinstance(gg, (int, float)) and gg < 1.0 and _ref.get("goalie_name"):
+            c["goalie_badge"] = f"🧤 projected: {_ref['goalie_name']} — conf ×{gg:.2f}"
         c["result"] = None
         if not c["used"]:
             continue
@@ -1174,9 +1181,10 @@ def render_premium_legs(rows: list) -> str:
         hot = " 🔥 перегрет" if c.get("overheated") else ""
         ev = (c["ev"] * vbank.OVERHEAT_DISPLAY_FACTOR
               if c.get("overheated") else c["ev"])
+        gb = f" {c['goalie_badge']}" if c.get("goalie_badge") else ""
         lines.append(f"• {_esc(c['home'])} — {_esc(c['away'])}: {_esc(c['bet'])} "
                      f"p{c['padj']:.0%} @{c['price']:.2f} EV{ev:+.1%} "
-                     f"used={c['used']}{mark}{anom}{hot}")
+                     f"used={c['used']}{mark}{anom}{hot}{gb}")
     return "\n".join(lines)
 
 
@@ -1272,6 +1280,13 @@ def morning_report(db, date: Optional[str] = None,
         t["anomaly_info"] = us0.anomaly_for_leg(
             db, t["sport"], t["home"], t["away"], pm.get("market"),
             pm.get("side"), pm.get("point"), t["price"])
+        gm, gb, gname = vb0._goalie_gate(db, {
+            "sport": t["sport"], "home": t["home"], "away": t["away"],
+            "ev": t.get("ev"),
+            "ref": json.dumps({"key": [pm.get("market"), pm.get("side"),
+                                       pm.get("point")]})}, now)
+        if 0 < gm < 1.0 and gname:
+            t["goalie_badge"] = f"🧤 projected: {gname} — conf ×{gm:.2f}"
     try:   # плашки fact-check у ног отчёта (22.12, только отображение)
         for t in tips:
             t["fact_flags"], t["fact_color"] = pp0.fact_flags(
@@ -1315,6 +1330,12 @@ def morning_report(db, date: Optional[str] = None,
                 real[-1]["anomaly_info"] = us0.anomaly_for_leg(
                     db, r["sport"], parts[0], parts[1],
                     r["market"], r["side"], r["point"], r["odds"])
+                gm, gb, gname = vb0._goalie_gate(db, {
+                    "sport": r["sport"], "home": parts[0], "away": parts[1],
+                    "ev": r.get("ev"),
+                    "ref": json.dumps({"key": [r["market"], r["side"], r["point"]]})}, now)
+                if 0 < gm < 1.0 and gname:
+                    real[-1]["goalie_badge"] = f"🧤 projected: {gname} — conf ×{gm:.2f}"
     except Exception:
         pass
     shadow, shadow_cats, sh_sports = None, [], []
@@ -1463,8 +1484,9 @@ def render_report(rep: dict) -> str:
         anom = (f" ⚠️ anomaly: Пари {an['dev'] * 100:+.1f}% vs консенсус "
                 f"{an['consensus']:.2f} ({an['n']} БК)"
                 if an and an["anomaly"] else "")
+        gb = f" {t['goalie_badge']}" if t.get("goalie_badge") else ""
         return (f"• [{t['source']}] {_esc(t['home'])} — {_esc(t['away'])}: "
-                f"{_esc(t['bet'])} @{t['price']:.2f} (Пари){role}{us}{ff}{anom}\n"
+                f"{_esc(t['bet'])} @{t['price']:.2f} (Пари){role}{us}{ff}{anom}{gb}\n"
                 f"  модель {pct(a['prob'])} против {market_s}{trend} · {ev_s} — {why}")
 
     if rep["top_missed"]:
@@ -1493,9 +1515,10 @@ def render_report(rep: dict) -> str:
             anom = (f" ⚠️ anomaly: Пари {an['dev'] * 100:+.1f}% vs консенсус "
                     f"{an['consensus']:.2f} ({an['n']} БК)"
                     if an and an["anomaly"] else "")
+            gb = f" {r['goalie_badge']}" if r.get("goalie_badge") else ""
             lines.append(f"{mark} {_esc(r['match'])}: {r['market']} {r['side']} "
                          f"{r['point'] or ''}{trend} @{r['odds']:.2f} (Пари)"
-                         f"{role}{us}{ff}{anom}{pnl}{clv}")
+                         f"{role}{us}{ff}{anom}{gb}{pnl}{clv}")
     if rep.get("shadow") is not None:
         from . import real_bets as rb
         lines += ["", rb.render_shadow(rep["shadow"])]

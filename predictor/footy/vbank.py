@@ -209,6 +209,7 @@ def _backed_team(c) -> Optional[str]:
     """Команда, на которую ставит нога: ИТБ/ИТМ — своя сторона, ml/фора/
     reg1x2 — home/away; общие тоталы и ничья — None (фильтр не применяется)."""
     market, side, _ = _cand_key(c)
+    market = market or ""
     if market.startswith("team_totals") or market == "team":
         s = (side or "").split("_")[0]
         return {"team1": "home", "team2": "away",
@@ -265,10 +266,75 @@ def _apply_fact(db, cands: List[dict], now) -> None:
         if not ok:
             c["fact_blocked"] = True
             c["fact_reason"] = reason
-        elif conf < 1.0:
-            c["padj"] = (c["padj"] or 0.0) * conf
-            if c["price"]:
-                c["ev"] = c["padj"] * c["price"] - 1
+        # вратарский conf применяется ОТДЕЛЬНО через _goalie_gate (strategy),
+        # чтобы premium-контур жил по своим гейтам и не было двойного реза
+
+
+GOALIE_HIGH_EV = 0.15
+GOALIE_MULT_PROJECTED_HIGH = 0.80   # projected + EV>=15% — сильнее режем
+GOALIE_MULT_UNKNOWN = 0.85
+
+
+def _goalie_gate(db, c: dict, now: Optional[datetime] = None):
+    """Дифференцированный projected-гейт NHL strategy (спека 24.12):
+    confirmed→1.0; projected+EV>=0.15→0.80; projected+EV<0.15→0.9;
+    unknown→0.85; out→жёсткий блок. Возвращает (mult, block, goalie).
+    NBA/premium не трогаются (premium читает исходные padj/ev)."""
+    from . import team_form
+    if (c.get("sport") or "football") != "hockey":
+        return 1.0, False, None
+    backed = _backed_team(c)
+    if not backed:
+        return 1.0, False, None
+    team = c["home"] if backed == "home" else c["away"]
+    try:
+        f = team_form.latest(db, team, now or _now())
+    except Exception:
+        f = None
+    if not f:
+        return 1.0, False, None
+    gs = f.get("goalie_status") or "unknown"
+    goalie = f.get("goalie")
+    if gs == "confirmed":
+        return 1.0, False, goalie
+    if gs == "out":
+        return 1.0, True, goalie
+    if gs == "projected":
+        mult = (GOALIE_MULT_PROJECTED_HIGH if (c.get("ev") or 0) >= GOALIE_HIGH_EV
+                else FACT_CONF_MULT)
+    else:
+        mult = GOALIE_MULT_UNKNOWN
+    return mult, False, goalie
+
+
+def _update_goalie_gate(db, day: str) -> None:
+    """Пересчёт strategy-EV под вратаря ОДИН раз (ref.goalie_gate-маркер):
+    g_padj/g_ev кладутся в ref, исходные padj/ev (premium) не меняются;
+    floor g_ev>=0. Повторный вызов не ставит двойной множитель."""
+    try:
+        rows = db.execute("SELECT rowid AS rid, sport, home, away, price, padj, ev, ref "
+                          "FROM vbank_cands WHERE day=? AND src='ru'",
+                          (day,)).fetchall()
+    except sqlite3.Error:
+        return
+    for r in rows:
+        ref = json.loads(r["ref"] or "{}")
+        if ref.get("goalie_gate") is not None:
+            continue                       # идемпотентность
+        mult, block, goalie = _goalie_gate(db, dict(r))
+        if block:
+            ref["goalie_gate"] = "out"
+        else:
+            ref["goalie_gate"] = mult
+            if mult < 1.0:
+                gp = (r["padj"] or 0.0) * mult
+                ref["g_padj"] = gp
+                ref["g_ev"] = max(0.0, gp * (r["price"] or 0.0) - 1)
+        if goalie:
+            ref["goalie_name"] = goalie
+        db.execute("UPDATE vbank_cands SET ref=? WHERE rowid=?",
+                   (json.dumps(ref), r["rid"]))
+    db.commit()
 
 
 def _cand_key(c):
@@ -593,6 +659,7 @@ def record_us(sport: str, v, db=None) -> int:
                 continue        # неподдерживаемая нога — комбо по ней запрещено
     _update_anomaly(db, g.start[:10])
     check_overheated(db, g.start[:10])
+    _update_goalie_gate(db, g.start[:10])
     db.commit()
     return decide(db)
 
@@ -837,8 +904,15 @@ def decide(db, now: Optional[datetime] = None, sport: Optional[str] = None) -> i
         (now.isoformat(),)).fetchall()]
     _apply_ot(db, raw, now)
     _apply_fact(db, raw, now)
+    for c in raw:   # strategy-only projected-гейт из ref (premium его не читает)
+        ref = json.loads(c.get("ref") or "{}")
+        if ref.get("goalie_gate") == "out":
+            c["goalie_blocked"] = True
+        elif ref.get("g_padj") is not None:
+            c["padj"] = ref["g_padj"]
+            c["ev"] = ref["g_ev"]
     raw = [c for c in raw if not _has_bet(db, c["home"], c["away"], c["day"])
-           and not c.get("fact_blocked")
+           and not c.get("fact_blocked") and not c.get("goalie_blocked")
            and goalies_ok(c) and (sport is None or (c.get("sport") or "football") == sport)
            and _nba_strategy_ok(c)]
     cands = [c for c in raw if _sand_ok(c)
