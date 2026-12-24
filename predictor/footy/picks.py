@@ -61,6 +61,7 @@ def connect(path: Optional[str] = None) -> sqlite3.Connection:
             db.commit()
         except sqlite3.OperationalError:
             pass
+    backfill_nba_close(db)   # миграция: close/settled_at для старых NBA-picks
     return db
 
 
@@ -490,6 +491,89 @@ def _nhl_periods(db, home: str, away: str, kickoff: str):
         return None, None
 
 
+def _team_side(name: str, home: str, away: str) -> Optional[str]:
+    n = (name or "").strip().lower()
+    if n and home and n in home.lower():
+        return "home"
+    if n and away and n in away.lower():
+        return "away"
+    return None
+
+
+def _us_leg_from_bet(bet: str, home: str, away: str):
+    """Русская метка ноги → (market, side, point) для us_odds: тоталы/форы/ml
+    полного матча. Рег-рынки/ИТБ/комбо us не покрывает → None."""
+    t = (bet or "").strip()
+    m = re.match(r"^(ТБ|ТМ)\s*\(?\s*([0-9]+(?:\.[0-9]+)?)", t, re.I)
+    if m:
+        ln = f"{float(m.group(2)):g}"
+        if "." not in ln:
+            ln += ".0"
+        return "totals", ("over" if m.group(1).upper() == "ТБ" else "under"), ln
+    m = re.match(r"^Фора\s+(.+?)\s+([+-][0-9]+(?:\.[0-9]+)?)\s*$", t, re.I)
+    if m:
+        side = _team_side(m.group(1), home, away)
+        return ("spreads", side, m.group(2)) if side else None
+    m = re.match(r"^Победа\s+(.+?)\s*(\(с ОТ\))?\s*$", t, re.I)
+    if m:
+        side = _team_side(m.group(1), home, away)
+        return ("ml", side, "") if side else None
+    if re.match(r"^П1\b", t):
+        return "ml", "home", ""
+    if re.match(r"^П2\b", t):
+        return "ml", "away", ""
+    return None
+
+
+def resolve_close_us(db, r) -> Optional[float]:
+    """Closing-кэф ноги NBA из us_odds (последняя до старта); fallback для ml —
+    closing-кэфы nba_results. Sport нормализуется алиасом (basketball→nba),
+    stored picks.sport не меняется (backward compat)."""
+    from . import us_odds
+    leg = _us_leg_from_bet(r["bet"], r["home"], r["away"])
+    day = (r["kickoff"] or "")[:10]
+    if leg:
+        c = us_odds.closing_for_leg(db, r["sport"], r["home"], r["away"], *leg, day)
+        if c:
+            return c["price"]
+    if leg and leg[0] == "ml" and (r["sport"] or "") in ("basketball", "nba"):
+        try:
+            row = db.execute(
+                "SELECT r.close_ml_h, r.close_ml_a FROM nba_results r "
+                "JOIN nba_snapshots s ON s.game_id=r.game_id "
+                "WHERE s.home=? AND s.away=? AND substr(s.start,1,10)=? "
+                "ORDER BY s.id DESC LIMIT 1",
+                (r["home"], r["away"], (r["kickoff"] or "")[:10])).fetchone()
+        except sqlite3.Error:
+            row = None
+        if row:
+            v = row["close_ml_h"] if leg[1] == "home" else row["close_ml_a"]
+            if v:
+                return float(v)
+    return None
+
+
+def backfill_nba_close(db) -> int:
+    """Миграция (спека 24.12): существующим NBA-picks с результатом проставить
+    close_price из us_odds/nba_results и settled_at, если их нет. Идемпотентно."""
+    try:
+        rows = db.execute("SELECT * FROM picks WHERE sport IN ('basketball','nba') "
+                          "AND result IS NOT NULL AND (close_price IS NULL "
+                          "OR settled_at IS NULL)").fetchall()
+    except sqlite3.Error:
+        return 0
+    n = 0
+    for r in rows:
+        cp = r["close_price"]
+        if cp is None:
+            cp = resolve_close_us(db, r)
+        db.execute("UPDATE picks SET close_price=?, settled_at=? WHERE id=?",
+                   (cp, r["settled_at"] or _now(), r["id"]))
+        n += 1
+    db.commit()
+    return n
+
+
 def grade(db, res=None, now: Optional[datetime] = None) -> int:
     """Рассчитывает все ноги, у которых матч уже сыгран; затем купоны."""
     from .data.results import Results
@@ -545,6 +629,10 @@ def grade(db, res=None, now: Optional[datetime] = None) -> int:
             continue
         db.execute("UPDATE picks SET result=?, settled_at=? WHERE id=?",
                    (-1 if x is None else x, _now(), r["id"]))
+        if (r["sport"] or "") in ("basketball", "nba") and r["close_price"] is None:
+            cp = resolve_close_us(db, r)   # closing из us_odds/nba_results для CLV
+            if cp:
+                db.execute("UPDATE picks SET close_price=? WHERE id=?", (cp, r["id"]))
         done += 1
     _grade_coupons(db)
     db.commit()

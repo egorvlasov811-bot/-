@@ -123,6 +123,38 @@ def best_for_leg(db: sqlite3.Connection, sport: str, home: str, away: str,
     return best_for(db, sport, home, away, *us) if us else None
 
 
+def closing_for(db: sqlite3.Connection, sport: str, home: str, away: str,
+                market: str, side: str, point: str = "",
+                day: Optional[str] = None) -> Optional[dict]:
+    """Closing-кэф: последняя us-цена ДО старта матча (taken_at < start).
+    day='YYYY-MM-DD' ограничивает строки тем же матчем (иначе у двух матчей
+    одних команд более поздний матч перекрывал бы closing раннего).
+    В отличие от best_for (максимум за прогон) годится для CLV."""
+    sport = (sport or "").lower()
+    sport = _SPORT_ALIAS.get(sport, sport)
+    q = ("SELECT book, price FROM us_odds WHERE sport=? AND home=? AND away=? "
+         "AND market=? AND side=? AND point=? AND taken_at < start")
+    params: list = [sport, home, away, market, side, point]
+    if day:
+        q += " AND substr(start,1,10)=?"
+        params.append(day)
+    try:
+        r = db.execute(q + " ORDER BY taken_at DESC LIMIT 1", params).fetchone()
+    except sqlite3.Error:
+        return None
+    return {"bookmaker": r["book"], "price": r["price"]} if r else None
+
+
+def closing_for_leg(db: sqlite3.Connection, sport: str, home: str, away: str,
+                    market: Optional[str], side: Optional[str],
+                    point=None, day: Optional[str] = None) -> Optional[dict]:
+    """Closing для ml/тоталов/фор полного матча (форы us пишет, bulk их даёт)."""
+    if market == "spreads" and side in ("home", "away") and point is not None:
+        return closing_for(db, sport, home, away, "spreads", side, str(point), day)
+    us = _leg_us(market, side, point)
+    return closing_for(db, sport, home, away, *us, day) if us else None
+
+
 ANOMALY_DEV = 0.02   # Пари отклоняется от консенсуса us больше чем на 2%
 
 

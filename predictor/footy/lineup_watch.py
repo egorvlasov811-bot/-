@@ -305,6 +305,10 @@ def run(db, send: Callable[[int, str], None], chats: Sequence[int], src=None,
         for r in m["legs"]:      # кэф Пари перед стартом — для CLV в разборе
             try:
                 x = price_now(ev, r["bet"], r["home"], r["away"])
+                if not x and (r.get("sport") or "") in ("basketball", "nba"):
+                    # Pari не дал цену (NBA вне окна) — closing из us_odds
+                    from . import picks as pk
+                    x = pk.resolve_close_us(db, r)
                 if x:
                     db.execute("UPDATE picks SET close_price=? WHERE id=?", (x, r["id"]))
             except Exception:
